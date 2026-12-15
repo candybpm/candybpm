@@ -429,6 +429,9 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   };
   const enregistrer = () => {
     if (branche) return void enregistrerDansLeDossier(branche);
+    // Un dossier est retenu mais pas encore rouvert : on l'écrit là, pas dans un téléchargement. Le navigateur
+    // redemande la permission ; refusée, rien ne part ailleurs en silence.
+    if (retenu) return void enregistrerApresRelecture(retenu);
     if (!processus || !telecharger) return;
     const avant = enregistres[processus.id];
     const connu = avant === undefined ? null : (JSON.parse(avant) as Processus);
@@ -527,11 +530,14 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   // Les lectures et écritures du dossier prennent du temps : elles partent de l'atelier tel qu'il est à leur fin.
   const actuel = useRef({ atelier: etat.atelier, ouvert: etat.ouvert, enregistres });
   actuel.current = { atelier: etat.atelier, ouvert: etat.ouvert, enregistres };
-  const enDouceur = async (travail: () => Promise<void>) => {
+  /** Fait le travail ; dit l'erreur s'il y en a une, et répond si tout s'est bien passé. */
+  const enDouceur = async (travail: () => Promise<void>): Promise<boolean> => {
     try {
       await travail();
+      return true;
     } catch (e) {
       donnerAvis(t.dossier.erreur(e instanceof Error ? `${e.name} : ${e.message}` : String(e)));
+      return false;
     } finally {
       lireEnCours(null);
     }
@@ -621,6 +627,21 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       if (acces) await relireLeDossier(acces, retenu?.connus);
       else donnerAvis(t.dossier.refuse);
     });
+
+  // Enregistrer quand le dossier n'est que retenu : on le rouvre et on le relit d'abord, pour ne rien écraser de ce
+  // qu'un collègue y a mis ; l'écriture attend que l'écran porte cette relecture (l'effet ci-dessous).
+  const [aEnregistrer, demanderLEnregistrement] = useState(false);
+  const enregistrerApresRelecture = (r: DossierRetenu) =>
+    enDouceur(async () => {
+      const acces = await r.rouvrir();
+      if (!acces) return donnerAvis(t.dossier.refuse);
+      if (await relireLeDossier(acces, r.connus)) demanderLEnregistrement(true);
+    });
+  useEffect(() => {
+    if (!aEnregistrer || !branche) return;
+    demanderLEnregistrement(false);
+    void enregistrerDansLeDossier(branche);
+  }, [aEnregistrer, branche]);
 
   const enregistrerDansLeDossier = (b: Branchement) =>
     enDouceur(async () => {
@@ -928,9 +949,13 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               {t.dossier.choisir}
             </Bouton>
           ))}
-        {(telecharger || branche) && (
+        {(telecharger || branche || retenu) && (
           <span className="flex items-center gap-1.5">
-            <Bouton onClick={enregistrer} disabled={!processus} title={branche ? t.dossier.enregistrerAide(branche.acces.nom) : t.fichier.enregistrerAide}>
+            <Bouton
+              onClick={enregistrer}
+              disabled={!processus}
+              title={branche ? t.dossier.enregistrerAide(branche.acces.nom) : retenu ? t.dossier.enregistrerAide(retenu.nom) : t.fichier.enregistrerAide}
+            >
               <Icone nom="save" />
               {t.fichier.enregistrer}
             </Bouton>

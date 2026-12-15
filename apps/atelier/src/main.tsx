@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Atelier } from './Atelier';
+import { langueDeLAdresse } from './adaptateurs/adresse';
 import { dossiersDuNavigateur } from './adaptateurs/dossier-partage';
 import { aujourdhuiDuNavigateur, maintenantDuNavigateur } from './adaptateurs/horloge';
 import { identifiantsDuNavigateur } from './adaptateurs/identifiants';
@@ -10,7 +11,9 @@ import { telechargerDansLeNavigateur } from './adaptateurs/telechargement';
 import { atelierDExemple } from './exemple';
 import './styles.css';
 
-const apparence = relireApparence();
+// La langue que l'adresse demande (?lang=en, depuis le site anglais) passe avant celle du navigateur et de la dernière visite.
+const demandee = langueDeLAdresse(location.search);
+const apparence = demandee ? { ...relireApparence(), langue: demandee } : relireApparence();
 const garde = relire();
 const exemple = garde ? null : atelierDExemple(identifiantsDuNavigateur, apparence.langue);
 const racine = document.getElementById('racine');

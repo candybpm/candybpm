@@ -323,4 +323,73 @@ describe('le dossier partagé', () => {
     await u.click(screen.getByRole('combobox', { name: 'Processus' }));
     expect(within(screen.getByRole('listbox', { name: 'Processus' })).getByRole('option', { name: /À relire/ })).toBeTruthy();
   });
+
+  // Le défaut constaté au travail : au retour, le dossier n'était que retenu, et « Enregistrer » téléchargeait le
+  // fichier ; le navigateur demandait alors d'écraser le fichier déjà là, à chaque fois.
+  describe('au retour, quand le dossier n’est que retenu', () => {
+    const monterAuRetour = (rouvrir: () => Promise<DossierPartage | null>, connus: Readonly<Record<string, string>> = {}) => {
+      const telecharges: string[] = [];
+      const gen = compteur();
+      const { atelier, ouvert } = atelierDExemple(gen);
+      render(
+        <Atelier
+          depart={atelier}
+          ouvert={ouvert}
+          gen={gen}
+          apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }}
+          telecharger={(nom) => telecharges.push(nom)}
+          dossiers={acces(null, { nom: 'Processus RH', connus, rouvrir })}
+        />,
+      );
+      return { atelier, ouvert: atelier.processus[ouvert]!, telecharges };
+    };
+
+    it('« Enregistrer » rouvre le dossier et y écrit, sans rien télécharger', async () => {
+      const u = userEvent.setup();
+      const { dossier, fichiers, ecrits } = fauxDossier('Processus RH');
+      const { telecharges } = monterAuRetour(async () => dossier);
+      await screen.findByRole('button', { name: 'Rouvrir « Processus RH »' });
+
+      await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+      await screen.findByText('Enregistré');
+      expect(ecrits).toEqual([NOM_ACCUEIL]);
+      expect(telecharges).toEqual([]);
+      // Le dossier est maintenant ouvert : le second enregistrement va au même fichier, sans rien redemander.
+      expect(screen.getByRole('button', { name: 'Processus RH' })).toBeTruthy();
+      await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+      expect(ecrits).toEqual([NOM_ACCUEIL]);
+      expect(fichierDe(fichiers.get(NOM_ACCUEIL)!).processus.nom).toBe('Accueillir un nouveau collaborateur');
+    });
+
+    it('n’écrase pas ce qu’un collègue a enregistré entre-temps : le dossier est relu avant d’écrire', async () => {
+      const u = userEvent.setup();
+      const { dossier, fichiers, ecrits } = fauxDossier('Processus RH');
+      const gen = compteur();
+      const { atelier, ouvert } = atelierDExemple(gen);
+      const lu = texteDe(atelier.processus[ouvert]!, atelier);
+      const duCollegue = texteDe({ ...atelier.processus[ouvert]!, nom: 'Accueillir un collaborateur, version RH' }, atelier);
+      fichiers.set(NOM_ACCUEIL, duCollegue);
+      const { telecharges } = monterAuRetour(async () => dossier, { [NOM_ACCUEIL]: lu });
+      await screen.findByRole('button', { name: 'Rouvrir « Processus RH »' });
+
+      // On modifie le processus, puis on enregistre : les deux versions se sont croisées.
+      await u.type(screen.getByLabelText('Nom du processus'), ' !');
+      await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+      expect((await screen.findByText(/a changé dans le dossier depuis que vous l’avez ouvert/)).textContent).toMatch(/Rien n’a été écrasé/);
+      expect(fichiers.get(NOM_ACCUEIL)).toBe(duCollegue);
+      expect(ecrits).toEqual([]);
+      expect(telecharges).toEqual([]);
+    });
+
+    it('dit que la permission est refusée, et ne télécharge rien à la place', async () => {
+      const u = userEvent.setup();
+      const { telecharges } = monterAuRetour(async () => null);
+      await screen.findByRole('button', { name: 'Rouvrir « Processus RH »' });
+
+      await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+      expect((await screen.findByRole('status')).textContent).toMatch(/n’a pas reçu la permission/);
+      expect(telecharges).toEqual([]);
+      expect(screen.queryByText('Enregistré')).toBeNull();
+    });
+  });
 });

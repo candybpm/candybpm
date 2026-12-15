@@ -19,6 +19,7 @@ docs/adr/**/modele.json
 
 # Produits des tests.
 coverage/
+.vitest/
 
 # Page construite et photos d'aperçu : recalculées, jamais versionnées.
 apps/*/dist/
