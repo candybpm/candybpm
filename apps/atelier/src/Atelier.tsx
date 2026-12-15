@@ -417,6 +417,8 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   /** Le rapport d'un import BPMN : ce qui est entré, et ce qui a été approché ou laissé de côté. */
   const [rapport, montrerLeRapport] = useState<{ readonly titre: string; readonly lignes: readonly string[]; readonly ouvert: boolean } | null>(null);
   const [monNom, nommer] = useState(signataire);
+  // Sans accès aux dossiers (Safari, Firefox, Brave), « Enregistrer » télécharge : on le dit une fois par visite.
+  const [prevenuSansDossier, prevenirSansDossier] = useState(false);
   const signerAvantDEcrire = (atelier: AtelierDuDomaine, id: Id, connu: Processus | null): AtelierDuDomaine => {
     const p = atelier.processus[id];
     if (!p || !maintenant) return atelier;
@@ -440,6 +442,11 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     telecharger(nomDeFichier(processus.nom, 'processus.json'), `${JSON.stringify(fichier, null, 2)}\n`, 'application/json');
     noterEnregistre((e) => ({ ...e, [fichier.processus.id]: JSON.stringify(fichier.processus) }));
     noterLaSignature(fichier.processus);
+    if (!dossiers && !prevenuSansDossier) {
+      prevenirSansDossier(true);
+      const sansNom = maintenant && fichier.processus.modification?.par === '' ? t.suivi.sansSignataire : '';
+      donnerAvis([t.fichier.sansDossier, sansNom].filter(Boolean).join(' '));
+    }
   };
   const entrer = (fichier: FichierDeProcessus, comment: Ouverture) => {
     trancher(null);
@@ -954,7 +961,15 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             <Bouton
               onClick={enregistrer}
               disabled={!processus}
-              title={branche ? t.dossier.enregistrerAide(branche.acces.nom) : retenu ? t.dossier.enregistrerAide(retenu.nom) : t.fichier.enregistrerAide}
+              title={
+                branche
+                  ? t.dossier.enregistrerAide(branche.acces.nom)
+                  : retenu
+                    ? t.dossier.enregistrerAide(retenu.nom)
+                    : dossiers
+                      ? t.fichier.enregistrerAide
+                      : t.fichier.enregistrerSansDossierAide
+              }
             >
               <Icone nom="save" />
               {t.fichier.enregistrer}

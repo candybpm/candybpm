@@ -98,6 +98,9 @@ export const en: Textes = {
     ouvrirAide: 'Open a process file (.processus.json), or a BPMN diagram (.bpmn) from another tool',
     enregistrer: 'Save',
     enregistrerAide: 'Save this process to a file that opens again in the workshop',
+    enregistrerSansDossierAide: 'Save this process as a download: this browser cannot write to a shared folder (Chrome and Edge can)',
+    sansDossier:
+      'Saved as a download: this browser cannot write to a folder, and numbers files that are already there (“… (2).json”). To keep saving to the same file, in a folder shared with your colleagues, open the workshop in Chrome or Edge.',
     enregistre: 'Saved',
     modifie: 'Changed since saved',
     illisible: 'This is not a workshop process file: nothing was opened.',

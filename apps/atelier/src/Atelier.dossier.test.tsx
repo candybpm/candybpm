@@ -77,6 +77,46 @@ describe('le dossier partagé', () => {
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).toBeNull();
   });
 
+  it('sans accès aux dossiers, dit une fois que l’enregistrement est un téléchargement, et où écrire dans un dossier', async () => {
+    const u = userEvent.setup();
+    const telecharges: string[] = [];
+    const gen = compteur();
+    const { atelier, ouvert } = atelierDExemple(gen);
+    render(<Atelier depart={atelier} ouvert={ouvert} gen={gen} apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }} telecharger={(nom) => telecharges.push(nom)} />);
+    const bouton = screen.getByRole('button', { name: 'Enregistrer' });
+    expect(bouton.getAttribute('title')).toMatch(/ne permet pas d’écrire dans un dossier partagé \(Chrome et Edge le permettent\)/);
+
+    await u.click(bouton);
+    expect(telecharges).toEqual([NOM_ACCUEIL]);
+    expect(screen.getByRole('status').textContent).toMatch(/Enregistré par un téléchargement.*ouvrez l’atelier dans Chrome ou Edge/);
+    await u.click(screen.getByRole('button', { name: 'Compris' }));
+
+    // Une fois suffit : le second enregistrement ne le redit pas.
+    await u.click(bouton);
+    expect(telecharges).toHaveLength(2);
+    expect(screen.queryByText(/Enregistré par un téléchargement/)).toBeNull();
+  });
+
+  it('avec accès aux dossiers, ne dit rien de tel : le dossier partagé est à un clic', async () => {
+    const u = userEvent.setup();
+    const telecharges: string[] = [];
+    const gen = compteur();
+    const { atelier, ouvert } = atelierDExemple(gen);
+    render(
+      <Atelier
+        depart={atelier}
+        ouvert={ouvert}
+        gen={gen}
+        apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }}
+        telecharger={(nom) => telecharges.push(nom)}
+        dossiers={acces(null)}
+      />,
+    );
+    await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(telecharges).toEqual([NOM_ACCUEIL]);
+    expect(screen.queryByText(/Enregistré par un téléchargement/)).toBeNull();
+  });
+
   it('fait entrer les processus des collègues, et dit ce qu’il n’a pas pu ouvrir', async () => {
     const u = userEvent.setup();
     const { dossier, fichiers } = fauxDossier();

@@ -96,6 +96,10 @@ export const fr = {
     ouvrirAide: 'Ouvrir le fichier d’un processus (.processus.json), ou un schéma BPMN (.bpmn) venu d’un autre outil',
     enregistrer: 'Enregistrer',
     enregistrerAide: 'Enregistrer ce processus dans un fichier, qui se rouvre dans l’atelier',
+    enregistrerSansDossierAide:
+      'Enregistrer ce processus par un téléchargement : ce navigateur ne permet pas d’écrire dans un dossier partagé (Chrome et Edge le permettent)',
+    sansDossier:
+      'Enregistré par un téléchargement : ce navigateur ne sait pas écrire dans un dossier, et numérote les fichiers déjà présents (« … (2).json »). Pour réécrire toujours le même fichier, dans un dossier partagé avec vos collègues, ouvrez l’atelier dans Chrome ou Edge.',
     enregistre: 'Enregistré',
     modifie: 'Modifié depuis l’enregistrement',
     illisible: 'Ce fichier n’est pas le fichier d’un processus de l’atelier : rien n’a été ouvert.',
