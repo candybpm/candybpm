@@ -1,0 +1,439 @@
+/**
+ * Écrire le récit : ajouter, retirer, déplacer, reformuler une étape ou un chemin.
+ * Chaque geste est une fonction pure : elle rend un nouveau processus ou un refus.
+ */
+
+import type { GenerateurId, Id } from '../partage/identite';
+import { refuser, reussite, type Resultat } from '../partage/resultat';
+import {
+  avecCheminsChanges,
+  cheminsDe,
+  creerCheminDeCourse,
+  creerCheminDeDecision,
+  creerCheminParallele,
+  creerCheminInclusif,
+  type Chemin,
+  type CheminDeCourse,
+  type DocumentDEtape,
+  type NoteDEtape,
+  parcourir,
+  type CheminDeDecision,
+  interrompt,
+  seRattrapeSurLeCadre,
+  type Etape,
+  type Executant,
+  type Imprevu,
+  type NatureDuDeclencheur,
+  type NatureDuResultat,
+  type Partenaire,
+  type Processus,
+  type Repetition,
+} from './recit';
+
+export type Conteneur = Id | 'racine';
+
+/** Réécrit chaque liste d'étapes, de la plus enfouie à la racine. */
+export const reecrire = (
+  etapes: readonly Etape[],
+  conteneur: Conteneur,
+  transforme: (liste: readonly Etape[], conteneur: Conteneur) => readonly Etape[],
+): readonly Etape[] =>
+  transforme(
+    etapes.map((etape) => avecCheminsChanges(etape, (c) => ({ ...c, etapes: reecrire(c.etapes, c.id, transforme) }))),
+    conteneur,
+  );
+
+export const trouverEtape = (etapes: readonly Etape[], id: Id): Etape | null => {
+  for (const etape of etapes) {
+    if (etape.id === id) return etape;
+    for (const chemin of cheminsDe(etape)) {
+      const trouvee = trouverEtape(chemin.etapes, id);
+      if (trouvee) return trouvee;
+    }
+  }
+  return null;
+};
+
+export const trouverChemin = (etapes: readonly Etape[], id: Id): Chemin | null => {
+  for (const etape of etapes)
+    for (const chemin of cheminsDe(etape)) {
+      if (chemin.id === id) return chemin;
+      const trouve = trouverChemin(chemin.etapes, id);
+      if (trouve) return trouve;
+    }
+  return null;
+};
+
+const listeDe = (processus: Processus, conteneur: Conteneur): readonly Etape[] | null =>
+  conteneur === 'racine' ? processus.etapes : (trouverChemin(processus.etapes, conteneur)?.etapes ?? null);
+
+const avecEtapes = (processus: Processus, transforme: (liste: readonly Etape[], c: Conteneur) => readonly Etape[]): Processus => ({
+  ...processus,
+  etapes: reecrire(processus.etapes, 'racine', transforme),
+});
+
+/** Remplace une étape par ce que rend `change`, où qu'elle soit. */
+const changerEtape = (processus: Processus, etapeId: Id, change: (etape: Etape) => Etape): Processus =>
+  avecEtapes(processus, (liste) => liste.map((e) => (e.id === etapeId ? change(e) : e)));
+
+export type Cadre = Partial<Pick<Processus, 'nom' | 'service' | 'declencheur' | 'resultat' | 'beneficiaire'>>;
+
+export const definirCadre = (processus: Processus, cadre: Cadre): Processus => ({ ...processus, ...cadre });
+
+/**
+ * Dit ce qui déclenche le processus : une date ou un rythme (`echeance`), un message reçu (`message`),
+ * ou `null` pour un événement quelconque. Sans précision, le processus redevient exactement ce qu'il était.
+ */
+export const definirNatureDuDeclencheur = (processus: Processus, nature: NatureDuDeclencheur | null): Processus => {
+  const { natureDuDeclencheur: _, ...reste } = processus;
+  return nature === null ? reste : { ...reste, natureDuDeclencheur: nature };
+};
+
+/** Dit que le processus s'achève en envoyant un message (`message`), ou sans rien envoyer (`null`). */
+export const definirNatureDuResultat = (processus: Processus, nature: NatureDuResultat | null): Processus => {
+  const { natureDuResultat: _, ...reste } = processus;
+  return nature === null ? reste : { ...reste, natureDuResultat: nature };
+};
+
+/**
+ * Pose, change ou retire le partenaire d'un élément : `undefined` n'y touche pas, un nom vide le retire.
+ * L'élément sans partenaire redevient exactement ce qu'il était, sans trace.
+ */
+const avecPartenaire = <T extends { readonly partenaire?: Partenaire }>(element: T, partenaire: string | undefined): T => {
+  if (partenaire === undefined) return element;
+  const { partenaire: _, ...reste } = element;
+  return (partenaire.trim() ? { ...reste, partenaire } : reste) as T;
+};
+
+/** Dit qui envoie le message qui déclenche le processus, ou à qui part celui qui l'achève ; un nom vide le retire. */
+export const definirPartenaire = (processus: Processus, borne: 'declencheur' | 'resultat', partenaire: string): Processus => {
+  const cle = borne === 'declencheur' ? 'partenaireDuDeclencheur' : 'partenaireDuResultat';
+  const { [cle]: _, ...reste } = processus;
+  return partenaire.trim() ? { ...reste, [cle]: partenaire } : reste;
+};
+
+/** Insère une étape dans une liste, au rang donné (borné aux extrémités). */
+export const insererEtape = (processus: Processus, conteneur: Conteneur, rang: number, etape: Etape): Resultat<Processus> => {
+  const liste = listeDe(processus, conteneur);
+  if (!liste) return refuser({ motif: 'chemin-introuvable', cheminId: conteneur });
+  if (trouverEtape(processus.etapes, etape.id)) return refuser({ motif: 'identifiant-deja-pris', id: etape.id });
+  const place = Math.max(0, Math.min(rang, liste.length));
+  return reussite(avecEtapes(processus, (l, c) => (c === conteneur ? [...l.slice(0, place), etape, ...l.slice(place)] : l)));
+};
+
+export const retirerEtape = (processus: Processus, etapeId: Id): Resultat<Processus> =>
+  trouverEtape(processus.etapes, etapeId)
+    ? reussite(avecEtapes(processus, (liste) => liste.filter((e) => e.id !== etapeId)))
+    : refuser({ motif: 'etape-introuvable', etapeId });
+
+/** Avance (-1) ou recule (+1) une étape d'un rang dans sa propre liste. */
+export const deplacerEtape = (processus: Processus, etapeId: Id, sens: -1 | 1): Resultat<Processus> => {
+  if (!trouverEtape(processus.etapes, etapeId)) return refuser({ motif: 'etape-introuvable', etapeId });
+  let bouge = false;
+  const suivant = avecEtapes(processus, (liste) => {
+    const rang = liste.findIndex((e) => e.id === etapeId);
+    const cible = rang + sens;
+    if (rang < 0 || cible < 0 || cible >= liste.length) return liste;
+    bouge = true;
+    const copie = [...liste];
+    [copie[rang], copie[cible]] = [copie[cible] as Etape, copie[rang] as Etape];
+    return copie;
+  });
+  return bouge ? reussite(suivant) : refuser({ motif: 'deplacement-impossible', etapeId });
+};
+
+export interface Reformulation {
+  readonly libelle?: string;
+  readonly acteur?: string;
+  readonly nature?: 'echeance' | 'message';
+  /** Pour une activité : une personne la fait, ou un logiciel seul. */
+  readonly executant?: Executant;
+  /** Pour une activité : refaite pour chaque élément d'une liste ; `null` : faite une fois. */
+  readonly repetition?: Repetition | null;
+  /** Pour une reprise : la réponse qui poursuit. */
+  readonly sortie?: string;
+  /** Pour une reprise : la réponse qui fait recommencer. */
+  readonly retour?: string;
+  /** Pour un envoi ou une attente : avec qui l'on échange ce message, hors du processus ; vide : personne. */
+  readonly partenaire?: string;
+  /** Pour un sous-processus : replié dans le schéma (`true`), ou déplié (`false`). */
+  readonly replie?: boolean;
+}
+
+/** Change les mots d'une étape. Ce qui ne s'applique pas à son type est ignoré. */
+export const reformulerEtape = (processus: Processus, etapeId: Id, mots: Reformulation): Resultat<Processus> => {
+  if (!trouverEtape(processus.etapes, etapeId)) return refuser({ motif: 'etape-introuvable', etapeId });
+  return reussite(
+    changerEtape(processus, etapeId, (etape) => {
+      if (etape.type === 'parallele') return etape;
+      const acteur = mots.acteur ?? etape.acteur;
+      if (etape.type === 'appel' || etape.type === 'course') return { ...etape, acteur };
+      const libelle = mots.libelle ?? etape.libelle;
+      if (etape.type === 'attente') return avecPartenaire({ ...etape, acteur, libelle, nature: mots.nature ?? etape.nature }, mots.partenaire);
+      if (etape.type === 'envoi') return avecPartenaire({ ...etape, acteur, libelle }, mots.partenaire);
+      if (etape.type === 'reprise')
+        return { ...etape, acteur, libelle, sortie: mots.sortie ?? etape.sortie, retour: mots.retour ?? etape.retour };
+      if (etape.type === 'sous-processus') {
+        const { replie, ...reste } = etape;
+        // Déplié, le sous-processus redevient exactement ce qu'il était : aucune trace du repli.
+        const plie = mots.replie === undefined ? replie === true : mots.replie;
+        return { ...reste, acteur, libelle, ...(plie ? { replie: true as const } : {}) };
+      }
+      if (etape.type === 'activite') {
+        const { repetition, ...reste } = etape;
+        const suivante = mots.repetition === undefined ? repetition : mots.repetition;
+        // Faite une fois, l'activité ne garde aucune trace de la répétition retirée.
+        return { ...reste, acteur, libelle, executant: mots.executant ?? etape.executant, ...(suivante ? { repetition: suivante } : {}) };
+      }
+      return { ...etape, acteur, libelle };
+    }),
+  );
+};
+
+export const ajouterChemin = (processus: Processus, etapeId: Id, gen: GenerateurId): Resultat<Processus> => {
+  const etape = trouverEtape(processus.etapes, etapeId);
+  if (!etape) return refuser({ motif: 'etape-introuvable', etapeId });
+  if (etape.type !== 'decision' && etape.type !== 'parallele' && etape.type !== 'inclusive' && etape.type !== 'course') return refuser({ motif: 'etape-sans-chemins', etapeId });
+  return reussite(
+    changerEtape(processus, etapeId, (e) => {
+      if (e.type === 'decision') return { ...e, chemins: [...e.chemins, creerCheminDeDecision(gen)] };
+      // Un événement de plus dans la course : on propose une réponse, la plus fréquente.
+      if (e.type === 'course') return { ...e, chemins: [...e.chemins, creerCheminDeCourse(gen, 'message')] };
+      if (e.type === 'parallele') return { ...e, chemins: [...e.chemins, creerCheminParallele(gen)] };
+      if (e.type === 'inclusive') return { ...e, chemins: [...e.chemins, creerCheminInclusif(gen)] };
+      return e;
+    }),
+  );
+};
+
+const porteurDuChemin = (etapes: readonly Etape[], cheminId: Id): Etape | null => {
+  for (const etape of etapes)
+    for (const chemin of cheminsDe(etape)) {
+      if (chemin.id === cheminId) return etape;
+      const plusBas = porteurDuChemin(chemin.etapes, cheminId);
+      if (plusBas) return plusBas;
+    }
+  return null;
+};
+
+/**
+ * Prévoit ce qu'on fait si l'activité prend trop de temps (`delai`), échoue (`echec`), traîne
+ * au point qu'on relance sans l'abandonner (`relance`), ou si un message arrive pendant qu'on la fait
+ * (`message`) ; ou, pour un sous-processus, ce qu'on fait
+ * quand une de ses étapes fait remonter un problème (`escalade`), ou quand il échoue (`echec`).
+ * Une étape porte au plus un imprévu de chaque nature : le second dirait la même chose.
+ */
+export const ajouterImprevu = (processus: Processus, etapeId: Id, imprevu: Imprevu): Resultat<Processus> => {
+  const etape = trouverEtape(processus.etapes, etapeId);
+  if (!etape) return refuser({ motif: 'etape-introuvable', etapeId });
+  if (imprevu.nature === 'escalade' && etape.type !== 'sous-processus') return refuser({ motif: 'pas-un-sous-processus', etapeId });
+  if (etape.type === 'sous-processus' ? !seRattrapeSurLeCadre(imprevu.nature) : etape.type !== 'activite') return refuser({ motif: 'pas-une-activite', etapeId });
+  if (etape.type !== 'activite' && etape.type !== 'sous-processus') return refuser({ motif: 'pas-une-activite', etapeId });
+  if ((etape.imprevus ?? []).some((i) => i.nature === imprevu.nature)) return refuser({ motif: 'imprevu-deja-prevu', etapeId, nature: imprevu.nature });
+  if (trouverChemin(processus.etapes, imprevu.id)) return refuser({ motif: 'identifiant-deja-pris', id: imprevu.id });
+  // Ce qui n'interrompt pas s'achève toujours sur sa propre fin : il n'a pas d'issue à choisir.
+  const pose = interrompt(imprevu) ? imprevu : { ...imprevu, fin: null };
+  // Le bord d'un sous-processus dit toujours son escalade avant son échec : le récit se relit ainsi à l'identique d'un export.
+  const ranger = (imprevus: readonly Imprevu[]): Imprevu[] =>
+    etape.type === 'sous-processus' ? [...imprevus].sort((a, b) => Number(a.nature === 'echec') - Number(b.nature === 'echec')) : [...imprevus];
+  return reussite(
+    changerEtape(processus, etapeId, (e) => (e.type === 'activite' || e.type === 'sous-processus' ? { ...e, imprevus: ranger([...(e.imprevus ?? []), pose]) } : e)),
+  );
+};
+
+/** L'étape sans l'imprévu donné ; sans imprévu, elle redevient exactement ce qu'elle était, sans trace. */
+const sansImprevu = (e: Etape, cheminId: Id): Etape => {
+  if (e.type !== 'activite' && e.type !== 'sous-processus') return e;
+  const { imprevus, ...reste } = e;
+  const restants = (imprevus ?? []).filter((c) => c.id !== cheminId);
+  return restants.length ? { ...reste, imprevus: restants } : reste;
+};
+
+/** Un imprévu de l'étape, s'il porte cet identifiant. */
+const estUnImprevuDe = (etape: Etape, cheminId: Id): boolean =>
+  (etape.type === 'activite' || etape.type === 'sous-processus') && (etape.imprevus ?? []).some((i) => i.id === cheminId);
+
+/** Retire un chemin et tout ce qu'il contient. Une décision ou un parallèle garde au moins deux chemins ; un imprévu se retire toujours. */
+export const retirerChemin = (processus: Processus, cheminId: Id): Resultat<Processus> => {
+  const porteur = porteurDuChemin(processus.etapes, cheminId);
+  if (!porteur) return refuser({ motif: 'chemin-introuvable', cheminId });
+  if (estUnImprevuDe(porteur, cheminId)) return reussite(changerEtape(processus, porteur.id, (e) => sansImprevu(e, cheminId)));
+  if (porteur.type === 'reprise' || porteur.type === 'sous-processus' || porteur.type === 'activite') return refuser({ motif: 'chemins-fixes', etapeId: porteur.id });
+  if (cheminsDe(porteur).length <= 2) return refuser({ motif: 'il-faut-deux-chemins', etapeId: porteur.id });
+  return reussite(
+    changerEtape(processus, porteur.id, (e) => {
+      if (e.type === 'decision') return { ...e, chemins: e.chemins.filter((c) => c.id !== cheminId) };
+      if (e.type === 'course') return { ...e, chemins: e.chemins.filter((c) => c.id !== cheminId) };
+      if (e.type === 'parallele') return { ...e, chemins: e.chemins.filter((c) => c.id !== cheminId) };
+      if (e.type === 'inclusive') return { ...e, chemins: e.chemins.filter((c) => c.id !== cheminId) };
+      return e;
+    }),
+  );
+};
+
+/** L'activité qui mentionne ce document, à toute profondeur. */
+const porteurDuDocument = (etapes: readonly Etape[], documentId: Id): Etape | null => {
+  let trouve: Etape | null = null;
+  parcourir(etapes, (e) => {
+    if (!trouve && e.type === 'activite' && (e.documents ?? []).some((d) => d.id === documentId)) trouve = e;
+  });
+  return trouve;
+};
+
+/** L'activité avec ses documents changés ; sans document, elle redevient exactement ce qu'elle était, sans trace. */
+const avecDocuments = (e: Etape, change: (documents: readonly DocumentDEtape[]) => readonly DocumentDEtape[]): Etape => {
+  if (e.type !== 'activite') return e;
+  const { documents, ...reste } = e;
+  const suivants = change(documents ?? []);
+  return suivants.length ? { ...reste, documents: suivants } : reste;
+};
+
+/** Dit qu'une activité s'appuie sur un document (`lu`), ou qu'elle en produit un. Seule une activité manie des documents. */
+export const ajouterDocument = (processus: Processus, etapeId: Id, doc: DocumentDEtape): Resultat<Processus> => {
+  const etape = trouverEtape(processus.etapes, etapeId);
+  if (!etape) return refuser({ motif: 'etape-introuvable', etapeId });
+  if (etape.type !== 'activite') return refuser({ motif: 'pas-une-activite', etapeId });
+  if (porteurDuDocument(processus.etapes, doc.id) || trouverEtape(processus.etapes, doc.id) || trouverChemin(processus.etapes, doc.id))
+    return refuser({ motif: 'identifiant-deja-pris', id: doc.id });
+  return reussite(changerEtape(processus, etapeId, (e) => avecDocuments(e, (ds) => [...ds, doc])));
+};
+
+/** Renomme un document, ou dit qu'il est lu plutôt que produit. */
+export const reformulerDocument = (processus: Processus, documentId: Id, mots: { readonly nom?: string; readonly sens?: DocumentDEtape['sens'] }): Resultat<Processus> => {
+  const porteur = porteurDuDocument(processus.etapes, documentId);
+  if (!porteur) return refuser({ motif: 'document-introuvable', documentId });
+  return reussite(
+    changerEtape(processus, porteur.id, (e) => avecDocuments(e, (ds) => ds.map((d) => (d.id !== documentId ? d : { ...d, nom: mots.nom ?? d.nom, sens: mots.sens ?? d.sens })))),
+  );
+};
+
+export const retirerDocument = (processus: Processus, documentId: Id): Resultat<Processus> => {
+  const porteur = porteurDuDocument(processus.etapes, documentId);
+  if (!porteur) return refuser({ motif: 'document-introuvable', documentId });
+  return reussite(changerEtape(processus, porteur.id, (e) => avecDocuments(e, (ds) => ds.filter((d) => d.id !== documentId))));
+};
+
+const porteurDeLaNote = (etapes: readonly Etape[], noteId: Id): Etape | null => {
+  let trouve: Etape | null = null;
+  parcourir(etapes, (e) => {
+    if (!trouve && (e.notes ?? []).some((n) => n.id === noteId)) trouve = e;
+  });
+  return trouve;
+};
+
+/** L'étape avec ses notes changées ; sans note, elle redevient exactement ce qu'elle était, sans trace. */
+const avecNotes = (e: Etape, change: (notes: readonly NoteDEtape[]) => readonly NoteDEtape[]): Etape => {
+  const { notes, ...reste } = e;
+  const suivantes = change(notes ?? []);
+  return (suivantes.length ? { ...reste, notes: suivantes } : reste) as Etape;
+};
+
+/** Écrit une précision sur une étape, quelle qu'elle soit. */
+export const ajouterNote = (processus: Processus, etapeId: Id, note: NoteDEtape): Resultat<Processus> => {
+  if (!trouverEtape(processus.etapes, etapeId)) return refuser({ motif: 'etape-introuvable', etapeId });
+  if (porteurDeLaNote(processus.etapes, note.id) || porteurDuDocument(processus.etapes, note.id) || trouverEtape(processus.etapes, note.id) || trouverChemin(processus.etapes, note.id))
+    return refuser({ motif: 'identifiant-deja-pris', id: note.id });
+  return reussite(changerEtape(processus, etapeId, (e) => avecNotes(e, (ns) => [...ns, note])));
+};
+
+export const reformulerNote = (processus: Processus, noteId: Id, texte: string): Resultat<Processus> => {
+  const porteur = porteurDeLaNote(processus.etapes, noteId);
+  if (!porteur) return refuser({ motif: 'note-introuvable', noteId });
+  return reussite(changerEtape(processus, porteur.id, (e) => avecNotes(e, (ns) => ns.map((n) => (n.id === noteId ? { ...n, texte } : n)))));
+};
+
+export const retirerNote = (processus: Processus, noteId: Id): Resultat<Processus> => {
+  const porteur = porteurDeLaNote(processus.etapes, noteId);
+  if (!porteur) return refuser({ motif: 'note-introuvable', noteId });
+  return reussite(changerEtape(processus, porteur.id, (e) => avecNotes(e, (ns) => ns.filter((n) => n.id !== noteId))));
+};
+
+export interface ReformulationDeChemin {
+  readonly reponse?: string;
+  /** Pour un chemin de passerelle inclusive : quand on le suit (« s'il faut du matériel »). */
+  readonly condition?: string;
+  /** Pour un imprévu ou une course : ce qui arrive (« 15 jours sans réponse », « réponse du client »). */
+  readonly libelle?: string;
+  /** Pour une course : on attend une date ou un délai, ou un message. */
+  readonly nature?: CheminDeCourse['nature'];
+  /** `null` : le chemin rejoint la suite ; un objet : le processus s'arrête au bout de ce chemin. */
+  readonly fin?: CheminDeDecision['fin'];
+  /** Pour une relance : elle repart à chaque délai (`true`) ou ne part qu'une fois (`false`). Ignoré ailleurs. */
+  readonly repete?: boolean;
+  /** Pour un message qui arrive pendant le travail : il se traite à côté (`true`) ou l'interrompt (`false`). Ignoré ailleurs. */
+  readonly sansInterrompre?: boolean;
+  /** Pour un chemin de course ou un message qui arrive pendant le travail : qui l'envoie, hors du processus ; vide : personne. */
+  readonly partenaire?: string;
+}
+
+/**
+ * Les mots d'un message qui arrive pendant le travail, qui l'envoie, et s'il arrête le travail. Traité à côté, il n'a
+ * pas d'issue à choisir : son chemin s'achève sur sa propre fin, et l'issue qu'il avait est oubliée. Qui interrompt
+ * redevient exactement ce qu'il était, sans trace.
+ */
+const reformulerMessage = (c: Imprevu, mots: ReformulationDeChemin): Imprevu => {
+  const { sansInterrompre: avant, ...sans } = c;
+  const aCote = mots.sansInterrompre ?? avant === true;
+  const base = avecPartenaire({ ...sans, libelle: mots.libelle ?? c.libelle }, mots.partenaire);
+  return aCote ? { ...base, sansInterrompre: true, fin: null } : { ...base, fin: mots.fin === undefined ? c.fin : mots.fin };
+};
+
+/** Change la réponse d'un chemin de décision ou les mots d'un imprévu, ou dit que le processus s'y arrête. */
+export const reformulerChemin = (processus: Processus, cheminId: Id, mots: ReformulationDeChemin): Resultat<Processus> => {
+  const porteur = porteurDuChemin(processus.etapes, cheminId);
+  if (!porteur) return refuser({ motif: 'chemin-introuvable', cheminId });
+  if (estUnImprevuDe(porteur, cheminId))
+    return reussite(
+      changerEtape(processus, porteur.id, (e) =>
+        e.type !== 'activite' && e.type !== 'sous-processus'
+          ? e
+          : {
+              ...e,
+              imprevus: (e.imprevus ?? []).map((c) => {
+                if (c.id !== cheminId) return c;
+                if (c.nature === 'message') return reformulerMessage(c, mots);
+                // Une relance ou une escalade n'a pas d'issue à choisir : elle s'achève toujours sur sa propre fin.
+                const change = { ...c, libelle: mots.libelle ?? c.libelle, fin: mots.fin === undefined || !interrompt(c) ? c.fin : mots.fin };
+                // Seule une relance se répète ; une fois, elle redevient exactement ce qu'elle était, sans trace.
+                if (c.nature !== 'relance' || mots.repete === undefined) return change;
+                const { repete: _, ...unique } = change;
+                return mots.repete ? { ...unique, repete: true as const } : unique;
+              }),
+            },
+      ),
+    );
+  if (porteur.type === 'course')
+    return reussite(
+      changerEtape(processus, porteur.id, (e) =>
+        e.type !== 'course'
+          ? e
+          : {
+              ...e,
+              chemins: e.chemins.map((c) =>
+                c.id !== cheminId
+                  ? c
+                  : avecPartenaire({ ...c, libelle: mots.libelle ?? c.libelle, nature: mots.nature ?? c.nature, fin: mots.fin === undefined ? c.fin : mots.fin }, mots.partenaire),
+              ),
+            },
+      ),
+    );
+  if (porteur.type === 'inclusive')
+    return reussite(
+      changerEtape(processus, porteur.id, (e) =>
+        e.type !== 'inclusive' ? e : { ...e, chemins: e.chemins.map((c) => (c.id !== cheminId ? c : { ...c, condition: mots.condition ?? c.condition })) },
+      ),
+    );
+  if (porteur.type !== 'decision') return refuser({ motif: 'pas-un-chemin-de-decision', cheminId });
+  return reussite(
+    changerEtape(processus, porteur.id, (e) =>
+      e.type !== 'decision'
+        ? e
+        : {
+            ...e,
+            chemins: e.chemins.map((c) =>
+              c.id !== cheminId ? c : { ...c, reponse: mots.reponse ?? c.reponse, fin: mots.fin === undefined ? c.fin : mots.fin },
+            ),
+          },
+    ),
+  );
+};

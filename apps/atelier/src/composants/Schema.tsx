@@ -1,0 +1,494 @@
+import { couper, ligneDuLibelle, placeDuLibelleDuBord, SIGNES_DU_MESSAGE, lire, type Disposition, type GrapheDeFlux, type Noeud, type Point } from '@atelier/projections';
+import { Fragment } from 'react';
+import { useTextes } from '../textes/langue';
+import { Crochet, Feuille, Symbole } from './Symbole';
+import { teinteDe, type Teintes } from './teintes';
+
+interface Props {
+  readonly graphe: GrapheDeFlux;
+  readonly disposition: Disposition;
+  readonly choisi: string | null;
+  readonly surChoix: (noeudId: string | null) => void;
+  /** Nom du processus appelé, par identifiant de nœud d'appel. */
+  readonly nomsAppeles: ReadonlyMap<string, string>;
+  /** Les nœuds que la légende désigne : entourés, sans être choisis. */
+  readonly designes?: ReadonlySet<string>;
+  /** Pendant un déroulement : les jetons posés sur chaque flèche, par identifiant d'arc. */
+  readonly jetons?: Readonly<Record<string, number>>;
+  /** La couleur de chaque acteur, la même que dans le récit. */
+  readonly teintes?: Teintes;
+  /** L'acteur survolé dans le récit : son couloir s'éclaire de sa couleur. */
+  readonly acteurMontre?: string | null;
+}
+
+/** Où dessiner le jeton d'une flèche : juste avant sa pointe, devant le symbole qu'il attend. */
+const placeDuJeton = (points: readonly Point[]): Point => {
+  const q = points.at(-1) ?? [0, 0];
+  const p = points.at(-2) ?? q;
+  const longueur = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  const recul = Math.min(18, longueur / 2);
+  return [q[0] - ((q[0] - p[0]) / longueur) * recul, q[1] - ((q[1] - p[1]) / longueur) * recul];
+};
+
+/** Un nom écrit sur une seule ligne, rogné d'une ellipse s'il dépasse : le nom entier se lit dans l'explication. */
+const rogner = (texte: string, signes: number): string => {
+  const net = texte.trim().replace(/\s+/g, ' ');
+  return net.length <= signes ? net : `${net.slice(0, Math.max(1, signes - 1)).trimEnd()}…`;
+};
+
+/** Un tracé à angles droits, coins adoucis. */
+const tracer = (points: readonly Point[], rayon = 9): string => {
+  const [premier, ...suite] = points;
+  if (!premier) return '';
+  let d = `M${premier[0]},${premier[1]}`;
+  suite.forEach((p, i) => {
+    const apres = suite[i + 1];
+    const avant = i === 0 ? premier : (suite[i - 1] as Point);
+    if (!apres) {
+      d += ` L${p[0]},${p[1]}`;
+      return;
+    }
+    const r = Math.min(rayon, Math.hypot(p[0] - avant[0], p[1] - avant[1]) / 2, Math.hypot(apres[0] - p[0], apres[1] - p[1]) / 2);
+    const vers = (a: Point, b: Point): Point => {
+      const n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return [a[0] + ((b[0] - a[0]) / n) * r, a[1] + ((b[1] - a[1]) / n) * r];
+    };
+    const [entree, sortie] = [vers(p, avant), vers(p, apres)];
+    d += ` L${entree[0]},${entree[1]} Q${p[0]},${p[1]} ${sortie[0]},${sortie[1]}`;
+  });
+  return d;
+};
+
+const Lignes = ({ lignes, x, y, pas = 15, ...reste }: { lignes: string[]; x: number; y: number; pas?: number } & React.SVGProps<SVGTextElement>) => (
+  <text x={x} y={y} textAnchor="middle" {...reste}>
+    {lignes.map((ligne, i) => (
+      <tspan key={i} x={x} dy={i === 0 ? 0 : pas}>
+        {/* Une espace entre deux lignes : lu d'une traite, « bon de » et « commande » ne se collent pas. */}
+        {ligne.endsWith('…') ? (
+          <>
+            {ligne.slice(0, -1)}
+            <tspan aria-hidden="true">…</tspan>
+          </>
+        ) : (
+          ligne
+        )}
+        {i < lignes.length - 1 ? ' ' : null}
+      </tspan>
+    ))}
+  </text>
+);
+
+const BANDE = 104;
+
+/** Un nom coupé finit par « … » : la souris le lit alors en entier, dans l'infobulle de sa bande. */
+const estTronque = (lignes: readonly string[]): boolean => lignes.at(-1)?.endsWith('…') ?? false;
+
+/**
+ * Les noms des acteurs, dans une colonne qui reste visible quand on fait défiler le schéma vers la droite.
+ * Collée au bord intérieur de la zone, pas à son bord : l'ombre pleine, couleur du fond, masque la marge
+ * de gauche, sans quoi le schéma défilerait visiblement dans cette fente.
+ */
+const Acteurs = ({ disposition, teintes, acteurMontre }: { disposition: Disposition; teintes: Teintes; acteurMontre: string | null }) => {
+  const t = useTextes();
+  return (
+    <svg
+      width={12 + BANDE}
+      height={disposition.hauteur}
+      aria-hidden="true"
+      className="pointer-events-none sticky left-0 z-10 shadow-[-24px_0_0_0_var(--fond)] [grid-area:1/1]"
+    >
+      <rect x={0} y={0} width={12} height={disposition.hauteur} fill="var(--fond, #fff)" />
+      {disposition.couloirs.map((couloir, i) => {
+        const nom = couloir.acteur || t.schema.acteurAPreciser;
+        const lignes = couper(nom, 13, 3);
+        const teinte = teinteDe(teintes, couloir.acteur);
+        const montre = acteurMontre !== null && couloir.acteur.trim() === acteurMontre;
+        const haut = couloir.y + couloir.hauteur / 2 - (lignes.length - 1) * 7.5 + 4;
+        const tronque = estTronque(lignes);
+        return (
+          <g key={couloir.acteur || `sans-${i}`} data-bande={nom} className={tronque ? 'pointer-events-auto' : undefined}>
+            {tronque && <title>{nom}</title>}
+            <rect
+              x={12}
+              y={couloir.y}
+              width={BANDE}
+              height={couloir.hauteur}
+              fill={montre ? `color-mix(in srgb, ${teinte} 16%, var(--bande, #fff))` : 'var(--bande, #fff)'}
+              stroke="var(--trait, #000)"
+              style={{ transition: 'fill 180ms ease' }}
+            />
+            {couloir.acteur && <circle cx={12 + BANDE / 2} cy={haut - 21} r={4} fill={teinte} stroke={`color-mix(in srgb, ${teinte} 22%, transparent)`} strokeWidth={5} paintOrder="stroke" />}
+            <Lignes
+              lignes={lignes}
+              x={12 + BANDE / 2}
+              y={couloir.y + couloir.hauteur / 2 - (lignes.length - 1) * 7.5 + 4}
+              fontSize={12.5}
+              fontWeight={600}
+              fontStyle={couloir.acteur ? 'normal' : 'italic'}
+              fill={couloir.acteur ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'}
+            />
+          </g>
+        );
+      })}
+      {disposition.piscines.map((piscine) => {
+        const lignes = couper(piscine.partenaire, 13, 2);
+        const haut = piscine.y + piscine.hauteur / 2 - (lignes.length - 1) * 7.5 - 2;
+        const tronque = estTronque(lignes);
+        return (
+          <g key={`piscine-${piscine.partenaire}`} data-bande={piscine.partenaire} className={tronque ? 'pointer-events-auto' : undefined}>
+            {tronque && <title>{piscine.partenaire}</title>}
+            <rect x={12} y={piscine.y} width={BANDE} height={piscine.hauteur} fill="var(--bande, #fff)" stroke="var(--encre-douce, #000)" strokeWidth={1.25} />
+            <Lignes lignes={lignes} x={12 + BANDE / 2} y={haut} fontSize={12.5} fontWeight={600} fill="var(--encre, #000)" />
+            <text x={12 + BANDE / 2} y={haut + (lignes.length - 1) * 15 + 15} textAnchor="middle" fontSize={10.5} fill="var(--encre-douce, #000)">
+              {t.schema.horsDuProcessus}
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, designes, jetons, teintes = new Map(), acteurMontre = null }: Props) => {
+  const t = useTextes();
+  const places = new Map(disposition.noeuds.map((n) => [n.id, n]));
+  const arcs = new Map(graphe.arcs.map((a) => [a.id, a]));
+  const titre = (noeud: Noeud): string =>
+    noeud.genre === 'appel' ? (nomsAppeles.get(noeud.id) ?? t.schema.aChoisir) : noeud.libelle;
+
+  return (
+    <div className="grid w-max">
+    <Acteurs disposition={disposition} teintes={teintes} acteurMontre={acteurMontre} />
+    <svg
+      width={disposition.largeur}
+      height={disposition.hauteur}
+      viewBox={`0 0 ${disposition.largeur} ${disposition.hauteur}`}
+      role="group"
+      aria-label={t.schema.zone}
+      className="block select-none [grid-area:1/1]"
+      onClick={() => surChoix(null)}
+    >
+      <defs>
+        <marker id="pointe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,1 L9,5 L0,9 z" fill="var(--encre-douce, #000)" />
+        </marker>
+        {/* Le flux de message de la notation : un petit cercle à son départ, une pointe creuse à son arrivée. */}
+        <marker id="depart-du-message" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="8" markerHeight="8">
+          <circle cx={5} cy={5} r={3.5} fill="var(--feuille, #fff)" stroke="var(--encre-douce, #000)" strokeWidth={1.4} />
+        </marker>
+        <marker id="pointe-du-message" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto">
+          <path d="M1,1.5 L9,5 L1,8.5 z" fill="var(--feuille, #fff)" stroke="var(--encre-douce, #000)" strokeWidth={1.3} strokeLinejoin="round" />
+        </marker>
+        {/* L'association de données de la notation : des pointillés fins, une pointe ouverte à son arrivée. */}
+        <marker id="pointe-du-document" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+          <path d="M1,1.5 L9,5 L1,8.5" fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.4} strokeLinejoin="round" />
+        </marker>
+      </defs>
+
+      {disposition.couloirs.map((couloir, i) => (
+        <rect
+          key={couloir.acteur || `sans-${i}`}
+          x={12}
+          y={couloir.y}
+          width={disposition.largeur - 24}
+          height={couloir.hauteur}
+          fill={
+            acteurMontre !== null && couloir.acteur.trim() === acteurMontre
+              ? `color-mix(in srgb, ${teinteDe(teintes, couloir.acteur)} 9%, var(--feuille, #fff))`
+              : i % 2
+                ? 'var(--fond, #fff)'
+                : 'var(--feuille, #fff)'
+          }
+          stroke="var(--trait, #000)"
+          style={{ transition: 'fill 180ms ease' }}
+        />
+      ))}
+
+      {disposition.piscines.map((piscine) => (
+        <rect
+          key={`piscine-${piscine.partenaire}`}
+          data-piscine={piscine.partenaire}
+          role="img"
+          aria-label={t.schema.piscine(piscine.partenaire)}
+          x={12}
+          y={piscine.y}
+          width={disposition.largeur - 24}
+          height={piscine.hauteur}
+          fill="var(--feuille, #fff)"
+          stroke="var(--encre-douce, #000)"
+          strokeWidth={1.25}
+        />
+      ))}
+
+      {/*
+        Le cadre d'un sous-processus déplié : ses étapes dedans, son nom en haut à gauche. Il est dessiné sous elles,
+        donc avant elles dans la page : le clic sur son bord, son titre ou son fond le choisit. Pour le clavier et la
+        lecture, un arrêt à sa taille, posé plus loin dans la page, le porte à sa place dans le fil : juste avant son
+        cercle de début.
+      */}
+      {disposition.cadres.map((cadre) => {
+        const nom = graphe.sousProcessus.find((sp) => sp.id === cadre.id)?.libelle.trim() ?? '';
+        const debut = graphe.noeuds.find((n) => n.genre === 'debut-du-sous-processus' && n.dans === cadre.id);
+        if (!debut) return null;
+        const estChoisi = choisi === debut.id;
+        return (
+          <g
+            key={`cadre-${cadre.id}`}
+            data-cadre={cadre.id}
+            aria-hidden="true"
+            className="cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              surChoix(debut.id);
+            }}
+          >
+            <rect
+              x={cadre.x}
+              y={cadre.y}
+              width={cadre.largeur}
+              height={cadre.hauteur}
+              rx={14}
+              fill="var(--feuille, #fff)"
+              fillOpacity={0.7}
+              stroke={estChoisi ? 'var(--accent, #000)' : 'var(--encre-douce, #000)'}
+              strokeWidth={estChoisi ? 2 : 1.2}
+            />
+            <text x={cadre.x + 12} y={cadre.y + 17} fontSize={11.5} fontWeight={600} fill="var(--encre, #000)">
+              {couper(nom || t.schema.aDecrire, Math.max(8, Math.floor((cadre.largeur - 24) / 6.5)), 1)[0]}
+            </text>
+          </g>
+        );
+      })}
+
+      {disposition.arcs.map((trace) => (
+        <path key={trace.id} d={tracer(trace.points)} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.5} markerEnd="url(#pointe)" />
+      ))}
+      {disposition.flux.map((flux) => (
+        <path
+          key={flux.id}
+          data-flux={flux.noeud}
+          d={tracer(flux.points, 6)}
+          fill="none"
+          stroke="var(--encre-douce, #000)"
+          strokeWidth={1.3}
+          strokeDasharray="6 4"
+          markerStart="url(#depart-du-message)"
+          markerEnd="url(#pointe-du-message)"
+        />
+      ))}
+      {/* Les documents : décoratifs ici, la lecture de leur activité les dit en entier. */}
+      {disposition.documents.map((place) => {
+        const doc = graphe.documents.find((d) => d.id === place.id);
+        const nom = doc?.nom.trim() ?? '';
+        const choisie = doc !== undefined && choisi === doc.activite;
+        return (
+          <g key={place.id} data-document={place.id} aria-hidden="true">
+            <path d={tracer(place.association)} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.3} strokeDasharray="2 3" markerEnd="url(#pointe-du-document)" />
+            <g transform={`translate(${place.x} ${place.y})`}>
+              <Feuille l={place.demiLargeur} h={place.demiHauteur} choisi={choisie} />
+            </g>
+            {place.largeurDuNom >= 24 && (
+              <text x={place.x + place.demiLargeur + 4} y={place.y + 4} fontSize={10.5} fill={nom ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'} fontStyle={nom ? undefined : 'italic'}>
+                {rogner(nom || t.schema.documentANommer, Math.floor(place.largeurDuNom / 5.6))}
+              </text>
+            )}
+          </g>
+        );
+      })}
+      {/* Les notes : décoratives ici aussi, la lecture de leur étape les dit en entier. */}
+      {disposition.notes.map((note) => {
+        const choisie = choisi === note.cible || choisi === `${note.cible}:debut`;
+        let y = note.y + 7 + 10;
+        const lignes = note.paragraphes.flatMap((paragraphe, k) => {
+          const depart = y + (k > 0 ? 5 : 0);
+          const vide = paragraphe.length === 0;
+          const sortie = (vide ? [t.schema.noteVide] : paragraphe).map((ligne, i) => ({ ligne, y: depart + i * 14, vide, cle: `${k}-${i}` }));
+          y = depart + Math.max(1, paragraphe.length) * 14;
+          return sortie;
+        });
+        return (
+          <g key={note.id} data-note={note.id} aria-hidden="true">
+            <path d={`M ${note.association.map(([px, py]) => `${px} ${py}`).join(' L ')}`} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.3} strokeDasharray="2 3" />
+            <rect x={note.x} y={note.y} width={note.largeur} height={note.hauteur} fill="var(--feuille, #fff)" fillOpacity={0.85} />
+            <g transform={`translate(${note.x} ${note.y})`}>
+              <Crochet h={note.hauteur} choisi={choisie} />
+            </g>
+            {lignes.map(({ ligne, y: ly, vide, cle }) => (
+              <text key={cle} x={note.x + 8} y={ly} fontSize={11} fill={vide ? 'var(--encre-douce, #000)' : 'var(--encre, #000)'} fontStyle={vide ? 'italic' : undefined}>
+                {ligne}
+              </text>
+            ))}
+          </g>
+        );
+      })}
+      {disposition.arcs.map((trace) => {
+        const libelle = arcs.get(trace.id)?.libelle.trim();
+        return libelle ? (
+          <text
+            key={trace.id}
+            x={trace.ancre[0]}
+            y={trace.ancre[1]}
+            textAnchor={trace.avant ? 'end' : undefined}
+            fontSize={11.5}
+            fontWeight={600}
+            fill="var(--accent, #000)"
+            stroke="var(--feuille, #fff)"
+            strokeWidth={4}
+            paintOrder="stroke"
+          >
+            {ligneDuLibelle(libelle, trace.signes)}
+          </text>
+        ) : null;
+      })}
+
+      {graphe.noeuds.map((noeud) => {
+        const place = places.get(noeud.id);
+        if (!place) return null;
+        const estChoisi = choisi === noeud.id;
+        const estDesigne = !estChoisi && (designes?.has(noeud.id) ?? false);
+        const lecture = lire(noeud, graphe, nomsAppeles.get(noeud.id) ?? null, t.langue === 'en' ? 'en' : 'fr');
+        const dansLaBoite = noeud.genre === 'activite' || noeud.genre === 'activite-logicielle' || noeud.genre === 'appel' || noeud.genre === 'sous-processus';
+        // Le début et la fin d'un sous-processus déplié sont muets : son nom est écrit sur le cadre.
+        const muet = noeud.genre === 'debut-du-sous-processus' || noeud.genre === 'fin-du-sous-processus';
+        // La question d'une décision se pose du côté où aucun chemin ne part.
+        const versLeHaut = disposition.arcs.some((t) => arcs.get(t.id)?.de === noeud.id && (t.points[1]?.[1] ?? place.y) < place.y);
+        const question = noeud.genre === 'aiguillage' || noeud.genre === 'ouverture-inclusive' || noeud.genre === 'controle-reprise';
+        const auDessus = question && !versLeHaut;
+        const texte = titre(noeud);
+        // L'engrenage d'une tâche de service occupe le coin gauche : le texte se resserre et se décale à droite.
+        const engrenage = noeud.genre === 'activite-logicielle';
+        // Le nom d'un imprévu s'écrit sous le bord de l'activité, contre la verticale de son chemin de secours.
+        const bord = noeud.accroche !== undefined;
+        const surLeBord = bord ? placeDuLibelleDuBord(graphe, noeud, place, disposition.arcs) : undefined;
+        const aGauche = surLeBord?.aGauche ?? false;
+        // Une enveloppe reliée à un partenaire écrit son nom à droite : le flux de message descend sous elle.
+        const relie = noeud.partenaire !== undefined && disposition.flux.some((f) => f.noeud === noeud.id);
+        const cadre = noeud.genre === 'debut-du-sous-processus' ? disposition.cadres.find((c) => c.id === noeud.dans) : undefined;
+        const nomDuCadre = cadre ? graphe.sousProcessus.find((sp) => sp.id === cadre.id)?.libelle.trim() || t.schema.aDecrire : '';
+        const lignes = muet ? [] : dansLaBoite ? couper(texte, engrenage ? 16 : 19, 3) : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : couper(texte, question ? 24 : 20, 2);
+        const lAppui = {
+          role: 'button',
+          tabIndex: 0,
+          'aria-pressed': estChoisi,
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            surChoix(noeud.id);
+          },
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              surChoix(noeud.id);
+            }
+          },
+        } as const;
+        return (
+          <Fragment key={noeud.id}>
+          {cadre && (
+            // Le sous-processus entier, au clavier : son halo épouse le cadre, sans le couvrir ni prendre le clic.
+            <g
+              data-arret-du-cadre={cadre.id}
+              {...lAppui}
+              aria-label={`${lecture.symbole}. ${lecture.ici}`}
+              className="pointer-events-none outline-none [&:focus-visible>.halo]:opacity-100 [&:focus-visible>.halo]:transition-none"
+              onFocus={(e) => e.currentTarget.querySelector('.titre-du-cadre')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })}
+            >
+              <rect
+                className="halo transition-opacity duration-150"
+                opacity={0}
+                x={cadre.x - 5}
+                y={cadre.y - 5}
+                width={cadre.largeur + 10}
+                height={cadre.hauteur + 10}
+                rx={18}
+                fill="none"
+                stroke="var(--accent, #000)"
+                strokeWidth={2.5}
+              />
+              <rect className="titre-du-cadre" x={cadre.x} y={cadre.y} width={Math.min(cadre.largeur, 240)} height={Math.min(cadre.hauteur, 60)} fill="none" />
+            </g>
+          )}
+          <g
+            data-noeud={noeud.id}
+            transform={`translate(${place.x} ${place.y})`}
+            {...lAppui}
+            aria-label={cadre ? t.schema.debutDuCadre(nomDuCadre) : `${lecture.symbole}. ${lecture.ici}`}
+            className="cursor-pointer outline-none [&:focus-visible>.halo]:opacity-100 [&:focus-visible>.halo]:transition-none [&:focus-visible>.halo]:[stroke-width:2.5] [&:hover>.halo]:opacity-60"
+            onFocus={(e) => {
+              // Chromium ne fait défiler qu'à moitié un groupe SVG qui prend le focus : on ramène tout le symbole,
+              // halo compris, dans la vue, pour qu'il ne reste pas à demi caché au bord du schéma (WCAG 2.4.11).
+              e.currentTarget.querySelector('.halo')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+            }}
+          >
+            <rect
+              className={`halo transition-opacity duration-150 ${estDesigne ? 'designe' : ''}`}
+              opacity={estChoisi || estDesigne ? 1 : 0}
+              x={-place.demiLargeur - 7}
+              y={-place.demiHauteur - 7}
+              width={2 * place.demiLargeur + 14}
+              height={2 * place.demiHauteur + 14}
+              rx={dansLaBoite ? 16 : place.demiHauteur + 7}
+              fill="var(--accent-doux, #fff)"
+              stroke="var(--accent, #000)"
+              strokeWidth={1}
+              strokeDasharray={estChoisi ? undefined : '3 3'}
+            />
+            <Symbole genre={noeud.genre} l={place.demiLargeur} h={place.demiHauteur} choisi={estChoisi} repetition={noeud.repetition?.mode} />
+            {dansLaBoite ? (
+              <Lignes
+                lignes={lignes.length ? lignes : [t.schema.aDecrire]}
+                x={engrenage ? 9 : 0}
+                y={-(Math.max(1, lignes.length) - 1) * 7.5 + 4 - (noeud.repetition ? 7 : noeud.genre === 'appel' || noeud.genre === 'sous-processus' ? 5 : 0)}
+                fontSize={12.5}
+                fill={lignes.length ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'}
+                fontStyle={lignes.length ? 'normal' : 'italic'}
+              />
+            ) : bord || relie ? (
+              <Lignes
+                lignes={lignes}
+                x={surLeBord?.dx ?? 8}
+                y={surLeBord?.dy ?? place.demiHauteur + 13}
+                pas={13}
+                textAnchor={aGauche ? 'end' : 'start'}
+                fontSize={11}
+                fill="var(--encre, #000)"
+                stroke="var(--feuille, #fff)"
+                strokeWidth={4}
+                paintOrder="stroke"
+              />
+            ) : (
+              <Lignes
+                lignes={lignes}
+                x={0}
+                y={auDessus ? -place.demiHauteur - 10 - (lignes.length - 1) * 14 : place.demiHauteur + 17}
+                pas={14}
+                fontSize={11.5}
+                fill="var(--encre, #000)"
+                stroke="var(--feuille, #fff)"
+                strokeWidth={4}
+                paintOrder="stroke"
+              />
+            )}
+          </g>
+          </Fragment>
+        );
+      })}
+      {jetons &&
+        disposition.arcs.map((trace) => {
+          const n = jetons[trace.id] ?? 0;
+          if (n <= 0) return null;
+          const [x, y] = placeDuJeton(trace.points);
+          return (
+            <g key={`jeton-${trace.id}`} className="jeton pointer-events-none" data-jeton={trace.id}>
+              <circle cx={x} cy={y} r={7.5} fill="var(--accent, #000)" stroke="var(--feuille, #fff)" strokeWidth={2.5} />
+              {n > 1 && (
+                <text x={x} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--feuille, #fff)">
+                  {n}
+                </text>
+              )}
+            </g>
+          );
+        })}
+    </svg>
+    </div>
+  );
+};

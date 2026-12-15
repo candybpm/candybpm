@@ -1,0 +1,34 @@
+{
+  "name": "atelier-de-processus",
+  "version": "1.0.1",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=11.0.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "types": "tsc --noEmit -p tsconfig.json",
+    "verifier": "pnpm types && pnpm test",
+    "couverture": "vitest run --coverage",
+    "interface": "pnpm -C apps/atelier construire",
+    "apercu": "pnpm -C apps/atelier apercu",
+    "audit-rgaa": "pnpm -C apps/atelier audit-rgaa",
+    "parcours": "pnpm -C apps/atelier parcours",
+    "export-public": "node tools/export-public/exporter.mjs"
+  },
+  "devDependencies": {
+    "@atelier/domaine": "workspace:*",
+    "@atelier/projections": "workspace:*",
+    "@types/node": "22.20.8",
+    "@vitest/coverage-v8": "5.1.0",
+    "bpmn-moddle": "10.4.0",
+    "fast-check": "4.11.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0"
+  }
+}

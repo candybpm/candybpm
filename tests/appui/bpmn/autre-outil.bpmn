@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fichier fictif, écrit à la main dans le style d'un autre outil : préfixe bpmn2, couloirs imbriqués, boucle, signal, stock de données. -->
+<bpmn2:definitions xmlns:bpmn2="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" id="Defs" targetNamespace="http://exemple.test/bpmn">
+  <bpmn2:collaboration id="Collab">
+    <bpmn2:participant id="Piscine" name="Traiter une réclamation" processRef="Reclamation" />
+    <bpmn2:participant id="Client" name="Client" />
+    <bpmn2:messageFlow id="M1" sourceRef="Client" targetRef="Debut" />
+  </bpmn2:collaboration>
+  <bpmn2:process id="Reclamation" isExecutable="false">
+    <bpmn2:documentation>Service : Relation client</bpmn2:documentation>
+    <bpmn2:laneSet id="Couloirs">
+      <bpmn2:lane id="Service" name="Service client">
+        <bpmn2:childLaneSet id="SousCouloirs">
+          <bpmn2:lane id="Conseiller" name="Conseiller">
+            <bpmn2:flowNodeRef>Debut</bpmn2:flowNodeRef>
+            <bpmn2:flowNodeRef>Enregistrer</bpmn2:flowNodeRef>
+            <bpmn2:flowNodeRef>Complet</bpmn2:flowNodeRef>
+            <bpmn2:flowNodeRef>Relancer</bpmn2:flowNodeRef>
+            <bpmn2:flowNodeRef>Entree</bpmn2:flowNodeRef>
+          </bpmn2:lane>
+        </bpmn2:childLaneSet>
+      </bpmn2:lane>
+      <bpmn2:lane id="Expert" name="Expert">
+        <bpmn2:flowNodeRef>Analyser</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Calculer</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Ouvrir</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Fermer</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Signal</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Repondre</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Fin</bpmn2:flowNodeRef>
+        <bpmn2:flowNodeRef>Archiver</bpmn2:flowNodeRef>
+      </bpmn2:lane>
+    </bpmn2:laneSet>
+    <bpmn2:startEvent id="Debut" name="Réclamation reçue"><bpmn2:messageEventDefinition /></bpmn2:startEvent>
+    <bpmn2:userTask id="Enregistrer" name="Enregistrer la réclamation" />
+    <bpmn2:sequenceFlow id="f1" sourceRef="Debut" targetRef="Entree" />
+    <bpmn2:exclusiveGateway id="Entree" />
+    <bpmn2:sequenceFlow id="f2" sourceRef="Entree" targetRef="Enregistrer" />
+    <bpmn2:sequenceFlow id="f3" sourceRef="Enregistrer" targetRef="Complet" />
+    <bpmn2:exclusiveGateway id="Complet" name="Le dossier est-il complet ?" />
+    <bpmn2:sequenceFlow id="f4" name="Non" sourceRef="Complet" targetRef="Relancer" />
+    <bpmn2:sendTask id="Relancer" name="Demander les pièces" />
+    <bpmn2:sequenceFlow id="f5" sourceRef="Relancer" targetRef="Entree" />
+    <bpmn2:sequenceFlow id="f6" name="Oui" sourceRef="Complet" targetRef="Ouvrir" />
+    <bpmn2:parallelGateway id="Ouvrir" />
+    <bpmn2:sequenceFlow id="f7" sourceRef="Ouvrir" targetRef="Analyser" />
+    <bpmn2:sequenceFlow id="f8" sourceRef="Ouvrir" targetRef="Calculer" />
+    <bpmn2:task id="Analyser" name="Analyser le litige">
+      <bpmn2:standardLoopCharacteristics />
+      <bpmn2:dataInputAssociation id="d1"><bpmn2:sourceRef>Contrat</bpmn2:sourceRef><bpmn2:targetRef>Analyser</bpmn2:targetRef></bpmn2:dataInputAssociation>
+    </bpmn2:task>
+    <bpmn2:serviceTask id="Calculer" name="Calculer le geste commercial" />
+    <bpmn2:dataObjectReference id="Contrat" name="Contrat" dataObjectRef="ObjetContrat" />
+    <bpmn2:dataObject id="ObjetContrat" />
+    <bpmn2:dataStoreReference id="Base" name="Base clients" />
+    <bpmn2:sequenceFlow id="f9" sourceRef="Analyser" targetRef="Fermer" />
+    <bpmn2:sequenceFlow id="f10" sourceRef="Calculer" targetRef="Fermer" />
+    <bpmn2:parallelGateway id="Fermer" />
+    <bpmn2:sequenceFlow id="f11" sourceRef="Fermer" targetRef="Signal" />
+    <bpmn2:intermediateThrowEvent id="Signal" name="Litige instruit"><bpmn2:signalEventDefinition /></bpmn2:intermediateThrowEvent>
+    <bpmn2:sequenceFlow id="f12" sourceRef="Signal" targetRef="Repondre" />
+    <bpmn2:task id="Repondre" name="Répondre au client" />
+    <bpmn2:boundaryEvent id="Delai" name="Sous 8 jours" attachedToRef="Repondre"><bpmn2:timerEventDefinition /></bpmn2:boundaryEvent>
+    <bpmn2:sequenceFlow id="f13" sourceRef="Delai" targetRef="Archiver" />
+    <bpmn2:task id="Archiver" name="Classer sans suite" />
+    <bpmn2:sequenceFlow id="f14" sourceRef="Archiver" targetRef="Abandon" />
+    <bpmn2:endEvent id="Abandon" name="Réclamation classée" />
+    <bpmn2:sequenceFlow id="f15" sourceRef="Repondre" targetRef="Fin" />
+    <bpmn2:endEvent id="Fin" name="Client informé" />
+    <bpmn2:textAnnotation id="Note"><bpmn2:text>Vérifier le numéro de contrat</bpmn2:text></bpmn2:textAnnotation>
+    <bpmn2:association id="a1" sourceRef="Enregistrer" targetRef="Note" />
+    <bpmn2:group id="Groupe" />
+  </bpmn2:process>
+</bpmn2:definitions>

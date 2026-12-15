@@ -1,0 +1,207 @@
+/** Récits tirés au hasard pour les tests par propriétés. */
+import fc from 'fast-check';
+import { avecCheminsChanges, parcourir, reecrire, type CheminDeDecision, type Etape, type GenerateurId, type Processus } from '@atelier/domaine';
+import { compteur, processusAvec } from './recits';
+
+/** Forme d'un récit sans identifiants : ils sont posés ensuite, de façon déterministe. */
+type Forme =
+  | { t: 'activite' }
+  | { t: 'repetee'; mode: 'a-la-suite' | 'en-meme-temps' }
+  | { t: 'documentee'; documents: { sens: 'lu' | 'produit'; nom: string }[] }
+  | { t: 'imprevue'; imprevus: { nature: 'delai' | 'echec' | 'relance' | 'message'; etapes: Forme[]; fin: boolean; variante: 0 | 1 | 2 }[] }
+  | { t: 'attente' }
+  | { t: 'envoi' }
+  | { t: 'escalade' }
+  | { t: 'appel' }
+  | { t: 'decision'; chemins: { etapes: Forme[]; fin: boolean }[] }
+  | { t: 'course'; chemins: { nature: 'echeance' | 'message'; etapes: Forme[]; fin: boolean }[] }
+  | { t: 'parallele'; chemins: Forme[][] }
+  | { t: 'inclusive'; chemins: Forme[][] }
+  | { t: 'reprise'; corps: Forme[]; correction: Forme[] }
+  | { t: 'sous-processus'; replie: boolean; etapes: Forme[]; escalade: Forme[] | null; echec: { etapes: Forme[]; fin: boolean } | null };
+
+const formes = fc.letrec<{ etape: Forme; suite: Forme[] }>((lien) => ({
+  suite: fc.array(lien('etape'), { maxLength: 3 }),
+  etape: fc.oneof(
+    { maxDepth: 3, withCrossShrink: true },
+    fc.constantFrom<Forme>({ t: 'activite' }, { t: 'attente' }, { t: 'envoi' }, { t: 'escalade' }, { t: 'appel' }, { t: 'repetee', mode: 'en-meme-temps' }, { t: 'repetee', mode: 'a-la-suite' }),
+    fc.record({
+      t: fc.constant('decision' as const),
+      chemins: fc.array(fc.record({ etapes: lien('suite'), fin: fc.boolean() }), { minLength: 1, maxLength: 3 }),
+    }),
+    // Plusieurs événements attendus ; le premier arrivé choisit le chemin.
+    fc.record({
+      t: fc.constant('course' as const),
+      chemins: fc.array(fc.record({ nature: fc.constantFrom<'echeance' | 'message'>('echeance', 'message'), etapes: lien('suite'), fin: fc.boolean() }), { minLength: 2, maxLength: 3 }),
+    }),
+    // Une activité qui lit ou laisse des documents ; des noms qui ne diffèrent que par la casse sont un même document.
+    fc.record({
+      t: fc.constant('documentee' as const),
+      documents: fc.array(fc.record({ sens: fc.constantFrom<'lu' | 'produit'>('lu', 'produit'), nom: fc.constantFrom('Facture', 'facture ', 'Bon de commande', '') }), { minLength: 1, maxLength: 3 }),
+    }),
+    fc.record({ t: fc.constant('parallele' as const), chemins: fc.array(lien('suite'), { minLength: 1, maxLength: 3 }) }),
+    // Selon le cas, un chemin, plusieurs ou tous : la jonction n'attend que ceux qui ont été pris.
+    fc.record({ t: fc.constant('inclusive' as const), chemins: fc.array(lien('suite'), { minLength: 1, maxLength: 3 }) }),
+    fc.record({ t: fc.constant('reprise' as const), corps: lien('suite'), correction: lien('suite') }),
+    // Des étapes rangées sous un nom, chez un autre acteur que leurs voisines : le sous-processus impose le sien.
+    // Son bord rattrape parfois les escalades : leur chemin, hors du cadre, a ses propres acteurs.
+    // Il rattrape parfois son échec : ses chemins qui s'arrêtent le font alors échouer, et le chemin de son bord reprend
+    // la suite ou s'arrête sur une issue.
+    fc.record({
+      t: fc.constant('sous-processus' as const),
+      replie: fc.boolean(),
+      etapes: lien('suite'),
+      escalade: fc.option(lien('suite'), { nil: null }),
+      echec: fc.option(fc.record({ etapes: lien('suite'), fin: fc.boolean() }), { nil: null }),
+    }),
+    // Une activité qui porte un ou deux imprévus, au plus un de chaque nature.
+    fc.record({
+      t: fc.constant('imprevue' as const),
+      imprevus: fc.uniqueArray(
+        fc.record({
+          nature: fc.constantFrom<'delai' | 'echec' | 'relance' | 'message'>('delai', 'echec', 'relance', 'message'),
+          etapes: lien('suite'),
+          fin: fc.boolean(),
+          // Pour un message : 0 l'arrête, 1 se traite à côté, 2 l'arrête sans dire qui l'envoie.
+          variante: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+        }),
+        { minLength: 1, maxLength: 4, selector: (i) => i.nature },
+      ),
+    }),
+  ),
+}));
+
+/**
+ * `dedans` : dans un sous-processus. Aucun chemin n'y termine le processus (en BPMN, la fin n'arrêterait que le
+ * sous-processus, et la bonne formation le signale), et l'on n'y ouvre pas un second sous-processus. S'il rattrape son
+ * échec (`'echec'`), un chemin qui s'arrête le fait échouer, même dans une branche menée en même temps que d'autres.
+ *
+ * `ensemble` : dans une branche menée en même temps que d'autres. Une fin n'y est permise que si elle arrête tout.
+ * Ailleurs, certaines fins arrêtent tout aussi : le second chemin d'une décision, et la fin d'un échec.
+ */
+const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' = false, ensemble = false): Etape => {
+  const id = gen('e');
+  const suite = (formes: readonly Forme[], dansUnEnsemble = ensemble): Etape[] => formes.map((f) => batir(f, gen, dedans, dansUnEnsemble));
+  const fin = (oui: boolean, arret = false) =>
+    !oui ? null : dedans === 'echec' ? { libelle: 'Pièces manquantes', echec: true as const } : dedans ? null : arret || ensemble ? { libelle: 'Arrêt', arreteTout: true as const } : { libelle: 'Arrêt' };
+  switch (forme.t) {
+    case 'activite':
+      return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne' };
+    case 'repetee':
+      return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne', repetition: { quoi: 'ligne', mode: forme.mode } };
+    case 'documentee':
+      return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne', documents: forme.documents.map((d) => ({ id: gen('doc'), ...d })) };
+    case 'imprevue':
+      return {
+        id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne',
+        imprevus: forme.imprevus.map((i) => ({
+          id: gen('c'), nature: i.nature, libelle: { delai: 'Trop long', echec: 'Échec', relance: 'Relance', message: 'Annulation' }[i.nature], etapes: suite(i.etapes),
+          fin: fin(i.fin && i.nature !== 'relance' && !(i.nature === 'message' && i.variante === 1), i.nature === 'echec'),
+          // Pour une relance, le même tirage dit si elle se répète : elle n'a pas d'issue à choisir.
+          ...(i.fin && i.nature === 'relance' ? { repete: true as const } : {}),
+          ...(i.nature === 'message' && i.variante === 1 ? { sansInterrompre: true as const } : {}),
+          ...(i.nature === 'message' && i.variante !== 2 ? { partenaire: 'Client' } : {}),
+        })),
+      };
+    case 'attente':
+      return { id, type: 'attente', nature: 'echeance', libelle: 'Attendre', acteur: 'A' };
+    case 'envoi':
+      // Un envoi part vers un partenaire : sa piscine et le flux de message entrent dans les propriétés.
+      return { id, type: 'envoi', libelle: 'Prévenir', acteur: 'A', partenaire: 'Client' };
+    case 'escalade':
+      // On ne fait remonter un problème que d'un sous-processus : ailleurs, la bonne formation le refuserait.
+      return dedans ? { id, type: 'escalade', libelle: 'Faire remonter', acteur: '' } : { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne' };
+    case 'appel':
+      return { id, type: 'appel', processusId: null, acteur: 'A' };
+    case 'decision':
+      return {
+        id, type: 'decision', libelle: 'Question ?', acteur: 'A',
+        chemins: forme.chemins.map((c, i): CheminDeDecision => ({
+          id: gen('c'), reponse: `R${i}`, etapes: suite(c.etapes), fin: fin(c.fin, i === 1),
+        })),
+      };
+    case 'course':
+      return {
+        id, type: 'course', acteur: 'A',
+        chemins: forme.chemins.map((c, i) => ({
+          id: gen('c'), nature: c.nature, libelle: `E${i}`, etapes: suite(c.etapes), fin: fin(c.fin),
+          ...(c.nature === 'message' ? { partenaire: 'Fournisseur' } : {}),
+        })),
+      };
+    case 'parallele':
+      return { id, type: 'parallele', chemins: forme.chemins.map((c) => ({ id: gen('c'), etapes: suite(c, true) })) };
+    case 'inclusive':
+      return { id, type: 'inclusive', libelle: 'Qu’implique le dossier ?', acteur: 'A', chemins: forme.chemins.map((c, i) => ({ id: gen('c'), condition: `S${i}`, etapes: suite(c, true) })) };
+    case 'reprise':
+      return {
+        id, type: 'reprise', libelle: 'Est-ce bon ?', acteur: 'A', sortie: 'Oui', retour: 'Non',
+        chemins: [forme.corps, forme.correction].map((c) => ({ id: gen('c'), etapes: suite(c) })),
+      };
+    case 'sous-processus':
+      if (dedans) return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne' };
+    {
+      const contenu = forme.etapes.map((f) => batir(f, gen, forme.echec ? 'echec' : true));
+      const imprevus = [
+        ...(forme.escalade ? [{ id: gen('c'), nature: 'escalade' as const, libelle: 'Escalade', etapes: forme.escalade.map((f) => withActeur(batir(f, gen), 'C')), fin: null }] : []),
+        ...(forme.echec
+          ? [{ id: gen('c'), nature: 'echec' as const, libelle: 'Dossier incomplet', etapes: forme.echec.etapes.map((f) => withActeur(batir(f, gen, false, ensemble), 'D')), fin: fin(forme.echec.fin) }]
+          : []),
+      ];
+      return {
+        id, type: 'sous-processus', libelle: 'Préparer', acteur: 'B',
+        chemins: [{ id: gen('c'), etapes: contenu }],
+        ...(forme.replie ? { replie: true as const } : {}),
+        ...(imprevus.length ? { imprevus } : {}),
+      };
+    }
+  }
+};
+
+/** Le chemin d'une escalade part chez celui qui tranche : un autre couloir que le sous-processus. */
+const withActeur = (etape: Etape, acteur: string): Etape => (etape.type === 'parallele' || etape.type === 'sous-processus' ? etape : { ...etape, acteur });
+
+/** Des notes de toutes tailles : vide, courte, longue, un mot qui ne tient pas sur une ligne, plusieurs paragraphes. */
+const TEXTES_DE_NOTE = [
+  '',
+  'Double signature',
+  'Au-delà de 5 000 €, la direction financière signe aussi le bon de commande avant tout envoi.',
+  'https://intranet.exemple/procedures/achats/seuils-et-delegations',
+  'Délai légal de paiement : 30 jours à compter de la réception de la facture, sauf accord écrit plus court avec le fournisseur, et jamais plus de 60 jours.',
+];
+
+/** Des notes posées au hasard sur les étapes, chemins compris : un tirage dit sur quelle étape, l'autre quel texte. */
+const notesAuHasard = fc.array(fc.tuple(fc.nat(), fc.nat({ max: TEXTES_DE_NOTE.length - 1 })), { maxLength: 5 });
+
+/**
+ * Les mêmes récits, aux libellés longs : questions, attentes, imprévus, réponses et fins sur deux ou trois lignes. Ce
+ * sont eux qui descendent le plus loin sous leur symbole, ou montent au-dessus d'un losange.
+ */
+const allonger = (etapes: readonly Etape[]): Etape[] =>
+  etapes.map((e): Etape => {
+    const long = avecCheminsChanges(e, (c) => {
+      const avec: Record<string, unknown> = { ...c, etapes: allonger(c.etapes) };
+      if ('reponse' in avec) avec.reponse = `${String(avec.reponse)}, au-delà du seuil fixé`;
+      if ('libelle' in avec) avec.libelle = '15 jours sans réponse du fournisseur';
+      if ('fin' in avec && avec.fin) avec.fin = { ...avec.fin, libelle: 'Demande abandonnée faute de réponse' };
+      return avec as unknown as typeof c;
+    });
+    if (long.type === 'attente' || long.type === 'envoi' || long.type === 'escalade') return { ...long, libelle: 'Attendre la réponse écrite du fournisseur' };
+    if (long.type === 'decision' || long.type === 'inclusive' || long.type === 'reprise') return { ...long, libelle: 'Le montant dépasse-t-il le seuil de délégation du service ?' };
+    return long;
+  });
+
+export const recitsAuHasard: fc.Arbitrary<Processus> = fc.tuple(formes.suite, notesAuHasard, fc.boolean()).map(([suite, tirages, longs]) => {
+  const gen = compteur();
+  const brut = suite.map((f) => batir(f, gen));
+  const sans = processusAvec(gen, longs ? allonger(brut) : brut);
+  const ids: string[] = [];
+  parcourir(sans.etapes, (e) => ids.push(e.id));
+  if (!ids.length || !tirages.length) return sans;
+  const notes = new Map<string, { id: string; texte: string }[]>();
+  for (const [quelle, texte] of tirages) {
+    const id = ids[quelle % ids.length] as string;
+    notes.set(id, [...(notes.get(id) ?? []), { id: gen('note'), texte: TEXTES_DE_NOTE[texte] ?? '' }]);
+  }
+  return { ...sans, etapes: reecrire(sans.etapes, 'racine', (liste) => liste.map((e): Etape => (notes.has(e.id) ? ({ ...e, notes: notes.get(e.id) ?? [] } as Etape) : e))) as Etape[] };
+});
+

@@ -1,0 +1,31 @@
+.DS_Store
+__pycache__/
+.pytest_cache/
+.venv/
+node_modules/
+*.log
+.env
+.env.*
+
+# Générés par index_adr.py quand on l'exécute sur le registre lui-même au lieu
+# d'une copie : jamais versionnés, la CI les recalcule.
+docs/adr/index.html
+docs/adr/decisions.json
+docs/adr/**/index.html
+docs/adr/**/modele.json
+
+# Réglages locaux de Claude Code, propres à chaque poste.
+.claude/settings.local.json
+
+# Produits des tests.
+coverage/
+
+# Page construite et photos d'aperçu : recalculées, jamais versionnées.
+apps/*/dist/
+apps/*/apercus/
+
+# Le logo candyBPM reste sur le poste du propriétaire : la construction le lit s’il est là.
+logo/
+
+# Site de présentation : dossier produit, recalculé, jamais versionné.
+site/

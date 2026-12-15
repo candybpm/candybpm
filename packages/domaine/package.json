@@ -1,0 +1,10 @@
+{
+  "name": "@atelier/domaine",
+  "private": true,
+  "version": "0.0.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
