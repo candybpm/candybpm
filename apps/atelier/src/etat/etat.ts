@@ -35,6 +35,8 @@ export type Action =
   | { readonly type: 'geste'; readonly geste: Geste; readonly cle?: string }
   /** La signature écrite dans le fichier : elle suit l'enregistrement, sans pas d'historique. */
   | { readonly type: 'signer'; readonly id: Id; readonly modification: Modification | undefined }
+  /** L'exemple intact réécrit dans l'autre langue : ce n'est pas un geste de la personne, il ne s'annule pas. */
+  | { readonly type: 'traduire-l-exemple'; readonly atelier: Atelier }
   | { readonly type: 'annuler' }
   | { readonly type: 'retablir' }
   | { readonly type: 'oublier-le-refus' };
@@ -70,6 +72,8 @@ export const reduire = (etat: Etat, action: Action): Etat => {
       const processus = { ...etat.atelier.processus, [action.id]: avecModification(p, action.modification) };
       return { ...etat, atelier: { ...etat.atelier, processus } };
     }
+    case 'traduire-l-exemple':
+      return { ...etat, atelier: action.atelier };
     case 'annuler': {
       const avant = etat.passe.at(-1);
       if (!avant) return etat;

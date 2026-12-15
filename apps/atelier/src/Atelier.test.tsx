@@ -562,6 +562,21 @@ describe('l’écran de l’atelier', () => {
     expect(screen.getByRole('button', { name: /Exclusive gateway\. The question/ })).toBeTruthy();
   });
 
+  it('passe l’exemple intact dans la langue choisie, et le laisse tel quel dès qu’on y a touché', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+
+    await u.click(screen.getByRole('button', { name: 'EN — Switch to English' }));
+    expect(screen.getByLabelText('Process name')).toHaveProperty('value', 'Welcome a new employee');
+    // Ce n'est pas un geste de la personne : rien à annuler.
+    expect(screen.getByRole('button', { name: /Undo/ })).toHaveProperty('disabled', true);
+
+    await u.clear(screen.getByLabelText('Process name'));
+    await u.type(screen.getByLabelText('Process name'), 'Welcome an intern');
+    await u.click(screen.getByRole('button', { name: 'FR — Passer en français' }));
+    expect(screen.getByLabelText('Nom du processus')).toHaveProperty('value', 'Welcome an intern');
+  });
+
   it('dit, au bout d’un chemin, si l’on reprend la suite ou si le processus se termine', async () => {
     const u = userEvent.setup();
     ouvrir();

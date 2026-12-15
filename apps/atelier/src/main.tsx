@@ -8,13 +8,15 @@ import { identifiantsDuNavigateur } from './adaptateurs/identifiants';
 import { garder, garderApparence, garderSignataire, relire, relireApparence, relireSignataire } from './adaptateurs/memoire-locale';
 import { pleinEcranDuNavigateur } from './adaptateurs/plein-ecran';
 import { telechargerDansLeNavigateur } from './adaptateurs/telechargement';
-import { atelierDExemple } from './exemple';
+import { atelierDExemple, traduireLExemple } from './exemple';
 import './styles.css';
 
 // La langue que l'adresse demande (?lang=en, depuis le site anglais) passe avant celle du navigateur et de la dernière visite.
 const demandee = langueDeLAdresse(location.search);
 const apparence = demandee ? { ...relireApparence(), langue: demandee } : relireApparence();
-const garde = relire();
+const relu = relire();
+// L'exemple gardé d'une visite en français, rouvert depuis le site anglais, passe en anglais s'il est resté intact.
+const garde = relu && (traduireLExemple(relu, apparence.langue === 'fr' ? 'en' : 'fr', apparence.langue) ?? relu);
 const exemple = garde ? null : atelierDExemple(identifiantsDuNavigateur, apparence.langue);
 const racine = document.getElementById('racine');
 

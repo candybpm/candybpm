@@ -93,8 +93,9 @@ export const parcours = [
       p.verifier(nuit.theme === 'nuit' && nuit.fond !== depart.fond, `Le thème devait passer en nuit, fond compris ; thème ${nuit.theme}, fond ${depart.fond} → ${nuit.fond}.`);
       p.verifier(await onglet.getByRole('button', { name: 'Passer en mode jour' }).isVisible(), 'Le bouton devait maintenant s’intituler « Passer en mode jour ».');
 
-      // EN : toute l'interface bascule. Les exemples, eux, naissent au premier lancement dans la langue du système
-      // (P02b) et sont ensuite des données de la personne : la bascule ne réécrit pas leur texte.
+      // EN : toute l'interface bascule. Les exemples naissent au premier lancement dans la langue du système (P02b) ;
+      // tant que personne n'y a touché, ils suivent la langue de l'écran. Retouchés, ce sont des données de la
+      // personne : la bascule ne réécrit plus leur texte (P43).
       await onglet.getByRole('button', { name: 'EN — Switch to English' }).click();
       await p.attendre(700);
       p.verifier((await onglet.getByRole('heading', { level: 1 }).getByText('candyBPM').or(onglet.getByRole('heading', { level: 1 }).getByRole('img', { name: 'candyBPM' })).count()) > 0, 'Le titre de la page devait rester « candyBPM » en anglais.');
@@ -105,7 +106,7 @@ export const parcours = [
       await p.nePasVoir('Le récit, étape par étape');
       await p.nePasVoir('Tout commence quand');
       const nom = await onglet.getByRole('textbox', { name: 'Process name' }).inputValue();
-      p.verifier(nom === 'Accueillir un nouveau collaborateur', `Le texte de l’exemple, donnée de la personne, devait rester tel quel ; il devient « ${nom} ».`);
+      p.verifier(nom === 'Welcome a new employee', `L’exemple intact devait passer en anglais avec l’écran ; il dit « ${nom} ».`);
 
       // ⇄ : le récit passe à droite.
       await onglet.getByRole('button', { name: 'Move the story to the right' }).click();

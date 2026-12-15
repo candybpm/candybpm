@@ -103,7 +103,7 @@ import { Confirmer } from './composants/Confirmer';
 import { Suivi } from './composants/Suivi';
 import { Icone } from './composants/Icone';
 import { ChoixDuProcessus } from './composants/ChoixDuProcessus';
-import { atelierDExemple } from './exemple';
+import { atelierDExemple, traduireLExemple } from './exemple';
 import { teintesDuProcessus } from './composants/teintes';
 import type { PleinEcran } from './adaptateurs/plein-ecran';
 import type { AccesAuxDossiers, DossierPartage, DossierRetenu } from './adaptateurs/dossier-partage';
@@ -1031,8 +1031,10 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
           <Bouton
             onClick={(e) => {
               const langue = apparence.langue === 'fr' ? 'en' : 'fr';
+              const traduit = traduireLExemple(etat.atelier, apparence.langue, langue);
               basculerEnBeaute('langue', e.currentTarget, () => {
                 basculer({ langue });
+                if (traduit) envoyer({ type: 'traduire-l-exemple', atelier: traduit });
                 document.documentElement.lang = langue;
               });
             }}

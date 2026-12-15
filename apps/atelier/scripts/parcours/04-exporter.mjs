@@ -59,11 +59,11 @@ export const parcours = [
       for (const attendu of ['# Accueillir un nouveau collaborateur', 'Tout commence quand', '## Étapes', 'C’est réussi quand', '**Manager** se demande : La période d’essai est-elle concluante ?', 'Commander auprès d’un fournisseur'])
         p.verifier(lisible(procedure.contenu).includes(lisible(attendu)), `La procédure française devait contenir « ${attendu} ».`);
 
-      // En anglais, la procédure suit la langue de l'écran ; le texte du récit reste celui de la personne.
+      // En anglais, la procédure suit la langue de l'écran ; l'exemple, intact, aussi (P43).
       await onglet.getByRole('button', { name: 'EN — Switch to English' }).click();
       const enAnglais = await exporter(p, /^The written procedure/);
       p.verifier(enAnglais.nom.endsWith('.md'), `La procédure anglaise devait être un fichier .md ; c’est ${enAnglais.nom}.`);
-      for (const attendu of ['It all starts when', '## Steps', 'It succeeds when', '**Manager** asks: La période d’essai est-elle concluante ?'])
+      for (const attendu of ['It all starts when', '## Steps', 'It succeeds when', '**Manager** asks: Is the probation period successful?'])
         p.verifier(lisible(enAnglais.contenu).includes(lisible(attendu)), `La procédure anglaise devait contenir « ${attendu} ».`);
       for (const absent of ['## Étapes', 'Tout commence quand', 'se demande :'])
         p.verifier(!lisible(enAnglais.contenu).includes(lisible(absent)), `La procédure anglaise ne devait plus contenir « ${absent} ».`);

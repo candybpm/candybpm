@@ -24,6 +24,7 @@ import {
   type GenerateurId,
   type Processus,
   type Reprise,
+  reconnaitreAtelier,
 } from '@atelier/domaine';
 
 const MOTS = {
@@ -229,4 +230,58 @@ export const atelierDExemple = (gen: GenerateurId, langue: 'fr' | 'en' = 'fr'): 
     ],
   };
   return { atelier: { processus: { [accueil.id]: accueil, [achat.id]: achat, [paie.id]: paie, [cloture.id]: cloture } }, ouvert: accueil.id };
+};
+
+/** Les identifiants d'un atelier, dans l'ordre où on les rencontre en le parcourant. */
+const identifiantsDansLOrdre = (atelier: Atelier): string[] => {
+  const ids: string[] = [];
+  const parcourir = (valeur: unknown): void => {
+    if (Array.isArray(valeur)) return valeur.forEach(parcourir);
+    if (typeof valeur !== 'object' || valeur === null) return;
+    for (const [cle, v] of Object.entries(valeur)) {
+      if (cle === 'id' && typeof v === 'string' && !ids.includes(v)) ids.push(v);
+      parcourir(v);
+    }
+  };
+  parcourir(atelier);
+  return ids;
+};
+
+/** L'atelier où chaque identifiant, en valeur comme en clé, devient son rang : deux exemples tirés à part se comparent alors. */
+const sansIdentifiants = (valeur: unknown, rangs: ReadonlyMap<string, string>): unknown => {
+  if (typeof valeur === 'string') return rangs.get(valeur) ?? valeur;
+  if (Array.isArray(valeur)) return valeur.map((v) => sansIdentifiants(v, rangs));
+  if (typeof valeur !== 'object' || valeur === null) return valeur;
+  return Object.fromEntries(Object.entries(valeur).map(([cle, v]) => [rangs.get(cle) ?? cle, sansIdentifiants(v, rangs)]));
+};
+
+/** La forme que la mémoire du navigateur rend : l'atelier tout juste né et l'atelier relu se comparent sur le même pied. */
+const commeRelu = (atelier: Atelier): Atelier | null => reconnaitreAtelier(JSON.parse(JSON.stringify(atelier)));
+
+/**
+ * L'exemple, tant que personne n'y a touché, parle la langue de l'écran : changer de langue le réécrit dans l'autre.
+ * Rend l'atelier traduit, avec les mêmes identifiants (le processus ouvert reste ouvert) ; `null` dès que l'atelier
+ * n'est plus l'exemple intact de la langue quittée : ce qu'une personne a écrit ne se traduit jamais à sa place.
+ */
+export const traduireLExemple = (atelier: Atelier, de: 'fr' | 'en', vers: 'fr' | 'en'): Atelier | null => {
+  if (de === vers) return null;
+  // La référence est l'exemple tiré avec des identifiants numérotés. Ses identifiants et ceux de l'atelier, rencontrés
+  // dans le même ordre de parcours, se répondent un à un : l'exemple traduit, tiré à nouveau, reprend ceux de l'atelier.
+  let n = 0;
+  const numeroter: GenerateurId = (prefixe) => `${prefixe}-${n++}`;
+  const reference = commeRelu(atelierDExemple(numeroter, de).atelier);
+  const lu = commeRelu(atelier);
+  if (!reference || !lu) return null;
+  const ordreReference = identifiantsDansLOrdre(reference);
+  const ordreAtelier = identifiantsDansLOrdre(lu);
+  if (ordreReference.length !== ordreAtelier.length) return null;
+  const rangs = (ordre: readonly string[]) => new Map(ordre.map((id, i) => [id, `#${i}`]));
+  if (JSON.stringify(sansIdentifiants(reference, rangs(ordreReference))) !== JSON.stringify(sansIdentifiants(lu, rangs(ordreAtelier)))) return null;
+  const correspondance = new Map(ordreReference.map((id, i) => [id, ordreAtelier[i]!]));
+  let m = 0;
+  const reprendre: GenerateurId = (prefixe) => {
+    const id = `${prefixe}-${m++}`;
+    return correspondance.get(id) ?? id;
+  };
+  return atelierDExemple(reprendre, vers).atelier;
 };
