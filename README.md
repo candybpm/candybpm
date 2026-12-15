@@ -11,7 +11,10 @@
 
 candyBPM s'adresse aux personnes qui connaissent leur métier, pas le BPMN. Vous décrivez le travail en étapes, avec vos mots : « la comptable vérifie la facture », « une question se pose ». Le diagramme BPMN 2.0 est calculé à partir de ce récit : il est toujours bien formé, et chaque symbole s'explique à l'écran.
 
-![Un processus raconté à gauche, son diagramme calculé à droite](docs/images/apercu.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/apercu-nuit-fr.png">
+  <img src="docs/images/apercu-fr.png" alt="Un processus raconté à gauche, son diagramme calculé à droite">
+</picture>
 
 ## L'essayer
 

@@ -11,7 +11,10 @@
 
 candyBPM is for people who know their job, not BPMN. You describe the work step by step, in your own words: "the accountant checks the invoice", "a question comes up". The BPMN 2.0 diagram is computed from that narrative: it is always well-formed, and every symbol is explained on screen.
 
-![A process described on the left, its computed diagram on the right](docs/images/apercu.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/apercu-nuit-en.png">
+  <img src="docs/images/apercu-en.png" alt="A process described on the left, its computed diagram on the right">
+</picture>
 
 ## Try it
 
