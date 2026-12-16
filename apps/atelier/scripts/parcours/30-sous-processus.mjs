@@ -73,7 +73,8 @@ export const parcours = [
       await sp.getByRole('button', { name: '+ Et ensuite ?' }).first().click();
       const menu = onglet.getByRole('list', { name: 'Que se passe-t-il ensuite ?' });
       await menu.waitFor();
-      p.verifier(!(await menu.getByRole('button', { name: /^On regroupe des étapes sous un nom/ }).count()), 'Le menu du dedans ne devait pas proposer « On regroupe des étapes sous un nom ».');
+      p.verifier(await menu.getByRole('button', { name: /^On réutilise un autre processus/ }).count(), 'Dedans, le sixième geste devait être « On réutilise un autre processus ».');
+      p.verifier(!(await menu.getByRole('button', { name: /^On regroupe/ }).count()), 'Le menu du dedans ne devait pas proposer de regrouper des étapes.');
       await onglet.keyboard.press('Escape');
       if (await menu.count()) await recit(p).getByRole('button', { name: 'Fermer' }).first().click();
 
@@ -262,11 +263,11 @@ export const parcours = [
     titre: 'Créer un sous-processus : le nommer, y raconter une étape et une question ; la réponse ne termine pas le processus',
     jouer: async (p) => {
       await p.choisirProcessus(/Accueillir un nouveau collaborateur/);
-      await ajouter(p, recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last(), /^On regroupe des étapes sous un nom/);
+      await ajouter(p, recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last(), /^On regroupe, on réutilise/);
       const sp = recit(p).getByRole('listitem').filter({ hasText: 'mène le sous-processus :' }).last();
       await sp.getByRole('textbox', { name: 'Quel sous-processus ?' }).fill('Préparer le poste');
       // La première étape du sous-processus est une question : ses réponses ne proposent pas de terminer le processus.
-      await ajouter(p, sp.getByRole('button', { name: '+ Quelle est la première étape du sous-processus ?' }), /^Une question se pose/);
+      await ajouter(p, sp.getByRole('button', { name: '+ Quelle est la première étape du sous-processus ?' }), /^Les chemins se séparent/);
       await sp.getByRole('textbox', { name: 'Quelle question ?' }).fill('Le poste est-il prêt ?');
       await p.attendre(250);
       const reponses = sp.getByRole('group', { name: /^Après « / });

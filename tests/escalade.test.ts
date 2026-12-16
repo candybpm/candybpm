@@ -77,9 +77,8 @@ describe('« On fait remonter un problème », l’escalade d’un sous-processu
     const escalade = creerImprevu(gen, 'escalade', '', [], { libelle: 'ignorée' });
     expect(escalade.fin).toBeNull();
     expect(interrompt(escalade)).toBe(false);
-    // Une activité ne rattrape pas d'escalade ; un sous-processus ne prévoit rien d'autre sur son bord.
+    // Une activité ne rattrape pas d'escalade.
     expect(ajouterImprevu(p, activite.id, escalade)).toMatchObject({ ok: false, refus: { motif: 'pas-un-sous-processus' } });
-    expect(ajouterImprevu(p, sp.id, creerImprevu(gen, 'delai'))).toMatchObject({ ok: false, refus: { motif: 'pas-une-activite' } });
     const pose = ajouterImprevu(p, sp.id, { ...escalade, fin: { libelle: 'forcée' } });
     expect(pose.ok && (pose.valeur.etapes[1] as SousProcessus).imprevus).toEqual([escalade]);
     const encore = pose.ok ? ajouterImprevu(pose.valeur, sp.id, creerImprevu(gen, 'escalade')) : null;

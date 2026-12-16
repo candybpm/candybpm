@@ -59,7 +59,7 @@ describe('export BPMN de diffusion', () => {
     expect(processus).toHaveLength(2);
     expect(xml).toContain(`name="${echapperXml(achat.nom)}"`);
     // L'appel désigne le second processus du fichier.
-    expect(xml).toMatch(/<bpmn:callActivity id="P1_Element_\d+" name="Commander auprès d’un fournisseur" calledElement="Processus_2">/);
+    expect(xml).toMatch(new RegExp(`<bpmn:callActivity id="Element_[^"]+" name="Commander auprès d’un fournisseur" calledElement="Processus_${achat.id}">`));
     // Les activités racontées sont de simples tâches ; l'attente d'une date, un événement minuterie.
     const genres = new Set(processus.flatMap((p) => p.flowElements ?? []).map((e) => e.$type));
     expect(genres).toEqual(
@@ -95,7 +95,7 @@ describe('export BPMN de diffusion', () => {
     const elements = [...xml.matchAll(/<bpmn:(?:task|callActivity|startEvent|endEvent|intermediateCatchEvent|exclusiveGateway|parallelGateway|sequenceFlow|lane|participant) id="([^"]+)"/g)].map((m) => m[1]);
     for (const id of elements) expect(xml).toContain(`bpmnElement="${id}"`);
     for (const acteur of ['Chargé RH', 'Manager', 'Service informatique', 'Acheteur', 'Responsable achats'])
-      expect(xml).toMatch(new RegExp(`<bpmn:lane id="P\\d_Couloir_\\d" name="${acteur}">`));
+      expect(xml).toMatch(new RegExp(`<bpmn:lane id="Couloir_proc-\\d+_\\d" name="${acteur}">`));
   });
 
   it('un processus appelé deux fois, ou par un appelé, n’est écrit qu’une fois', () => {

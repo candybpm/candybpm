@@ -82,17 +82,19 @@ export const parcours = [
 
       // 3. Une activité à soi, au bout du fil : « Vérifier les accès ».
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
-      await recit.getByRole('button', { name: /^Quelqu’un fait quelque chose/ }).click();
+      await recit.getByRole('button', { name: /^On fait quelque chose/ }).click();
       await p.attendre(200);
       await (await etapeDuChamp(onglet, 'Fait quoi ?', '')).getByRole('textbox', { name: 'Fait quoi ?' }).fill('Vérifier les accès');
       const etape = await etapeDuChamp(onglet, 'Fait quoi ?', 'Vérifier les accès');
       await etape.getByRole('textbox', { name: 'Fait quoi ?' }).click();
-      await etape.getByRole('button', { name: 'Et si on relance en attendant ?' }).click();
+      await etape.getByRole('button', { name: 'Et si… ?' }).click();
+      await etape.getByRole('button', { name: 'le temps passe', exact: true }).click();
+      await etape.getByText('continue, et l’on relance', { exact: true }).last().click();
       await p.attendre(200);
       // Vide, la relance fait demander son délai et son geste.
       await p.voir('Au bout de combien de temps relance-t-on ?', etape);
       await p.voir('Que fait-on à la relance ?', etape);
-      p.verifier(!(await etape.getByRole('button', { name: 'Et si on relance en attendant ?' }).count()), 'Une fois posée, la question « Et si on relance en attendant ? » devait disparaître.');
+      p.verifier(!(await etape.getByRole('button', { name: 'le temps passe', exact: true }).count()), 'Un mot posé, la question « Et si… ? » devait se refermer.');
 
       const delai = etape.getByRole('textbox', { name: 'Au bout de combien de temps relance-t-on ?' });
       const quand = etape.getByRole('group', { name: 'On relance :' });

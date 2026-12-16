@@ -1,4 +1,4 @@
-/** PR #56 : « Et si ça échoue ? », l'erreur qui sort du cadre d'un sous-processus. */
+/** PR #56 : « Et si… ? », ça échoue, l'erreur qui sort du cadre d'un sous-processus. */
 
 /** Avance le pas à pas, à la touche Entrée, jusqu'à ce qu'un choix réponde à `nom` ; le rend. */
 export const avancerJusqua = async (p, nom, essais = 40) => {
@@ -83,7 +83,7 @@ export const parcours = [
       await onglet.getByRole('button', { name: 'Retirer ce que l’on fait quand le sous-processus échoue' }).first().click();
       await p.attendre(300);
       p.verifier(!(await p.symbole(/Relevés incomplets/).count()), 'L’éclair « Relevés incomplets » devait disparaître du schéma.');
-      await p.voir('Et si ça échoue ?');
+      await p.voir('puis « ça échoue »');
       await p.voir('peut échouer, mais son bord ne prévoit rien.');
       await onglet.getByRole('button', { name: 'Annuler' }).first().click();
       await p.attendre(300);

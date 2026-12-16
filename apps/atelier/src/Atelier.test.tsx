@@ -42,7 +42,7 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Archiver le dossier');
 
     expect(screen.getByRole('button', { name: /fait ce travail : « Archiver le dossier »/ })).toBeTruthy();
@@ -56,10 +56,10 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /On vérifie, et l’on refait si ce n’est pas bon/ }));
+    await u.click(screen.getByRole('button', { name: /On vérifie, et l’on recommence/ }));
     await u.keyboard('Le bilan est-il validé ?');
     await u.click(screen.getByRole('button', { name: /\+ Quel travail peut avoir à être refait/ }));
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Rédiger le bilan');
     await u.clear(screen.getByLabelText('Réponse qui fait recommencer'));
     await u.type(screen.getByLabelText('Réponse qui fait recommencer'), 'À revoir');
@@ -75,24 +75,32 @@ describe('l’écran de l’atelier', () => {
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
     // Hors d'un sous-processus, on ne fait pas remonter de problème : rien ne le rattraperait.
-    expect(screen.queryByRole('button', { name: /On fait remonter un problème/ })).toBeNull();
-    await u.click(screen.getByRole('button', { name: /On regroupe des étapes sous un nom/ }));
+    await u.click(screen.getByRole('button', { name: /^On prévient/ }));
+    expect(screen.queryByRole('radio', { name: 'le responsable, d’un problème' })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /Annuler/ }));
+    await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
+    await u.click(screen.getByRole('button', { name: /On regroupe, on réutilise/ }));
     await u.keyboard('Archiver le dossier');
     await u.click(screen.getByRole('button', { name: /\+ Quelle est la première étape du sous-processus/ }));
-    await u.click(screen.getByRole('button', { name: /On fait remonter un problème/ }));
+    await u.click(screen.getByRole('button', { name: /^On prévient/ }));
+    await u.click(screen.getByRole('radio', { name: 'le responsable, d’un problème' }));
+    await u.click(screen.getByLabelText('Quel problème fait-on remonter ?'));
     await u.keyboard('Pièce introuvable');
 
     const schema = within(screen.getByRole('group', { name: /^Schéma du processus/ }));
     expect(schema.getByRole('button', { name: /^Événement intermédiaire d’escalade émis\..*Pièce introuvable.*ne prévoit rien pour la rattraper/ })).toBeTruthy();
     // Le sous-processus choisi propose de dire ce qu'on fait quand un problème remonte.
     await u.click(screen.getByLabelText('Quel sous-processus ?'));
-    await u.click(screen.getByRole('button', { name: 'Et si un problème remonte ?' }));
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    await u.click(screen.getByRole('button', { name: 'un problème remonte' }));
     expect(schema.getByRole('button', { name: /^Escalade de bordure non interruptive\./ })).toBeTruthy();
     expect(schema.getByRole('button', { name: /^Événement intermédiaire d’escalade émis\..*la rattrape/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Et si un problème remonte ?' })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    expect(screen.queryByRole('button', { name: 'un problème remonte' })).toBeNull();
+    await u.keyboard('{Escape}');
     // Son chemin est hors du cadre : on y raconte ce qu'on fait, chacun avec son « Qui ? ».
     await u.click(screen.getByRole('button', { name: /Qui le traite, et que fait-on \?/ }));
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Chercher la pièce');
     expect(schema.getByRole('button', { name: /« Chercher la pièce »/ })).toBeTruthy();
     expect(screen.getByText('Puis ce chemin s’arrête là ; le sous-processus, lui, a continué.')).toBeTruthy();
@@ -103,10 +111,10 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /On regroupe des étapes sous un nom/ }));
+    await u.click(screen.getByRole('button', { name: /On regroupe, on réutilise/ }));
     await u.keyboard('Instruire le dossier');
     await u.click(screen.getByRole('button', { name: /\+ Quelle est la première étape du sous-processus/ }));
-    await u.click(screen.getByRole('button', { name: /Une question se pose/ }));
+    await u.click(screen.getByRole('button', { name: /Les chemins se séparent/ }));
     await u.keyboard('Les pièces sont-elles complètes ?');
     // Dans le cadre, un chemin ne termine pas le processus : il peut faire échouer le sous-processus.
     const non = screen.getAllByRole('group', { name: /Après « Non »/ }).at(-1)!;
@@ -119,9 +127,10 @@ describe('l’écran de l’atelier', () => {
     expect(schema.getByRole('button', { name: /^Événement de fin erreur\..*Pièces manquantes.*personne ne le traite/ })).toBeTruthy();
     // Le sous-processus choisi propose de dire ce qu'on fait quand il échoue, à côté de l'escalade.
     await u.click(screen.getByLabelText('Quel sous-processus ?'));
-    expect(screen.getByRole('button', { name: 'Et si un problème remonte ?' })).toBeTruthy();
-    await u.click(screen.getByRole('button', { name: 'Et si ça échoue ?' }));
-    expect(screen.queryByRole('button', { name: 'Et si ça échoue ?' })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    expect(screen.getByRole('button', { name: 'un problème remonte' })).toBeTruthy();
+    await u.click(screen.getByRole('button', { name: 'ça échoue' }));
+    expect(screen.queryByRole('button', { name: 'ça échoue' })).toBeNull();
     expect(screen.getByText('Si le sous-processus échoue :')).toBeTruthy();
     expect(schema.getByRole('button', { name: /^Erreur de bordure\..*« Instruire le dossier » échoue/ })).toBeTruthy();
     expect(schema.getByRole('button', { name: /^Événement de fin erreur\..*rattrape cet échec/ })).toBeTruthy();
@@ -137,7 +146,9 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Selon le cas, on fait l’un, l’autre ou les deux/ }));
+    await u.click(screen.getByRole('button', { name: /Les chemins se séparent/ }));
+    await u.click(screen.getByRole('radio', { name: 'un ou plusieurs' }));
+    await u.click(screen.getAllByLabelText('Que regarde-t-on pour savoir quels chemins suivre ?').at(-1)!);
     await u.keyboard('Que faut-il prévoir ?');
     const conditions = screen.getAllByLabelText('Condition de ce chemin');
     await u.type(conditions.at(-2)!, 'Un badge');
@@ -150,13 +161,78 @@ describe('l’écran de l’atelier', () => {
     expect(screen.getAllByLabelText('Condition de ce chemin')).toHaveLength(conditions.length + 1);
   });
 
+  it('marque « Sinon » sur un chemin : la flèche se barre, le losange le lit, et « Annuler » le défait d’un coup', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+
+    await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
+    await u.click(screen.getByRole('button', { name: /Les chemins se séparent/ }));
+    await u.keyboard('Le dossier est-il urgent ?');
+    const schema = within(screen.getByRole('group', { name: /^Schéma du processus/ }));
+    const losange = () => schema.getByRole('button', { name: /« Le dossier est-il urgent \? »/ }).getAttribute('aria-label') ?? '';
+    const barrees = () => document.querySelectorAll('[data-par-defaut]').length;
+    const avant = barrees();
+    const deux = () => {
+      const etape = screen.getByDisplayValue('Le dossier est-il urgent ?').closest<HTMLElement>('li[data-etape]')!;
+      return within(etape).getAllByRole('button', { name: 'Sinon' });
+    };
+    expect(deux().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
+
+    await u.click(deux()[1]!);
+    expect(deux().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+    expect(screen.getAllByText('Dans tous les autres cas').length).toBeGreaterThan(0);
+    expect(barrees()).toBe(avant + 1);
+    expect(losange()).toContain('on suit le chemin par défaut, « Non »');
+
+    // Un seul à la fois : le désigner sur l'autre le lève ici.
+    await u.click(deux()[0]!);
+    expect(deux().map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    expect(barrees()).toBe(avant + 1);
+
+    await u.click(screen.getByRole('button', { name: /Annuler/ }));
+    await u.click(screen.getByRole('button', { name: /Annuler/ }));
+    expect(barrees()).toBe(avant);
+    expect(losange()).not.toContain('par défaut');
+  });
+
+  it('écarte un conseil du coach avec un motif obligatoire, le garde consultable, et le rétablit', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+
+    await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
+    await u.keyboard('Gérer le dossier');
+    const nom = /^Écarter… «\u00a0gérer\u00a0» est trop vague/;
+    await u.click(screen.getByRole('button', { name: nom }));
+    const motif = screen.getByLabelText('Pourquoi ne vaut-il pas ici ?');
+    expect(document.activeElement).toBe(motif);
+    expect(screen.getByRole('button', { name: 'Écarter ce conseil' })).toHaveProperty('disabled', true);
+
+    // Échap renonce : rien n'a changé.
+    await u.keyboard('{Escape}');
+    expect(screen.queryByLabelText('Pourquoi ne vaut-il pas ici ?')).toBeNull();
+    await u.click(screen.getByRole('button', { name: nom }));
+    await u.keyboard('C’est notre mot{Enter}');
+    expect(screen.queryByRole('button', { name: nom })).toBeNull();
+    expect(screen.getByText(/^Conseil écarté\./)).toBeTruthy();
+    // Le focus revient sur l'étape, pas en haut de la page.
+    expect(document.activeElement).not.toBe(document.body);
+
+    expect(screen.getByText('Motif : C’est notre mot · 2026-12-12')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'sur « Gérer le dossier »' })).toBeTruthy();
+    await u.click(screen.getByRole('button', { name: /^Rétablir : .*est trop vague/ }));
+    expect(screen.queryByText('Conseils écartés')).toBeNull();
+    expect(screen.getByRole('button', { name: nom })).toBeTruthy();
+  });
+
   it('raconte un document qu’une activité produit ou lit : une feuille au-dessus d’elle, que le schéma explique', async () => {
     const u = userEvent.setup();
     ouvrir();
     const schema = within(screen.getByRole('group', { name: /^Schéma du processus/ }));
 
     await u.click(screen.getByDisplayValue('Accueillir le collaborateur'));
-    await u.click(screen.getByRole('button', { name: 'On produit un document' }));
+    await u.click(screen.getByRole('button', { name: /^Avec quoi/ }));
+    await u.click(screen.getByRole('button', { name: 'un document qu’on produit' }));
     // Sans nom, le coach demande lequel ; le champ du nom a le focus.
     expect(screen.getAllByText('Quel document ?').length).toBeGreaterThan(0);
     await u.keyboard('Livret d’accueil');
@@ -178,7 +254,8 @@ describe('l’écran de l’atelier', () => {
     const schema = within(screen.getByRole('group', { name: /^Schéma du processus/ }));
 
     await u.click(screen.getByDisplayValue('Accueillir le collaborateur'));
-    await u.click(screen.getByRole('button', { name: 'Une précision ?' }));
+    await u.click(screen.getByRole('button', { name: /^Avec quoi/ }));
+    await u.click(screen.getByRole('button', { name: 'une précision' }));
     // Vide, la note dessine un crochet qui ne dit rien : le coach demande ce qu'elle dit.
     expect(screen.getAllByText('Que dit cette note ?').length).toBeGreaterThan(0);
     await u.type(screen.getByLabelText('Quelle précision ?'), 'Le badge est prêt la veille');
@@ -194,14 +271,14 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /On regroupe des étapes sous un nom/ }));
+    await u.click(screen.getByRole('button', { name: /On regroupe, on réutilise/ }));
     await u.keyboard('Archiver le dossier');
     expect(screen.getByRole('button', { name: /^Sous-processus déplié\./ })).toBeTruthy();
 
     await u.click(screen.getByRole('button', { name: /\+ Quelle est la première étape du sous-processus/ }));
     // Dedans, on n'ouvre pas un second sous-processus.
-    expect(screen.queryByRole('button', { name: /On regroupe des étapes sous un nom/ })).toBeNull();
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    expect(screen.queryByRole('button', { name: /On regroupe/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Classer les pièces');
 
     // L'acteur de l'étape est celui du sous-processus : montré, pas demandé.
@@ -234,23 +311,23 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Un logiciel fait quelque chose, seul/ }));
+    await u.click(screen.getByRole('button', { name: /^On fait quelque chose/ }));
+    await u.click(screen.getByRole('radio', { name: 'un logiciel, seul' }));
+    await u.click(screen.getAllByLabelText('Fait quoi ?').at(-1)!);
     await u.keyboard('Créer le compte informatique');
     const qui = screen.getAllByLabelText('Quel logiciel ?');
     expect(qui).toHaveLength(1);
     await u.type(qui[0]!, 'Annuaire');
 
     expect(screen.getByRole('button', { name: /^Tâche de service\. Annuaire fait ce travail seul, sans que personne n’intervienne\s:\s«\sCréer le compte informatique\s»/ })).toBeTruthy();
-    // Le symbole de la ligne est l'interrupteur. On s'est trompé : c'est quelqu'un qui le fait.
-    const interrupteurs = screen.getAllByRole('switch', { name: 'Fait automatiquement par un logiciel' });
-    const ici = interrupteurs.find((e) => e.getAttribute('aria-checked') === 'true')!;
-    expect(interrupteurs.filter((e) => e.getAttribute('aria-checked') === 'true')).toHaveLength(1);
-    await u.click(ici);
+    // On s'est trompé : c'est quelqu'un qui le fait. Le mot change, le texte reste.
+    await u.click(screen.getByRole('radio', { name: 'une personne' }));
     expect(screen.getByRole('button', { name: /^Activité\. Annuaire fait ce travail\s:\s«\sCréer le compte informatique\s»/ })).toBeTruthy();
     expect(screen.queryByLabelText('Quel logiciel ?')).toBeNull();
-    expect(ici.getAttribute('aria-checked')).toBe('false');
-    await u.click(ici);
-    expect(screen.getByRole('button', { name: /^Tâche de service\. Annuaire/ })).toBeTruthy();
+    await u.click(screen.getByRole('radio', { name: 'une personne, à l’écran' }));
+    expect(screen.getByRole('button', { name: /^Tâche utilisateur\. Annuaire fait ce travail à l’écran/ })).toBeTruthy();
+    await u.click(screen.getByRole('radio', { name: 'une personne, à la main' }));
+    expect(screen.getByRole('button', { name: /^Tâche manuelle\. Annuaire fait ce travail à la main/ })).toBeTruthy();
   });
 
   it('prévoit ce qu’on fait si un travail prend trop de temps ou échoue : un événement sur le bord du rectangle', async () => {
@@ -258,21 +335,23 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Envoyer le contrat');
-    // L'activité choisie pose les deux questions ; chacune disparaît une fois posée.
-    await u.click(screen.getByRole('button', { name: /Et si ça prend trop de temps/ }));
-    expect(screen.queryByRole('button', { name: /Et si ça prend trop de temps/ })).toBeNull();
+    // « Et si… ? » ouvre ses mots ; un mot posé referme la question.
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    await u.click(screen.getByRole('button', { name: 'le temps passe' }));
+    expect(screen.queryByRole('button', { name: 'le temps passe' })).toBeNull();
     await u.keyboard('8 jours sans signature');
     expect(screen.getByRole('button', { name: /^Minuterie de bordure\. Si le travail\s«\sEnvoyer le contrat\s»\sdépasse le délai\s«\s8 jours sans signature\s»/ })).toBeTruthy();
     // Le secours se raconte comme un chemin, et se termine ou reprend la suite.
     await u.click(screen.getByRole('button', { name: /Que fait-on à la place/ }));
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Relancer le candidat');
     expect(screen.getByRole('button', { name: /^Activité\. .*«\sRelancer le candidat\s»/ })).toBeTruthy();
 
     await u.click(screen.getByRole('button', { name: /^Activité\. .*«\sEnvoyer le contrat\s»/ }));
-    await u.click(screen.getByRole('button', { name: /Et si ça échoue/ }));
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    await u.click(screen.getByRole('button', { name: 'ça échoue' }));
     await u.keyboard('Adresse inconnue');
     expect(screen.getByRole('button', { name: /^Erreur de bordure\. Si le travail\s«\sEnvoyer le contrat\s»\séchoue/ })).toBeTruthy();
     await u.click(screen.getAllByRole('radio', { name: /le processus se termine sur/ }).at(-1)!);
@@ -289,7 +368,7 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /On envoie un message/ }));
+    await u.click(screen.getByRole('button', { name: /^On prévient/ }));
     expect(screen.getAllByText(/Quel message envoie-t-on/).length).toBeGreaterThan(0);
     await u.keyboard('Bilan envoyé au collaborateur');
     expect(screen.getByRole('button', { name: /^Événement intermédiaire de message émis\. .*«\sBilan envoyé au collaborateur\s»/ })).toBeTruthy();
@@ -308,7 +387,7 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /On envoie un message/ }));
+    await u.click(screen.getByRole('button', { name: /^On prévient/ }));
     await u.keyboard('Contrat signé');
     // Sans partenaire, le coach le repère ; aucune piscine encore.
     expect(screen.getAllByText(/Avec qui échange-t-on ce message/).length).toBeGreaterThan(0);
@@ -363,10 +442,12 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Valider le budget');
-    await u.click(screen.getByRole('button', { name: /Et si on relance en attendant/ }));
-    expect(screen.queryByRole('button', { name: /Et si on relance en attendant/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    await u.click(screen.getByRole('button', { name: 'le temps passe' }));
+    await u.click(screen.getAllByRole('radio', { name: 'continue, et l’on relance' }).at(-1)!);
+    await u.click(screen.getAllByLabelText('Au bout de combien de temps relance-t-on ?').at(-1)!);
     // Le coach demande quand relancer tant que le délai n'est pas dit.
     expect(screen.getAllByText(/Au bout de combien de temps relance-t-on/).length).toBeGreaterThan(0);
     await u.keyboard('3 jours sans réponse');
@@ -379,7 +460,7 @@ describe('l’écran de l’atelier', () => {
     expect((within(relance).getByRole('radio', { name: 'une fois' }) as HTMLInputElement).checked).toBe(true);
     expect(within(relance).getByText(/Puis la relance s’arrête là/)).toBeTruthy();
     await u.click(within(relance).getByRole('button', { name: /Que fait-on pour relancer/ }));
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Relancer le directeur');
     expect(screen.getByRole('button', { name: /^Activité\. .*«\sRelancer le directeur\s»/ })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /^Événement de fin\. La relance s’achève ici/ }).length).toBeGreaterThan(0);
@@ -393,10 +474,11 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Préparer la commande');
-    await u.click(screen.getByRole('button', { name: /Et si un message arrive pendant ce travail/ }));
-    expect(screen.queryByRole('button', { name: /Et si un message arrive pendant ce travail/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    await u.click(screen.getByRole('button', { name: 'un message arrive' }));
+    expect(screen.queryByRole('button', { name: 'un message arrive' })).toBeNull();
     // Le coach demande quel message tant qu'il n'est pas dit ; le champ a le focus.
     expect(screen.getAllByText(/Quel message peut arriver/).length).toBeGreaterThan(0);
     await u.keyboard('Annulation du client');
@@ -427,9 +509,12 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Valider le budget');
-    await u.click(screen.getByRole('button', { name: /Et si on relance en attendant/ }));
+    await u.click(screen.getByRole('button', { name: /^Et si…/ }));
+    await u.click(screen.getByRole('button', { name: 'le temps passe' }));
+    await u.click(screen.getAllByRole('radio', { name: 'continue, et l’on relance' }).at(-1)!);
+    await u.click(screen.getAllByLabelText('Au bout de combien de temps relance-t-on ?').at(-1)!);
     await u.keyboard('Tous les 3 jours sans réponse');
     const relance = [...document.querySelectorAll<HTMLElement>('[data-imprevu="relance"]')].at(-1)!;
     // Le délai dit un rythme, mais la relance ne part qu'une fois : le coach le repère.
@@ -457,16 +542,19 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /On attend le premier qui arrive/ }));
+    await u.click(screen.getByRole('button', { name: /^On attend/ }));
+    await u.click(screen.getByRole('radio', { name: 'l’un ou l’autre, au premier arrivé' }));
     expect(screen.getAllByRole('button', { name: /^Passerelle basée sur les événements\. .*attend 2 événements à la fois/ }).length).toBeGreaterThan(0);
     const champs = screen.getAllByRole('textbox', { name: 'Qu’attend-on ?' });
     await u.type(champs.at(-2)!, 'Réponse du candidat');
     expect(screen.getByRole('button', { name: /^Attente d’un message\. Si ce message arrive en premier,\s«\sRéponse du candidat\s»/ })).toBeTruthy();
-    // Le symbole d'un événement est un interrupteur : enveloppe ou horloge. Aller-retour sur le second.
-    const interrupteurs = screen.getAllByRole('button', { name: 'Une réponse, ou une date, un délai' });
-    await u.click(interrupteurs.at(-1)!);
+    // Le symbole d'un événement est une liste : enveloppe, horloge ou feuille lignée. Le second chemin les essaie toutes.
+    const natures = screen.getAllByRole('combobox', { name: 'Une réponse, une date ou une condition' });
+    await u.selectOptions(natures.at(-1)!, 'condition');
+    expect(screen.getByRole('button', { name: /^Attente d’une condition\. Si cette condition devient vraie en premier/ })).toBeTruthy();
+    await u.selectOptions(natures.at(-1)!, 'message');
     expect(screen.getAllByRole('button', { name: /^Attente d’un message\. Si ce message arrive en premier/ })).toHaveLength(2);
-    await u.click(interrupteurs.at(-1)!);
+    await u.selectOptions(natures.at(-1)!, 'echeance');
     await u.type(screen.getAllByRole('textbox', { name: 'Qu’attend-on ?' }).at(-1)!, '10 jours sans réponse');
     expect(screen.getByRole('button', { name: /^Attente d’une échéance\. Si cette échéance arrive en premier,\s«\s10 jours sans réponse\s»/ })).toBeTruthy();
     await u.click(screen.getAllByRole('button', { name: '+ Un autre événement possible' }).at(-1)!);
@@ -478,10 +566,10 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
 
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Quelqu’un fait quelque chose/ }));
+    await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Vérifier le stock');
-    await u.click(screen.getByRole('button', { name: /Et si on le fait pour chaque élément/ }));
-    expect(screen.queryByRole('button', { name: /Et si on le fait pour chaque élément/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /^Pour chaque…/ }));
+    expect(screen.queryByRole('button', { name: /^Pour chaque…/ })).toBeNull();
     // Le champ « Pour chaque quoi ? » a le focus : on écrit tout de suite.
     await u.keyboard('ligne de la commande');
     expect(screen.getByRole('button', { name: /^Activité multi-instance, en parallèle\. .*«\sVérifier le stock\s»\. Il est refait pour chaque\s«\sligne de la commande\s», tous en même temps/ })).toBeTruthy();
@@ -491,7 +579,7 @@ describe('l’écran de l’atelier', () => {
     // Ne le faire qu'une fois : les barres disparaissent, la question revient.
     await u.click(screen.getAllByRole('button', { name: 'Ne le faire qu’une fois' }).at(-1)!);
     expect(screen.queryByRole('button', { name: /^Activité multi-instance.*Vérifier le stock/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /Et si on le fait pour chaque élément/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Pour chaque…/ })).toBeTruthy();
   });
 
   it('Entrée passe au champ suivant, comme Tab ; un clic dans le schéma amène l’étape en haut du récit', async () => {
@@ -577,6 +665,54 @@ describe('l’écran de l’atelier', () => {
     expect(screen.getByLabelText('Nom du processus')).toHaveProperty('value', 'Welcome an intern');
   });
 
+  it('renomme partout sans rien décider seul : rien de coché d’avance, et seuls les endroits cochés changent', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+    await u.click(screen.getByRole('combobox', { name: 'Processus' }));
+    await u.click(screen.getByRole('button', { name: 'Renommer partout…' }));
+    const fenetre = within(screen.getByRole('dialog', { name: 'Renommer partout' }));
+    const ancien = fenetre.getByRole('combobox', { name: 'Nom à remplacer' });
+    const nouveau = fenetre.getByRole('combobox', { name: 'Nouveau nom' });
+
+    // « Le fournisseur » est partenaire dans deux processus, et bénéficiaire de l'un d'eux : trois endroits.
+    await u.selectOptions(ancien, 'Le fournisseur');
+    expect(fenetre.getAllByRole('checkbox')).toHaveLength(3);
+    expect(fenetre.getAllByRole('checkbox').every((c) => !(c as HTMLInputElement).checked)).toBe(true);
+    await u.type(nouveau, 'Le prestataire{Enter}');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(fenetre.getByRole('button', { name: 'Renommer' })).toHaveProperty('disabled', true);
+
+    await u.click(fenetre.getByRole('checkbox', { name: /^Commander auprès/ }));
+    expect(fenetre.getByRole('status').textContent).toBe('« Le fournisseur » devient « Le prestataire » à un endroit sur 3. Les 2 autres ne changent pas.');
+    await u.click(fenetre.getByRole('button', { name: 'Renommer à un endroit' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Processus' }));
+    await choisirProcessus(u, /^Commander auprès/);
+    expect(screen.getAllByDisplayValue('Le prestataire').length).toBeGreaterThan(0);
+    expect(screen.queryAllByDisplayValue('Le fournisseur')).toHaveLength(0);
+    await choisirProcessus(u, /^Payer un fournisseur/);
+    expect(screen.getAllByDisplayValue('Le fournisseur').length).toBeGreaterThan(0);
+  });
+
+  it('changer de nom à remplacer décoche tout, et Échap ne change rien', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+    await u.click(within(screen.getByRole('list', { name: /intervien/i })).getByRole('button', { name: /^Manager/ }));
+    await u.click(screen.getByRole('button', { name: 'Renommer « Manager » partout…' }));
+    const fenetre = within(screen.getByRole('dialog'));
+    expect(fenetre.getByRole('combobox', { name: 'Nom à remplacer' })).toHaveProperty('value', 'Manager');
+    await u.type(fenetre.getByRole('combobox', { name: 'Nouveau nom' }), 'Chargé RH');
+    expect(fenetre.getByText('« Chargé RH » y intervient déjà : les deux couloirs n’en feront plus qu’un.')).toBeTruthy();
+    await u.click(fenetre.getByRole('checkbox'));
+    await u.selectOptions(fenetre.getByRole('combobox', { name: 'Nom à remplacer' }), 'Acheteur');
+    expect(fenetre.getByRole('checkbox')).toHaveProperty('checked', false);
+
+    await u.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Annuler' })).toHaveProperty('disabled', true);
+  });
+
   it('dit, au bout d’un chemin, si l’on reprend la suite ou si le processus se termine', async () => {
     const u = userEvent.setup();
     ouvrir();
@@ -606,7 +742,7 @@ describe('l’écran de l’atelier', () => {
     // Dans une branche « en même temps », une fin arrête tout d'office : il n'y a rien à choisir.
     const parallele = [...document.querySelectorAll<HTMLElement>('li[data-chemin]')].find((li) => /^D’un côté/.test(li.textContent ?? ''))!;
     await u.click(within(parallele).getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
-    await u.click(screen.getByRole('button', { name: /Une question se pose/ }));
+    await u.click(screen.getByRole('button', { name: /Les chemins se séparent/ }));
     await u.keyboard('Le poste est-il supprimé ?');
     const apres = within(parallele).getAllByRole('group', { name: /Après « Oui »/ })[0]!;
     await u.click(within(apres).getByLabelText('le processus se termine sur'));
@@ -728,6 +864,19 @@ describe('l’écran de l’atelier', () => {
     expect(xml).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<bpmn:definitions /);
     expect(md).toBe('accueillir-un-nouveau-collaborateur.md');
     expect(texte).toMatch(/^# Accueillir un nouveau collaborateur\n/);
+
+    // La procédure montre l'image du schéma, et l'image sort avec elle.
+    expect(texte).toContain('\n![Schéma : Accueillir un nouveau collaborateur](accueillir-un-nouveau-collaborateur.svg)\n');
+    expect(telecharger).toHaveBeenCalledTimes(3);
+    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByRole('button', { name: /Le schéma en image/ }));
+    const [svg, image, typeSvg] = telecharger.mock.calls[3] as [string, string, string];
+    expect([svg, typeSvg]).toEqual(['accueillir-un-nouveau-collaborateur.svg', 'image/svg+xml']);
+    expect(telecharger.mock.calls[2]).toEqual([svg, image, typeSvg]);
+    const dessin = new DOMParser().parseFromString(image, 'image/svg+xml').documentElement;
+    expect(dessin.querySelector('title')?.textContent).toBe('Accueillir un nouveau collaborateur');
+    expect(dessin.textContent).toContain('Manager');
+    expect(image).not.toMatch(/var\(|color-mix|class=|tabindex|aria-|data-|halo/);
 
     const menu = screen.getByText('Exporter').closest('details')!;
     await u.click(screen.getByText('Exporter'));
@@ -968,7 +1117,7 @@ describe('l’écran de l’atelier', () => {
     expect(rapport.textContent).toMatch(/Un processus importé de «\sreclamation\.bpmn\s»\. Le schéma est recalculé/);
     // Le détail est replié : rien n'a été refusé.
     await u.click(within(rapport).getByText('Voir les 4 points à revoir'));
-    expect(within(rapport).getByText('Stock de données (dataStoreReference) « Base clients » : laissé de côté, le récit n’a rien pour le dire.')).toBeTruthy();
+    expect(within(rapport).getByText('Entrepôt de données (dataStoreReference) « Base clients » : laissé de côté, le récit n’a rien pour le dire.')).toBeTruthy();
     expect(within(rapport).getByText(/^Événement émis, signal \(intermediateThrowEvent · signal\) « Litige instruit »/)).toBeTruthy();
     await u.click(within(rapport).getByRole('button', { name: 'Compris' }));
     expect(screen.queryByRole('status')).toBeNull();

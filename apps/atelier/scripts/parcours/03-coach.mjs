@@ -18,7 +18,7 @@ export const parcours = [
 
       // Une nouvelle étape, à la fin du récit, dont on écrit l'intitulé.
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
-      await onglet.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /^Quelqu’un fait quelque chose/ }).click();
+      await onglet.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /^On fait quelque chose/ }).click();
       const ligne = recit.locator('li[data-etape][data-choisi]');
       const intitule = ligne.getByRole('textbox', { name: 'Fait quoi ?' });
       p.verifier((await intitule.inputValue()) === '', 'La nouvelle étape devait être choisie, avec un intitulé vide.');

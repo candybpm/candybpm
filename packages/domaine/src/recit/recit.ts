@@ -8,8 +8,13 @@ import type { GenerateurId, Id } from '../partage/identite';
 
 export type { GenerateurId, Id };
 
-/** Qui exécute une activité : une personne, ou un logiciel qui la fait seul, sans que personne n'intervienne. */
-export type Executant = 'personne' | 'logiciel';
+/**
+ * Qui exécute une activité, et avec quoi : une personne, sans dire comment ; une personne à l'écran, dans un logiciel ;
+ * une personne à la main, sans aucun logiciel ; un logiciel qui la fait seul, sans que personne n'intervienne ;
+ * ou une règle écrite, que l'on applique telle quelle : les mêmes données donnent toujours le même résultat.
+ */
+export const EXECUTANTS = ['personne', 'ecran', 'main', 'logiciel', 'regle'] as const;
+export type Executant = (typeof EXECUTANTS)[number];
 
 export interface Activite {
   readonly id: Id;
@@ -36,11 +41,16 @@ export interface Activite {
  * de données de BPMN, la feuille au coin plié, reliée à l'activité par une association en pointillés. Un document se
  * reconnaît à son nom : celui que produit une étape et que lit une autre est le même document, qui circule.
  * Ce n'est pas un message : rien ne part vers quelqu'un hors du processus, le document reste dedans.
+ *
+ * De nature `base`, c'est « le fichier clients », « le stock » : une base ou un registre que l'activité consulte (`lu`) ou
+ * met à jour (`produit`). C'est l'entrepôt de données de BPMN, le cylindre : il demeure une fois le processus fini.
  */
 export interface DocumentDEtape {
   readonly id: Id;
   readonly nom: string;
   readonly sens: SensDuDocument;
+  /** Absent : un document, qui vit avec le dossier. */
+  readonly nature?: 'base';
 }
 
 export type SensDuDocument = 'lu' | 'produit';
@@ -54,11 +64,15 @@ export interface NoteDEtape {
   readonly texte: string;
 }
 
+/** Cette pièce est-elle une base ou un registre, qu'on consulte ou met à jour ? Sinon, c'est un document qui circule. */
+export const estUneBase = (d: Pick<DocumentDEtape, 'nature'>): boolean => d.nature === 'base';
+
 /** Deux mentions d'un même document : même nom, aux espaces et à la casse près. */
 export const memeDocument = (a: string, b: string): boolean => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**
- * « Pour chaque ligne de la commande, on vérifie le stock » : l'activité multi-instance de BPMN.
+ * « Pour chaque ligne de la commande, on vérifie le stock » : l'activité multi-instance de BPMN. Sur un sous-processus,
+ * ce sont toutes ses étapes qu'on refait : « pour chaque établissement, on extrait, on calcule, on contrôle ».
  * `quoi` nomme l'élément ; `mode` dit si on les traite l'un après l'autre ou tous en même temps.
  * Le processus ne continue qu'une fois tous les éléments traités.
  */
@@ -82,6 +96,15 @@ export type ModeDeRepetition = 'a-la-suite' | 'en-meme-temps';
  * (voir `Fin`). C'est l'erreur de bordure de BPMN posée sur un sous-processus : comme celle d'une activité, elle
  * l'interrompt, tout ce qui y était en cours s'arrête, et l'on suit son chemin de secours.
  *
+ * Un délai et une relance se posent aussi sur le bord d'un sous-processus : le temps compte alors pour toutes ses étapes
+ * ensemble. Le délai arrête tout ce qui y était en cours ; la relance laisse le sous-processus continuer.
+ *
+ * Un appel, enfin, peut rattraper l'échec du processus qu'il lance (`echec`), ou compter le temps qu'il prend : le délai
+ * l'arrête (`delai`), la relance le laisse continuer (`relance`). Un message peut aussi arriver pendant qu'il se déroule
+ * (`message`) : il l'arrête, ou se traite à côté. Ce sont l'erreur, la minuterie et le message de bordure de BPMN, posés sur
+ * une activité d'appel. Ce qu'on fait alors se raconte ici, chez celui qui appelle, et non dans le processus appelé. Son bord
+ * n'accepte rien d'autre : voir `accepteLImprevu`.
+ *
  * Un délai ou un échec interrompt : on abandonne l'activité et l'on suit ce chemin de secours ;
  * au bout, on reprend la suite du processus (`fin` nul) ou le processus s'arrête sur l'issue nommée.
  *
@@ -96,6 +119,14 @@ export type ModeDeRepetition = 'a-la-suite' | 'en-meme-temps';
  * interrompt, comme un délai : on abandonne le travail et l'on suit son chemin. S'il se traite sans arrêter le
  * travail (`sansInterrompre`), son chemin part à côté, comme celui d'une relance, et s'achève sur sa propre fin.
  * C'est l'événement de bordure message de BPMN, interrompant ou non ; `partenaire` dit qui l'envoie.
+ *
+ * Un message se pose aussi sur le bord d'un sous-processus : il peut arriver pendant n'importe laquelle de ses étapes. Il
+ * arrête alors tout ce qui y était en cours, ou se traite à côté pendant que le sous-processus continue.
+ *
+ * Une condition peut devenir vraie pendant le travail (`condition`) : « le stock passe sous 10 ». Personne ne l'annonce :
+ * on la surveille, et elle n'a donc pas de partenaire. Pour le reste elle fait comme un message : elle arrête le travail,
+ * ou se traite à côté. C'est l'événement de bordure conditionnel de BPMN, interrompant ou non. Sur le bord d'un
+ * sous-processus, on la surveille pendant toutes ses étapes.
  */
 export interface Imprevu {
   readonly id: Id;
@@ -106,20 +137,23 @@ export interface Imprevu {
   readonly fin: Fin | null;
   /** Pour une relance seulement : elle repart à chaque délai tant que le travail n'est pas fini. Absent : une fois. */
   readonly repete?: true;
-  /** Pour un message seulement : il se traite à côté, sans arrêter le travail. Absent : il l'interrompt. */
+  /** Pour un message ou une condition seulement : on s'en occupe à côté, sans arrêter le travail. Absent : il l'interrompt. */
   readonly sansInterrompre?: true;
   /** Pour un message seulement : qui l'envoie, hors du processus. Voir `Partenaire`. */
   readonly partenaire?: Partenaire;
 }
 
-export type NatureDImprevu = 'delai' | 'echec' | 'relance' | 'escalade' | 'message';
+export type NatureDImprevu = 'delai' | 'echec' | 'relance' | 'escalade' | 'message' | 'condition';
+
+/** Un message ou une condition arrête le travail, ou se traite à côté : c'est `sansInterrompre` qui le dit. */
+export const arreteOuPas = (nature: NatureDImprevu): nature is 'message' | 'condition' => nature === 'message' || nature === 'condition';
 
 /**
- * Un délai, un échec, ou un message qui arrête le travail, interrompt l'activité ; une relance ou un message traité à
- * côté la laisse continuer, une escalade le sous-processus.
+ * Un délai, un échec, ou un message ou une condition qui arrête le travail, interrompt l'activité ; une relance, un
+ * message ou une condition traités à côté la laissent continuer, une escalade le sous-processus.
  */
 export const interrompt = (imprevu: Pick<Imprevu, 'nature'> & { readonly sansInterrompre?: true }): boolean =>
-  imprevu.nature === 'delai' || imprevu.nature === 'echec' || (imprevu.nature === 'message' && !imprevu.sansInterrompre);
+  imprevu.nature === 'delai' || imprevu.nature === 'echec' || (arreteOuPas(imprevu.nature) && !imprevu.sansInterrompre);
 
 /**
  * « Le montant dépasse ma délégation » : dans un sous-processus, on fait remonter un problème à qui en répond, sans
@@ -151,15 +185,21 @@ export interface Envoi {
   readonly partenaire?: Partenaire;
 }
 
+/**
+ * Ce qu'on attend : une date ou un délai, une réponse venue d'ailleurs, ou qu'une condition soit vraie (« le stock passe
+ * sous 10 »). Une réponse, quelqu'un l'envoie ; une condition, personne ne l'annonce : on la surveille.
+ */
+export type NatureDAttente = 'echeance' | 'message' | 'condition';
+
 export interface Attente {
   readonly id: Id;
   /** Les précisions écrites sur l'étape : une règle de gestion, un détail. Absent : aucune. */
   readonly notes?: readonly NoteDEtape[];
   readonly type: 'attente';
-  readonly nature: 'echeance' | 'message';
+  readonly nature: NatureDAttente;
   readonly libelle: string;
   readonly acteur: string;
-  /** Pour un message : qui l'envoie, hors du processus. Ignoré pour une date ou un délai. */
+  /** Pour un message : qui l'envoie, hors du processus. Ignoré pour une date, un délai ou une condition. */
   readonly partenaire?: Partenaire;
 }
 
@@ -198,6 +238,11 @@ export interface CheminDeDecision {
   readonly reponse: string;
   readonly etapes: readonly Etape[];
   readonly fin: Fin | null;
+  /**
+   * Le chemin suivi quand aucune autre réponse ne convient : le flux par défaut de BPMN, la flèche barrée d'un trait.
+   * Un seul par décision. Absent : aucun chemin n'est désigné.
+   */
+  readonly parDefaut?: true;
 }
 
 /**
@@ -207,12 +252,12 @@ export interface CheminDeDecision {
  */
 export interface CheminDeCourse {
   readonly id: Id;
-  readonly nature: 'echeance' | 'message';
-  /** Ce qu'on attend, dit en clair : « réponse du client », « 8 jours ». */
+  readonly nature: NatureDAttente;
+  /** Ce qu'on attend, dit en clair : « réponse du client », « 8 jours », « le stock remonte ». */
   readonly libelle: string;
   readonly etapes: readonly Etape[];
   readonly fin: Fin | null;
-  /** Pour un message : qui l'envoie, hors du processus. Ignoré pour une date ou un délai. */
+  /** Pour un message : qui l'envoie, hors du processus. Ignoré pour une date, un délai ou une condition. */
   readonly partenaire?: Partenaire;
 }
 
@@ -230,6 +275,8 @@ export interface CheminInclusif {
   readonly id: Id;
   readonly condition: string;
   readonly etapes: readonly Etape[];
+  /** Le chemin suivi, seul, quand aucune des autres conditions n'est vraie. Un seul par étape. Absent : aucun. */
+  readonly parDefaut?: true;
 }
 
 export interface Decision {
@@ -265,7 +312,8 @@ export interface Parallele {
 
 /**
  * « Selon le dossier, on fait l'une, l'autre ou les deux » : la passerelle inclusive de BPMN, le losange marqué d'un rond.
- * Chaque chemin dont la condition est vraie est suivi, en même temps que les autres ; un au moins l'est toujours.
+ * Chaque chemin dont la condition est vraie est suivi, en même temps que les autres. Un au moins l'est
+ * toujours : si aucune condition n'est vraie, c'est le chemin par défaut, quand il y en a un, qui est suivi, et lui seul.
  * La jonction n'attend que les chemins pris. Entre la décision (un seul chemin) et le parallèle (tous).
  */
 export interface Inclusive {
@@ -311,6 +359,10 @@ export interface Appel {
   readonly type: 'appel';
   readonly processusId: Id | null;
   readonly acteur: string;
+  /** L'autre processus se déroule une fois pour chaque élément d'une liste. Absent : une seule fois. */
+  readonly repetition?: Repetition;
+  /** Ce qu'on fait si le processus appelé échoue, ou tarde. Absent : rien de prévu. */
+  readonly imprevus?: readonly Imprevu[];
 }
 
 /** Le contenu d'un sous-processus : les étapes regroupées, dans l'ordre. */
@@ -340,14 +392,26 @@ export interface SousProcessus {
   readonly chemins: readonly CheminDeSousProcessus[];
   /** Replié dans le schéma : une boîte marquée « + ». Absent : déplié. */
   readonly replie?: true;
+  /** Toutes ses étapes sont refaites pour chaque élément d'une liste : « pour chaque établissement ». Absent : une fois. */
+  readonly repetition?: Repetition;
   /**
-   * Ce qu'on rattrape sur son bord : un problème qu'une de ses étapes fait remonter (`escalade`), son propre échec
-   * (`echec`), au plus un de chaque. Absent : rien de prévu.
+   * Ce qu'on prévoit sur son bord : un problème qu'une de ses étapes fait remonter (`escalade`), une relance s'il traîne
+   * (`relance`), un message qui arrive pendant une de ses étapes (`message`), une condition qui devient vraie
+   * (`condition`), un délai au bout duquel on l'arrête (`delai`), son propre échec (`echec`). Au plus un de chaque, dans
+   * cet ordre (voir `dansLOrdreDuCadre`). Absent : rien de prévu.
    */
   readonly imprevus?: readonly Imprevu[];
 }
 
 export type Etape = Activite | Attente | Envoi | Escalade | Decision | Course | Parallele | Inclusive | Reprise | Appel | SousProcessus;
+/** Les étapes sur le bord desquelles un imprévu peut se poser. */
+export type EtapeABords = Activite | SousProcessus | Appel;
+export const aDesBords = (etape: Etape): etape is EtapeABords => etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel';
+
+/** Cet imprévu peut-il se poser sur le bord de cette étape ? Une activité ne fait rien remonter ; un appel ne prévoit que l'échec, le temps qui passe et un message. */
+export const accepteLImprevu = (etape: Etape, nature: NatureDImprevu): boolean =>
+  etape.type === 'sous-processus' || (etape.type === 'activite' && nature !== 'escalade') || (etape.type === 'appel' && nature !== 'escalade' && nature !== 'condition');
+
 export type Chemin = CheminDeDecision | CheminDeCourse | CheminParallele | CheminInclusif | CheminDeReprise | CheminDeSousProcessus | Imprevu;
 
 /** Un cas réel suivi pas à pas sur le schéma, et ce qu'on en a conclu. */
@@ -366,15 +430,36 @@ export interface Rejeu {
   readonly empreinte: string;
 }
 
+/** Où porte un conseil du coach : un champ du cadre, une étape du récit, ou le processus entier. */
+export type CibleDeConseil =
+  | { readonly sorte: 'cadre'; readonly champ: 'nom' | 'service' | 'declencheur' | 'resultat' | 'beneficiaire' }
+  | { readonly sorte: 'etape'; readonly etapeId: Id }
+  | { readonly sorte: 'processus' };
+
+/** Un conseil que la personne a écarté, parce qu'il ne s'applique pas ici, et pourquoi. */
+export interface ConseilEcarte {
+  /** La règle du coach, par son nom. Le domaine ne la connaît pas : une version plus récente peut en avoir d'autres. */
+  readonly regle: string;
+  /** Le mot ou le nombre que le conseil relevait (« gérer », « 5 ») ; vide s'il n'en relevait aucun. */
+  readonly objet: string;
+  readonly cible: CibleDeConseil;
+  readonly motif: string;
+  /** Le jour, AAAA-MM-JJ, donné par l'appelant ; vide s'il ne l'a pas donné. */
+  readonly date: string;
+  /** L'empreinte de ce que visait le conseil : dès que cela change, l'écart ne vaut plus et le conseil revient. */
+  readonly empreinte: string;
+}
+
 export interface Processus {
   readonly id: Id;
   readonly nom: string;
   readonly service: string;
   readonly declencheur: string;
   /**
-   * Ce qui déclenche le processus, quand c'est le temps (`echeance` : une date, un rythme, « chaque 1er du mois »)
-   * ou un message reçu (`message` : une demande, un formulaire). Absent : un événement quelconque, sans précision.
-   * C'est l'événement de début minuterie ou message de BPMN.
+   * Ce qui déclenche le processus, quand c'est le temps (`echeance` : une date, un rythme, « chaque 1er du mois »),
+   * un message reçu (`message` : une demande, un formulaire) ou une condition qui devient vraie (`condition` : « le stock
+   * passe sous 10 »). Absent : un événement quelconque, sans précision.
+   * C'est l'événement de début minuterie, message ou conditionnel de BPMN.
    */
   readonly natureDuDeclencheur?: NatureDuDeclencheur;
   /** Pour un déclencheur message : qui l'envoie, hors du processus (« Le client »). */
@@ -393,13 +478,15 @@ export interface Processus {
   readonly etapes: readonly Etape[];
   /** Les cas réels rejoués sur ce processus, du plus ancien au plus récent. */
   readonly rejeux: readonly Rejeu[];
+  /** Les conseils du coach écartés avec un motif ; absent : aucun. */
+  readonly conseilsEcartes?: readonly ConseilEcarte[];
   /** Où en est la description ; absent, elle est en cours. */
   readonly avancement?: Exclude<Avancement, 'en-cours'>;
   /** Le dernier enregistrement qui a changé quelque chose ; absent tant qu'il n'y en a pas eu. */
   readonly modification?: Modification;
 }
 
-export type NatureDuDeclencheur = 'echeance' | 'message';
+export type NatureDuDeclencheur = 'echeance' | 'message' | 'condition';
 export type NatureDuResultat = 'message' | 'arret';
 
 /** Où en est la description d'un processus. */
@@ -444,6 +531,8 @@ export const creerImprevu = (
 ): Imprevu => ({ id: gen('ch'), nature, libelle, etapes, fin: interrompt({ nature }) ? fin : null });
 
 export const creerDocument = (gen: GenerateurId, sens: SensDuDocument, nom = ''): DocumentDEtape => ({ id: gen('doc'), nom, sens });
+
+export const creerBase = (gen: GenerateurId, sens: SensDuDocument, nom = ''): DocumentDEtape => ({ ...creerDocument(gen, sens, nom), nature: 'base' });
 
 export const creerNote = (gen: GenerateurId, texte = ''): NoteDEtape => ({ id: gen('note'), texte });
 
@@ -539,7 +628,7 @@ export const creerAppel = (gen: GenerateurId, acteur = '', processusId: Id | nul
 });
 
 /**
- * Les chemins d'une étape, vide pour une étape simple ; ceux d'une activité sont ses imprévus. Ceux d'un
+ * Les chemins d'une étape, vide pour une étape simple ; ceux d'une activité ou d'un appel sont ses imprévus. Ceux d'un
  * sous-processus : son contenu d'abord, puis ce que rattrape son bord, escalade ou échec, s'il en prévoit.
  */
 export const cheminsDe = (etape: Etape): readonly Chemin[] =>
@@ -547,7 +636,7 @@ export const cheminsDe = (etape: Etape): readonly Chemin[] =>
     ? [...etape.chemins, ...(etape.imprevus ?? [])]
     : etape.type === 'decision' || etape.type === 'course' || etape.type === 'parallele' || etape.type === 'inclusive' || etape.type === 'reprise'
       ? etape.chemins
-      : etape.type === 'activite'
+      : aDesBords(etape)
         ? (etape.imprevus ?? [])
         : [];
 
@@ -575,7 +664,7 @@ export const profondeurDuRecit = (etapes: readonly Etape[]): number => {
 
 /**
  * La même étape avec chacun de ses chemins transformé, à sa place : les chemins d'une décision,
- * d'un parallèle ou d'une reprise, les imprévus d'une activité. Une étape simple est rendue telle quelle.
+ * d'un parallèle ou d'une reprise, les imprévus d'une activité ou d'un appel. Une étape simple est rendue telle quelle.
  */
 export const avecCheminsChanges = (etape: Etape, change: <C extends Chemin>(chemin: C) => C): Etape => {
   switch (etape.type) {
@@ -592,14 +681,19 @@ export const avecCheminsChanges = (etape: Etape, change: <C extends Chemin>(chem
     case 'sous-processus':
       return { ...etape, chemins: etape.chemins.map(change), ...(etape.imprevus ? { imprevus: etape.imprevus.map(change) } : {}) };
     case 'activite':
+    case 'appel':
       return etape.imprevus ? { ...etape, imprevus: etape.imprevus.map(change) } : etape;
     default:
       return etape;
   }
 };
 
-/** Ce que le bord d'un sous-processus peut rattraper ; le reste se pose sur le bord d'une activité. */
-export const seRattrapeSurLeCadre = (nature: NatureDImprevu): boolean => nature === 'escalade' || nature === 'echec';
+/** Ce que porte le bord d'un sous-processus, dans l'ordre où le récit le dit : ce qui le laisse continuer, le message et la condition, qui font l'un ou l'autre, puis ce qui l'arrête. */
+const NATURES_DU_CADRE: readonly NatureDImprevu[] = ['escalade', 'relance', 'message', 'condition', 'delai', 'echec'];
+
+/** Les imprévus d'un sous-processus, rangés : ainsi le récit se relit à l'identique d'un export, quel que soit l'ordre de saisie. */
+export const dansLOrdreDuCadre = (imprevus: readonly Imprevu[]): Imprevu[] =>
+  [...imprevus].sort((a, b) => NATURES_DU_CADRE.indexOf(a.nature) - NATURES_DU_CADRE.indexOf(b.nature));
 
 /**
  * Les chemins qui font échouer ce sous-processus : ceux de son contenu qui s'achèvent sur un échec, à toute profondeur,
@@ -655,17 +749,23 @@ export const partenaires = (processus: Processus): string[] => {
   parcourir(processus.etapes, (etape) => {
     if (etape.type === 'envoi' || etape.type === 'attente') noms.push(etape.partenaire);
     if (etape.type === 'course') noms.push(...etape.chemins.map((c) => c.partenaire));
+    if (aDesBords(etape)) noms.push(...(etape.imprevus ?? []).map((i) => i.partenaire));
   });
   noms.push(processus.partenaireDuResultat);
   return [...new Set(noms.flatMap((nom) => (nom?.trim() ? [nom.trim()] : [])))];
 };
 
 /** Les documents nommés du processus, une fois chacun, à la casse et aux espaces près : les proposer évite d'en nommer deux pour un. */
-export const nomsDeDocuments = (processus: Processus): string[] => {
+export const nomsDeDocuments = (processus: Processus): string[] => nomsDesPieces(processus, (d) => !estUneBase(d));
+
+/** Les bases et les registres nommés du processus, de même. */
+export const nomsDeBases = (processus: Processus): string[] => nomsDesPieces(processus, estUneBase);
+
+const nomsDesPieces = (processus: Processus, garder: (d: DocumentDEtape) => boolean): string[] => {
   const noms: string[] = [];
   parcourir(processus.etapes, (etape) => {
     if (etape.type !== 'activite') return;
-    for (const d of etape.documents ?? []) if (d.nom.trim() && !noms.some((n) => memeDocument(n, d.nom))) noms.push(d.nom.trim());
+    for (const d of etape.documents ?? []) if (garder(d) && d.nom.trim() && !noms.some((n) => memeDocument(n, d.nom))) noms.push(d.nom.trim());
   });
   return noms;
 };

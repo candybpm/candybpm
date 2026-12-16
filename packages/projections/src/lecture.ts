@@ -5,9 +5,9 @@
  * apprend à lire le dessin.
  */
 
-import type { ModeDeRepetition } from '@atelier/domaine';
-import { memeDocument } from '@atelier/domaine';
-import { estUnMessageEmis, rattrapageDe, sortiesDans, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
+import type { Geste, ModeDeRepetition } from '@atelier/domaine';
+import { estUneBase, memeDocument } from '@atelier/domaine';
+import { appelPorteur, estUnMessageDeBord, estUnMessageEmis, rattrapageDe, repetitionDuCadre, sortiesDans, type Arc, type DocumentDuGraphe, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
 
 const fr = (texte: string): string => texte.replace(/ ([:;])/g, '\u00a0$1');
 
@@ -59,6 +59,62 @@ const MARQUEURS: Record<Langue, NotationDesMarqueurs> = {
   },
 };
 
+/** Les mêmes trois barres en bas d'un sous-processus : ce sont toutes ses étapes qui sont refaites. */
+const MARQUEURS_DU_CADRE: Record<Langue, NotationDesMarqueurs> = {
+  fr: {
+    'en-meme-temps': {
+      symbole: 'Sous-processus multi-instance, en parallèle',
+      forme: 'Un cadre, ou sa boîte repliée, marqué de trois barres verticales',
+      regle: 'Les trois barres debout, en bas du sous-processus, disent que toutes ses étapes sont refaites pour chaque élément d’une liste, tous en même temps. On ne sort du cadre qu’une fois tous les éléments traités.',
+    },
+    'a-la-suite': {
+      symbole: 'Sous-processus multi-instance, séquentiel',
+      forme: 'Un cadre, ou sa boîte repliée, marqué de trois barres horizontales',
+      regle: 'Les trois barres couchées, en bas du sous-processus, disent que toutes ses étapes sont refaites pour chaque élément d’une liste, l’un après l’autre. On ne sort du cadre qu’une fois le dernier traité.',
+    },
+  },
+  en: {
+    'en-meme-temps': {
+      symbole: 'Parallel multi-instance sub-process',
+      forme: 'A frame, or its collapsed box, marked with three vertical bars',
+      regle: 'Three upright bars at the bottom of the sub-process say all its steps are done again for each item of a list, all at the same time. The flow leaves the frame only once every item is done.',
+    },
+    'a-la-suite': {
+      symbole: 'Sequential multi-instance sub-process',
+      forme: 'A frame, or its collapsed box, marked with three horizontal bars',
+      regle: 'Three lying bars at the bottom of the sub-process say all its steps are done again for each item of a list, one after the other. The flow leaves the frame only once the last one is done.',
+    },
+  },
+};
+
+/** Les mêmes barres en bas d'un appel : c'est tout un autre processus qui se déroule, une fois par élément. */
+const MARQUEURS_DE_L_APPEL: Record<Langue, NotationDesMarqueurs> = {
+  fr: {
+    'en-meme-temps': {
+      symbole: 'Appel multi-instance, en parallèle',
+      forme: 'Un rectangle au bord épais, marqué d’un « + » et de trois barres verticales',
+      regle: 'Les trois barres debout, à côté du « + », disent que le processus appelé se déroule une fois pour chaque élément d’une liste, tous en même temps. On ne poursuit qu’une fois tous les éléments traités.',
+    },
+    'a-la-suite': {
+      symbole: 'Appel multi-instance, séquentiel',
+      forme: 'Un rectangle au bord épais, marqué d’un « + » et de trois barres horizontales',
+      regle: 'Les trois barres couchées, à côté du « + », disent que le processus appelé se déroule une fois pour chaque élément d’une liste, l’un après l’autre. On ne poursuit qu’une fois le dernier traité.',
+    },
+  },
+  en: {
+    'en-meme-temps': {
+      symbole: 'Parallel multi-instance call activity',
+      forme: 'A rectangle with a thick border, marked with a “+” and three vertical bars',
+      regle: 'Three upright bars next to the “+” say the called process runs once for each item of a list, all at the same time. The flow goes on only once every item is done.',
+    },
+    'a-la-suite': {
+      symbole: 'Sequential multi-instance call activity',
+      forme: 'A rectangle with a thick border, marked with a “+” and three horizontal bars',
+      regle: 'Three lying bars next to the “+” say the called process runs once for each item of a list, one after the other. The flow goes on only once the last one is done.',
+    },
+  },
+};
+
 const NOTATION: Record<Langue, Notation> = {
   fr: {
     debut: {
@@ -75,6 +131,11 @@ const NOTATION: Record<Langue, Notation> = {
       symbole: 'Événement de début message',
       forme: 'Un cercle au trait fin, avec une enveloppe',
       regle: 'Trait fin : le processus commence. L’enveloppe dit qu’il démarre à la réception d’un message venu d’ailleurs : une demande, un formulaire, un courrier. Sans ce message, rien ne se passe.',
+    },
+    'debut-condition': {
+      symbole: 'Événement de début conditionnel',
+      forme: 'Un cercle au trait fin, avec une feuille lignée',
+      regle: fr('Trait fin : le processus commence. La feuille lignée dit qu’il démarre au moment où une condition devient vraie : un stock trop bas, un seuil dépassé. Personne ne l’annonce : il faut que quelqu’un, ou un logiciel, la surveille. Tant qu’elle reste vraie, il ne redémarre pas.'),
     },
     'fin-message': {
       symbole: 'Événement de fin message',
@@ -111,10 +172,25 @@ const NOTATION: Record<Langue, Notation> = {
       forme: 'Un rectangle aux coins arrondis',
       regle: 'Un rectangle est un travail fait par quelqu’un. Il se lit « verbe à l’infinitif + objet ».',
     },
+    'activite-ecran': {
+      symbole: 'Tâche utilisateur',
+      forme: 'Un rectangle aux coins arrondis, marqué d’un petit personnage',
+      regle: 'Le petit personnage dit qu’une personne fait ce travail dans un logiciel : elle remplit un écran, et le logiciel garde la trace de ce qui est fait. Sans marque, le schéma ne dit pas comment le travail se fait, et cela suffit souvent.',
+    },
+    'activite-manuelle': {
+      symbole: 'Tâche manuelle',
+      forme: 'Un rectangle aux coins arrondis, marqué d’une main',
+      regle: 'La main dit qu’une personne fait ce travail sans aucun logiciel : remettre un badge, ranger un dossier papier. Aucun logiciel n’en garde la trace : seule la personne sait que c’est fait.',
+    },
     'activite-logicielle': {
       symbole: 'Tâche de service',
       forme: 'Un rectangle aux coins arrondis, marqué d’un engrenage',
       regle: 'L’engrenage dit qu’un logiciel fait ce travail seul, sans que personne n’intervienne. Son couloir porte le nom du logiciel.',
+    },
+    'activite-reglee': {
+      symbole: 'Tâche de règle métier',
+      forme: 'Un rectangle aux coins arrondis, marqué d’une petite table',
+      regle: 'La petite table dit qu’une règle écrite donne le résultat : un barème, un seuil, une grille. Les mêmes données donnent toujours le même résultat, qui que ce soit qui l’applique. La règle vit à côté du schéma : on peut la changer sans redessiner le processus.',
     },
     appel: {
       symbole: 'Appel d’un processus',
@@ -145,6 +221,11 @@ const NOTATION: Record<Langue, Notation> = {
       symbole: 'Attente d’un message',
       forme: 'Un double cercle avec une enveloppe',
       regle: 'Un double cercle au milieu du chemin : rien ne se passe tant que l’événement n’est pas arrivé. L’enveloppe dit qu’on attend une réponse venue d’ailleurs.',
+    },
+    'attente-condition': {
+      symbole: 'Attente d’une condition',
+      forme: 'Un double cercle avec une petite feuille lignée',
+      regle: fr('Un double cercle au milieu du chemin : rien ne se passe tant que l’événement n’est pas arrivé. La feuille lignée dit qu’on attend qu’une condition soit vraie. Une réponse, quelqu’un vous l’envoie ; une condition, personne ne l’annonce : il faut que quelqu’un, ou un logiciel, la surveille.'),
     },
     aiguillage: {
       symbole: 'Passerelle exclusive',
@@ -193,17 +274,17 @@ const NOTATION: Record<Langue, Notation> = {
     },
     'bordure-delai': {
       symbole: 'Minuterie de bordure',
-      forme: 'Un double cercle avec une horloge, posé sur le bord d’une activité',
-      regle: 'Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient avant que le travail soit fini. L’horloge dit que c’est le temps qui passe : au bout du délai, on abandonne le travail et l’on suit la flèche qui part du cercle.',
+      forme: 'Un double cercle avec une horloge, posé sur le bord d’une activité, d’un sous-processus ou d’un appel',
+      regle: 'Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient avant que le travail soit fini. L’horloge dit que c’est le temps qui passe : au bout du délai, on abandonne le travail et l’on suit la flèche qui part du cercle. Sur le bord d’un sous-processus, le délai vaut pour toutes ses étapes ensemble ; sur le bord d’un appel, pour tout le processus appelé.',
     },
     'bordure-erreur': {
       symbole: 'Erreur de bordure',
-      forme: 'Un double cercle avec un éclair, posé sur le bord d’une activité ou d’un sous-processus',
-      regle: 'Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient. L’éclair dit que le travail a échoué : on ne le poursuit pas, on suit la flèche qui part du cercle. Sur le bord d’un sous-processus, il rattrape les fins à éclair de son cadre.',
+      forme: 'Un double cercle avec un éclair, posé sur le bord d’une activité, d’un sous-processus ou d’un appel',
+      regle: 'Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient. L’éclair dit que le travail a échoué : on ne le poursuit pas, on suit la flèche qui part du cercle. Sur le bord d’un sous-processus, il rattrape les fins à éclair de son cadre. Sur le bord d’un appel, c’est le processus appelé qui a échoué : celui qui l’a lancé prend le relais.',
     },
     'bordure-relance': {
       symbole: 'Minuterie de bordure non interruptive',
-      forme: 'Un double cercle en pointillés avec une horloge, posé sur le bord d’une activité',
+      forme: 'Un double cercle en pointillés avec une horloge, posé sur le bord d’une activité, d’un sous-processus ou d’un appel',
       regle: 'Les pointillés disent que l’événement n’interrompt rien : au bout du délai, le travail continue, et l’on suit en plus la flèche qui part du cercle, souvent pour relancer quelqu’un. Ce chemin s’achève sur sa propre fin : il ne rejoint pas la suite, qui serait sinon parcourue deux fois. Une relance peut aussi se répéter : c’est une minuterie à cycle, qui repart à chaque délai tant que le travail n’est pas fini. BPMN la dessine de la même façon ; c’est son libellé qui dit le rythme, « tous les 3 jours ».',
     },
     'bordure-escalade': {
@@ -213,13 +294,23 @@ const NOTATION: Record<Langue, Notation> = {
     },
     'bordure-message': {
       symbole: 'Message de bordure',
-      forme: 'Un double cercle avec une enveloppe vide, posé sur le bord d’une activité',
-      regle: fr('Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient. L’enveloppe vide dit qu’un message arrive : dès qu’il arrive, on abandonne le travail et l’on suit la flèche qui part du cercle. Un flux de message en pointillés le relie souvent à celui qui l’envoie.'),
+      forme: 'Un double cercle avec une enveloppe vide, posé sur le bord d’une activité, d’un sous-processus ou d’un appel',
+      regle: fr('Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient. L’enveloppe vide dit qu’un message arrive : dès qu’il arrive, on abandonne le travail et l’on suit la flèche qui part du cercle. Un flux de message en pointillés le relie souvent à celui qui l’envoie. Sur le bord d’un sous-processus, le message peut arriver pendant n’importe laquelle de ses étapes, et les arrête toutes ; sur celui d’un appel, il arrête le processus appelé, où qu’il en soit.'),
     },
     'bordure-message-a-cote': {
       symbole: 'Message de bordure non interruptif',
-      forme: 'Un double cercle en pointillés avec une enveloppe vide, posé sur le bord d’une activité',
+      forme: 'Un double cercle en pointillés avec une enveloppe vide, posé sur le bord d’une activité, d’un sous-processus ou d’un appel',
       regle: fr('Les pointillés disent que l’événement n’interrompt rien : quand le message arrive, le travail continue, et l’on suit en plus la flèche qui part du cercle pour le traiter. Ce chemin s’achève sur sa propre fin : il ne rejoint pas la suite, qui serait sinon parcourue deux fois. Le trait plein, lui, arrête le travail.'),
+    },
+    'bordure-condition': {
+      symbole: 'Condition de bordure',
+      forme: 'Un double cercle avec une petite feuille lignée, posé sur le bord d’une activité ou d’un sous-processus',
+      regle: fr('Posé sur le bord d’un rectangle, un événement interrompt ce travail s’il survient. La feuille lignée dit qu’une condition devient vraie : dès qu’elle l’est, on abandonne le travail et l’on suit la flèche qui part du cercle. Personne ne l’annonce, à la différence d’un message : pendant tout le travail, il faut que quelqu’un, ou un logiciel, la surveille.'),
+    },
+    'bordure-condition-a-cote': {
+      symbole: 'Condition de bordure non interruptive',
+      forme: 'Un double cercle en pointillés avec une petite feuille lignée, posé sur le bord d’une activité ou d’un sous-processus',
+      regle: fr('Les pointillés disent que l’événement n’interrompt rien : quand la condition devient vraie, le travail continue, et l’on suit en plus la flèche qui part du cercle pour s’en occuper. Ce chemin s’achève sur sa propre fin : il ne rejoint pas la suite, qui serait sinon parcourue deux fois. Le trait plein, lui, arrête le travail.'),
     },
   },
   en: {
@@ -237,6 +328,11 @@ const NOTATION: Record<Langue, Notation> = {
       symbole: 'Message start event',
       forme: 'A thin-lined circle with an envelope',
       regle: 'Thin line: the process begins. The envelope means it starts when a message arrives from elsewhere: a request, a form, a letter. Without that message, nothing happens.',
+    },
+    'debut-condition': {
+      symbole: 'Conditional start event',
+      forme: 'A thin-lined circle with a lined sheet',
+      regle: 'Thin line: the process begins. The lined sheet means it starts at the moment a condition becomes true: a stock too low, a threshold exceeded. Nobody announces it: someone, or some software, has to watch for it. As long as it stays true, the process does not start again.',
     },
     'fin-message': {
       symbole: 'Message end event',
@@ -273,6 +369,21 @@ const NOTATION: Record<Langue, Notation> = {
       forme: 'A rounded rectangle',
       regle: 'A rectangle is work done by someone. It reads “verb + object”.',
     },
+    'activite-ecran': {
+      symbole: 'User task',
+      forme: 'A rounded rectangle marked with a small figure',
+      regle: 'The small figure says a person does this work in software: they fill in a screen, and the software keeps track of what is done. Without a mark, the diagram does not say how the work is done, and that is often enough.',
+    },
+    'activite-manuelle': {
+      symbole: 'Manual task',
+      forme: 'A rounded rectangle marked with a hand',
+      regle: 'The hand says a person does this work without any software: handing over a badge, filing a paper folder. No software keeps track of it: only that person knows it is done.',
+    },
+    'activite-reglee': {
+      symbole: 'Business rule task',
+      forme: 'A rounded rectangle marked with a small table',
+      regle: 'The small table says a written rule gives the result: a scale, a threshold, a grid. The same data always gives the same result, whoever applies it. The rule lives beside the diagram: it can change without redrawing the process.',
+    },
     'activite-logicielle': {
       symbole: 'Service task',
       forme: 'A rounded rectangle marked with a gear',
@@ -307,6 +418,11 @@ const NOTATION: Record<Langue, Notation> = {
       symbole: 'Message event',
       forme: 'A double circle with an envelope',
       regle: 'A double circle in the middle of a path: nothing happens until the event occurs. The envelope means waiting for an answer from outside.',
+    },
+    'attente-condition': {
+      symbole: 'Conditional event',
+      forme: 'A double circle with a small lined sheet',
+      regle: 'A double circle in the middle of a path: nothing happens until the event occurs. The lined sheet means waiting for a condition to be true. An answer is sent to you; a condition is announced by nobody: someone, or some software, has to watch for it.',
     },
     aiguillage: {
       symbole: 'Exclusive gateway',
@@ -355,17 +471,17 @@ const NOTATION: Record<Langue, Notation> = {
     },
     'bordure-delai': {
       symbole: 'Boundary timer event',
-      forme: 'A double circle with a clock, on the edge of a task',
-      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs before the work is done. The clock means time running out: when the delay is up, the work is dropped and the flow follows the arrow leaving the circle.',
+      forme: 'A double circle with a clock, on the edge of a task, a sub-process or a call',
+      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs before the work is done. The clock means time running out: when the delay is up, the work is dropped and the flow follows the arrow leaving the circle. On the border of a sub-process, the delay covers all its steps together; on the edge of a call, the whole called process.',
     },
     'bordure-erreur': {
       symbole: 'Boundary error event',
-      forme: 'A double circle with a lightning bolt, on the edge of a task or a sub-process',
-      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs. The lightning bolt means the work failed: it is not carried on, the flow follows the arrow leaving the circle. On the border of a sub-process, it catches the lightning-bolt ends of its frame.',
+      forme: 'A double circle with a lightning bolt, on the edge of a task, a sub-process or a call',
+      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs. The lightning bolt means the work failed: it is not carried on, the flow follows the arrow leaving the circle. On the border of a sub-process, it catches the lightning-bolt ends of its frame. On the edge of a call, it is the called process that failed: whoever started it takes over.',
     },
     'bordure-relance': {
       symbole: 'Non-interrupting boundary timer event',
-      forme: 'A dashed double circle with a clock, on the edge of a task',
+      forme: 'A dashed double circle with a clock, on the edge of a task, a sub-process or a call',
       regle: 'The dashes mean the event interrupts nothing: when the delay is up, the work goes on, and the flow also follows the arrow leaving the circle, often to follow someone up. That path ends on its own end event: it does not rejoin the main flow, which would otherwise be run twice. A follow-up can also repeat: it is a cycle timer, firing again at every delay as long as the work is not done. BPMN draws it the same way; its label states the rhythm, “every 3 days”.',
     },
     'bordure-escalade': {
@@ -375,13 +491,23 @@ const NOTATION: Record<Langue, Notation> = {
     },
     'bordure-message': {
       symbole: 'Boundary message event',
-      forme: 'A double circle with an empty envelope, on the edge of a task',
-      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs. The empty envelope means a message arrives: as soon as it does, the work is dropped and the flow follows the arrow leaving the circle. A dashed message flow often links it to whoever sends it.',
+      forme: 'A double circle with an empty envelope, on the edge of a task, a sub-process or a call',
+      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs. The empty envelope means a message arrives: as soon as it does, the work is dropped and the flow follows the arrow leaving the circle. A dashed message flow often links it to whoever sends it. On the border of a sub-process, the message can arrive during any of its steps, and stops them all; on that of a call, it stops the called process, wherever it has got to.',
     },
     'bordure-message-a-cote': {
       symbole: 'Non-interrupting boundary message event',
-      forme: 'A dashed double circle with an empty envelope, on the edge of a task',
+      forme: 'A dashed double circle with an empty envelope, on the edge of a task, a sub-process or a call',
       regle: 'The dashes mean the event interrupts nothing: when the message arrives, the work goes on, and the flow also follows the arrow leaving the circle to handle it. That path ends on its own end event: it does not rejoin the main flow, which would otherwise be run twice. The solid line, on the other hand, stops the work.',
+    },
+    'bordure-condition': {
+      symbole: 'Conditional boundary event',
+      forme: 'A double circle with a small lined sheet, on the edge of a task or a sub-process',
+      regle: 'On the edge of a rectangle, an event interrupts that work if it occurs. The lined sheet means a condition becomes true: as soon as it does, the work is dropped and the flow follows the arrow leaving the circle. Unlike a message, nobody announces it: during the whole work, someone, or some software, has to watch for it.',
+    },
+    'bordure-condition-a-cote': {
+      symbole: 'Non-interrupting conditional boundary event',
+      forme: 'A dashed double circle with a small lined sheet, on the edge of a task or a sub-process',
+      regle: 'The dashes mean the event interrupts nothing: when the condition becomes true, the work goes on, and the flow also follows the arrow leaving the circle to deal with it. That path ends on its own end event: it does not rejoin the main flow, which would otherwise be run twice. The solid line, on the other hand, stops the work.',
     },
   },
 };
@@ -392,6 +518,12 @@ interface Mots {
   /** `porteur` : pour un événement de bordure, le libellé de l'activité qu'il interrompt. */
   /** La phrase ajoutée quand le travail est refait pour chaque élément d'une liste. */
   pourChaque: (quoi: string, mode: ModeDeRepetition) => string;
+  /** La phrase ajoutée quand tout un sous-processus est refait pour chaque élément d'une liste. */
+  pourChaqueDuCadre: (quoi: string, mode: ModeDeRepetition) => string;
+  /** La phrase ajoutée quand un appel se répète pour chaque élément d'une liste. */
+  pourChaqueAppel: (quoi: string, mode: ModeDeRepetition) => string;
+  /** À la fin d'un tel sous-processus : elle n'achève le travail que pour un élément. */
+  finPourUnElement: (quoi: string, mode: ModeDeRepetition) => string;
   elementAPreciser: string;
   /** La phrase ajoutée quand le message est échangé avec un partenaire, dessiné dans sa propre piscine. */
   avecPartenaire: (partenaire: string, emis: boolean) => string;
@@ -401,6 +533,14 @@ interface Mots {
   rattrapage: (rattrapee: boolean) => string;
   /** Pour l'échec d'un sous-processus : la phrase qui dit si son bord le rattrape. */
   echecRattrape: (rattrape: boolean) => string;
+  /** Pour une minuterie posée sur le bord d'un sous-processus : ce qu'elle mesure, et ce qu'elle arrête ou non. */
+  bordDuTemps: (sousProcessus: string, libelle: string, arrete: boolean, cyclique: boolean, cite: (t: string, d: string) => string) => string;
+  /** Pour un message posé sur le bord d'un sous-processus : il peut arriver à n'importe quelle étape, et les arrête ou non. */
+  bordDuMessage: (sousProcessus: string, libelle: string, arrete: boolean, cite: (t: string, d: string) => string) => string;
+  /** Pour une condition posée sur le bord d'un sous-processus : on la surveille pendant toutes ses étapes ; elle les arrête ou non. */
+  bordDeCondition: (sousProcessus: string, libelle: string, arrete: boolean, cite: (t: string, d: string) => string) => string;
+  /** L'événement posé sur le bord d'un appel : une erreur, une minuterie ou un message. `appele` : le nom du processus appelé, nul s'il n'est pas choisi. */
+  bordDAppel: (bord: Noeud, appele: string | null, cite: (t: string, d: string) => string) => string;
   /** Pour l'erreur posée sur le bord d'un sous-processus : ce qu'elle rattrape. */
   bordDEchec: (sousProcessus: string, libelle: string, cite: (t: string, d: string) => string) => string;
   /** Pour une activité : un document qu'elle lit, et l'étape qui le produit s'il y en a une. */
@@ -408,9 +548,16 @@ interface Mots {
   /** Pour une activité : un document qu'elle produit, et les étapes qui le reprennent. */
   documentProduit: (nom: string, lecteurs: readonly string[]) => string;
   documentsAuDessus: string;
+  /** Pour une activité : une base qu'elle consulte, et les étapes qui la mettent à jour. */
+  baseLue: (nom: string, ecrivent: readonly string[]) => string;
+  /** Pour une activité : une base qu'elle met à jour, et les étapes qui la consultent. */
+  baseMiseAJour: (nom: string, lisent: readonly string[]) => string;
+  basesAuDessus: string;
   /** Les notes écrites sur l'étape : elles précisent, sans rien changer au déroulement. */
   notes: (textes: readonly string[]) => string;
-  dire: (n: Noeud, sorties: number, entrees: number, reponses: string[], nomAppele: string | null, cite: (t: string, d: string) => string, qui: string, porteur: string) => string;
+  /** Pour une décision ou une passerelle inclusive : la phrase qui dit quand on suit son chemin par défaut. */
+  cheminParDefaut: (exclusive: boolean, reponse: string, cite: (t: string, d: string) => string) => string;
+  dire: (n: Noeud, sorties: number, entrees: number, reponses: readonly Arc[], nomAppele: string | null, cite: (t: string, d: string) => string, qui: string, porteur: string) => string;
 }
 
 const MOTS: Record<Langue, Mots> = {
@@ -422,7 +569,10 @@ const MOTS: Record<Langue, Mots> = {
     documentLu: (nom, producteur) =>
       `Elle s’appuie sur le document ${nom}, ${producteur === null ? 'venu d’ailleurs : aucune étape de ce processus ne le produit' : `produit par l’étape ${producteur}`}.`,
     documentProduit: (nom, lecteurs) => `Elle produit le document ${nom}${lecteurs.length ? `, repris par ${lecteurs.join(', ')}` : ''}.`,
-    documentsAuDessus: 'Chaque document est la feuille au coin plié posée au-dessus d’elle ; la pointe des pointillés dit s’il entre ou s’il sort.',
+    documentsAuDessus: 'Chaque document est la feuille au coin plié posée au-dessus d’elle ; la pointe des pointillés dit s’il entre ou s’il sort.',
+    baseLue: (nom, ecrivent) => `Elle consulte la base ${nom}${ecrivent.length ? `, mise à jour par ${ecrivent.join(', ')}` : ''}.`,
+    baseMiseAJour: (nom, lisent) => `Elle met à jour la base ${nom}${lisent.length ? `, consultée par ${lisent.join(', ')}` : ''}.`,
+    basesAuDessus: 'Une base est le cylindre posé au-dessus d’elle ; la pointe des pointillés dit si l’on y lit ou si l’on y écrit.',
     notes: (textes) => `${textes.length > 1 ? 'Des notes précisent' : 'Une note précise'} : ${textes.join(' ; ')}. C’est le crochet relié par des pointillés : il ne change rien au déroulement.`,
     rattrapage: (oui) =>
       oui
@@ -432,16 +582,49 @@ const MOTS: Record<Langue, Mots> = {
       oui
         ? 'L’erreur posée sur le bord du cadre rattrape cet échec : on suit alors le chemin qui en part.'
         : 'Rien sur le bord du cadre ne rattrape cet échec : personne ne le traite. Dites, dans le récit, ce qu’on fait quand le sous-processus échoue.',
+    bordDuTemps: (sp, libelle, arrete, cyclique, cite) =>
+      arrete
+        ? `Si le sous-processus ${cite(sp, '(à nommer)')} dépasse le délai ${cite(libelle, 'à préciser')}, toutes ses étapes ensemble, on l’arrête, quelle que soit l’étape atteinte, et l’on suit ce chemin.`
+        : `Si le sous-processus ${cite(sp, '(à nommer)')} n’est pas fini au bout du délai ${cite(libelle, 'à préciser')}, on relance par ce chemin, sans l’arrêter : ses étapes continuent en même temps.${cyclique ? ' Et l’on relance encore à chaque délai, tant qu’il n’est pas fini : c’est une minuterie à cycle, dont le libellé dit le rythme.' : ''}`,
+    bordDuMessage: (sp, libelle, arrete, cite) =>
+      `Si ce message arrive pendant le sous-processus ${cite(sp, '(à nommer)')}, ${cite(libelle, 'message à préciser')}, ${
+        arrete ? 'on l’arrête, quelle que soit l’étape atteinte, et l’on suit ce chemin.' : 'on le traite par ce chemin, sans arrêter le sous-processus : ses étapes continuent en même temps.'
+      }`,
+    bordDeCondition: (sp, libelle, arrete, cite) =>
+      `Si cette condition devient vraie pendant le sous-processus ${cite(sp, '(à nommer)')}, ${cite(libelle, 'condition à préciser')}, ${
+        arrete ? 'on l’arrête, quelle que soit l’étape atteinte, et l’on suit ce chemin.' : 'on s’en occupe par ce chemin, sans arrêter le sous-processus : ses étapes continuent en même temps.'
+      } Personne ne l’annonce : il faut la surveiller pendant toutes ces étapes.`,
+    bordDAppel: ({ genre, libelle, cyclique }, appele, cite) => {
+      const ici = 'Ce qu’on fait alors se décrit ici, et non dans le processus appelé.';
+      if (estUnMessageDeBord(genre))
+        return `Si ce message arrive pendant que se déroule le processus appelé${appele === null ? ', encore à choisir' : ` ${cite(appele, 'sans nom')}`}, ${cite(libelle, 'message à préciser')}, ${
+          genre === 'bordure-message' ? 'on l’arrête, où qu’il en soit, et l’on suit ce chemin.' : 'on le traite par ce chemin, sans arrêter le processus appelé : il continue en même temps.'
+        } ${ici}`;
+      const lui = `Si le processus appelé${appele === null ? ', encore à choisir,' : ` ${cite(appele, 'sans nom')}`}`;
+      const quoi =
+        genre === 'bordure-delai' ? `dépasse le délai ${cite(libelle, 'à préciser')}, on l’arrête, où qu’il en soit, et l’on suit ce chemin.`
+        : genre === 'bordure-relance' ? `n’est pas fini au bout du délai ${cite(libelle, 'à préciser')}, on relance par ce chemin, sans l’arrêter : il continue en même temps.${cyclique ? ' Et l’on relance encore à chaque délai, tant qu’il n’est pas fini : c’est une minuterie à cycle, dont le libellé dit le rythme.' : ''}`
+        : `échoue sur ${cite(libelle, 'une erreur à préciser')}, on ne le poursuit pas et l’on suit ce chemin.`;
+      return `${lui} ${quoi} ${ici}`;
+    },
     bordDEchec: (sp, libelle, cite) =>
       `Si le sous-processus ${cite(sp, '(à nommer)')} échoue, sur une des fins à éclair de son cadre, tout ce qui y était en cours s’arrête, et l’on suit ce chemin.${libelle.trim() ? ` Ici, l’échec se nomme ${cite(libelle, '')}.` : ''}`,
     avecPartenaire: (p, emis) =>
       emis
         ? `Le message part vers « ${p} », hors du processus : sa piscine est dessinée à part, sous les couloirs, et le flux de message en pointillés va de l’enveloppe jusqu’à elle.`
         : `Le message vient de « ${p} », hors du processus : sa piscine est dessinée à part, sous les couloirs, et le flux de message en pointillés va d’elle jusqu’à l’enveloppe.`,
+    pourChaqueAppel: (quoi, mode) =>
+      `Ce processus se déroule une fois pour chaque ${quoi}, ${mode === 'en-meme-temps' ? 'tous en même temps ; on poursuit quand tous sont faits' : 'l’un après l’autre ; on poursuit après le dernier'}.`,
+    pourChaqueDuCadre: (quoi, mode) =>
+      `Tout le sous-processus est refait pour chaque ${quoi}, ${mode === 'en-meme-temps' ? 'tous en même temps ; on poursuit quand tous sont faits' : 'l’un après l’autre ; on poursuit après le dernier'}.`,
+    finPourUnElement: (quoi, mode) =>
+      `Elle n’achève le travail que pour un ${quoi} : ${mode === 'en-meme-temps' ? 'le processus attend que tous soient arrivés ici' : 'on recommence au début du cadre avec le suivant, et le processus reprend après le dernier'}.`,
     pourChaque: (quoi, mode) =>
       mode === 'en-meme-temps'
         ? `Il est refait pour chaque ${quoi}, tous en même temps ; on poursuit quand tous sont faits.`
         : `Il est refait pour chaque ${quoi}, l’un après l’autre ; on poursuit après le dernier.`,
+    cheminParDefaut: (exclusive, reponse, cite) =>
+      `Si aucune ${exclusive ? 'autre réponse ne convient' : 'des autres conditions n’est vraie'}, on suit le chemin par défaut${reponse.trim() ? `, ${cite(reponse, '')}` : ''}${exclusive ? '' : ', et lui seul'} : sa flèche est barrée d’un petit trait.`,
     dire: (n, sorties, entrees, reponses, nomAppele, cite, qui, porteur) => {
       switch (n.genre) {
         case 'debut':
@@ -450,9 +633,12 @@ const MOTS: Record<Langue, Mots> = {
           return `Tout commence à une date, ou selon un rythme : ${cite(n.libelle, 'la date ou le rythme reste à écrire')}. Personne n’a à lancer le processus.`;
         case 'debut-message':
           return `Tout commence quand ce message arrive : ${cite(n.libelle, 'le message reste à écrire')}.`;
+        case 'debut-condition':
+          return `Tout commence dès que cette condition devient vraie : ${cite(n.libelle, 'la condition reste à écrire')}. Personne ne l’annonce : il faut la surveiller.`;
         case 'fin':
-          if (n.finDuMessage) return 'Le message est traité. Cette fin n’arrête que ce chemin : le travail pendant lequel il est arrivé continue, et le processus avec lui.';
-          if (n.finDeRelance) return 'La relance s’achève ici. Cette fin n’arrête qu’elle : le travail qu’elle accompagnait continue, et le processus avec lui.';
+          if (n.finDuMessage) return 'Le message est traité. Cette fin n’arrête que ce chemin : ce qui était en cours quand il est arrivé continue, et le processus avec lui.';
+          if (n.finDeCondition) return 'On s’est occupé de cette condition. Cette fin n’arrête que ce chemin : ce qui était en cours quand elle est devenue vraie continue, et le processus avec lui.';
+          if (n.finDeRelance) return 'La relance s’achève ici. Cette fin n’arrête qu’elle : ce qu’elle accompagnait continue, et le processus avec lui.';
           if (n.finDEscalade) return 'Le problème remonté est traité. Cette fin n’arrête que ce chemin : le sous-processus a continué sans l’attendre, et le processus avec lui.';
           return n.origine.sorte === 'resultat'
             ? `Le processus a atteint son résultat : ${cite(n.libelle, 'le résultat reste à écrire')}.`
@@ -473,6 +659,12 @@ const MOTS: Record<Langue, Mots> = {
           return `Quand une étape du sous-processus ${cite(porteur, '(à nommer)')} fait remonter un problème, on suit ce chemin, sans l’interrompre : le sous-processus continue en même temps.${n.libelle.trim() ? ` Ici, on le nomme ${cite(n.libelle, '')}.` : ''}`;
         case 'activite':
           return `${qui} fait ce travail : ${cite(n.libelle, 'à décrire')}.`;
+        case 'activite-ecran':
+          return `${qui} fait ce travail à l’écran, dans un logiciel : ${cite(n.libelle, 'à décrire')}.`;
+        case 'activite-manuelle':
+          return `${qui} fait ce travail à la main, sans aucun logiciel : ${cite(n.libelle, 'à décrire')}.`;
+        case 'activite-reglee':
+          return `${qui} applique une règle écrite, qui donne le résultat : ${cite(n.libelle, 'à décrire')}.`;
         case 'activite-logicielle':
           return `${qui} fait ce travail seul, sans que personne n’intervienne : ${cite(n.libelle, 'à décrire')}.`;
         case 'appel':
@@ -486,11 +678,15 @@ const MOTS: Record<Langue, Mots> = {
         case 'attente-message':
           return n.origine.sorte === 'chemin'
             ? `Si ce message arrive en premier, ${cite(n.libelle, '(à préciser)')}, on suit ce chemin ; les autres événements ne sont plus attendus.`
-            : `On attend un message : ${cite(n.libelle, 'à préciser')}.`;
+            : `On attend un message : ${cite(n.libelle, 'à préciser')}.`;
+        case 'attente-condition':
+          return n.origine.sorte === 'chemin'
+            ? `Si cette condition devient vraie en premier, ${cite(n.libelle, '(à préciser)')}, on suit ce chemin ; les autres événements ne sont plus attendus.`
+            : `On attend que cette condition soit vraie : ${cite(n.libelle, 'à préciser')}.`;
         case 'ouverture-evenements':
           return `${qui} attend ${sorties} événements à la fois. Le premier qui arrive l’emporte : on suit son chemin, et l’on n’attend plus les autres.`;
         case 'aiguillage':
-          return `La question ${cite(n.libelle, '(à écrire)')} se pose. ${sorties} réponses possibles : ${reponses.map((r) => cite(r, '(sans réponse)')).join(', ')}. Une seule est suivie.`;
+          return `La question ${cite(n.libelle, '(à écrire)')} se pose. ${sorties} réponses possibles : ${reponses.map((r) => cite(r.libelle, r.parDefaut ? 'tous les autres cas' : '(sans réponse)')).join(', ')}. Une seule est suivie.`;
         case 'jonction-aiguillage':
           return `Les ${entrees} chemins de la question se rejoignent : la suite est la même quelle que soit la réponse.`;
         case 'ouverture-parallele':
@@ -498,13 +694,13 @@ const MOTS: Record<Langue, Mots> = {
         case 'jonction-parallele':
           return `On attend la fin des ${entrees} travaux lancés ensemble avant de continuer.`;
         case 'ouverture-inclusive':
-          return `La question ${cite(n.libelle, '(à écrire)')} se pose. Selon le cas, on suit un seul, plusieurs ou tous les ${sorties} chemins : ${reponses.map((r) => cite(r, '(sans condition)')).join(', ')}. Chaque chemin dont la condition est vraie est suivi, en même temps que les autres.`;
+          return `La question ${cite(n.libelle, '(à écrire)')} se pose. Selon le cas, on suit un seul, plusieurs ou tous les ${sorties} chemins : ${reponses.map((r) => cite(r.libelle, r.parDefaut ? 'tous les autres cas' : '(sans condition)')).join(', ')}. Chaque chemin dont la condition est vraie est suivi, en même temps que les autres.`;
         case 'jonction-inclusive':
           return `Les chemins de la question se rejoignent : on attend ceux qui ont été pris, parmi les ${entrees}, et seulement eux, avant de continuer.`;
         case 'fusion-reprise':
           return 'Ici commence un travail qui peut être refait : on y passe une première fois, puis on y revient chaque fois que le contrôle demande de recommencer.';
         case 'controle-reprise':
-          return `${qui} contrôle : ${cite(n.libelle, '(question à écrire)')}. Sur ${cite(reponses[0] ?? '', '(réponse à écrire)')}, on poursuit ; sur ${cite(reponses[1] ?? '', '(réponse à écrire)')}, on corrige s’il le faut et on recommence.`;
+          return `${qui} contrôle : ${cite(n.libelle, '(question à écrire)')}. Sur ${cite(reponses[0]?.libelle ?? '', '(réponse à écrire)')}, on poursuit ; sur ${cite(reponses[1]?.libelle ?? '', '(réponse à écrire)')}, on corrige s’il le faut et on recommence.`;
         case 'bordure-delai':
           return `Si le travail ${cite(porteur, '(à décrire)')} dépasse le délai ${cite(n.libelle, 'à préciser')}, on l’abandonne et l’on suit ce chemin.`;
         case 'bordure-erreur':
@@ -515,6 +711,10 @@ const MOTS: Record<Langue, Mots> = {
           return `Si ce message arrive pendant le travail ${cite(porteur, '(à décrire)')}, ${cite(n.libelle, 'message à préciser')}, on arrête ce travail et l’on suit ce chemin.`;
         case 'bordure-message-a-cote':
           return `Si ce message arrive pendant le travail ${cite(porteur, '(à décrire)')}, ${cite(n.libelle, 'message à préciser')}, on le traite par ce chemin, sans arrêter le travail : il continue en même temps.`;
+        case 'bordure-condition':
+          return `Si cette condition devient vraie pendant le travail ${cite(porteur, '(à décrire)')}, ${cite(n.libelle, 'condition à préciser')}, on arrête ce travail et l’on suit ce chemin. Personne ne l’annonce : il faut la surveiller.`;
+        case 'bordure-condition-a-cote':
+          return `Si cette condition devient vraie pendant le travail ${cite(porteur, '(à décrire)')}, ${cite(n.libelle, 'condition à préciser')}, on s’en occupe par ce chemin, sans arrêter le travail : il continue en même temps. Personne ne l’annonce : il faut la surveiller.`;
         case 'sous-processus':
           return `${qui} mène ce sous-processus : ${cite(n.libelle, 'à nommer')}. Il est replié : ses étapes sont rangées dans cette boîte. Dépliez-le, dans le récit, pour les voir dans le schéma.`;
         case 'debut-du-sous-processus':
@@ -533,6 +733,9 @@ const MOTS: Record<Langue, Mots> = {
       `It relies on the document ${nom}, ${producteur === null ? 'which comes from elsewhere: no step of this process produces it' : `produced by the step ${producteur}`}.`,
     documentProduit: (nom, lecteurs) => `It produces the document ${nom}${lecteurs.length ? `, used by ${lecteurs.join(', ')}` : ''}.`,
     documentsAuDessus: 'Each document is the sheet with a folded corner placed above it; the tip of the dotted line says whether it comes in or goes out.',
+    baseLue: (nom, ecrivent) => `It looks up the database ${nom}${ecrivent.length ? `, updated by ${ecrivent.join(', ')}` : ''}.`,
+    baseMiseAJour: (nom, lisent) => `It updates the database ${nom}${lisent.length ? `, looked up by ${lisent.join(', ')}` : ''}.`,
+    basesAuDessus: 'A database is the cylinder placed above it; the tip of the dotted line says whether it is read or written.',
     notes: (textes) => `${textes.length > 1 ? 'Notes add' : 'A note adds'}: ${textes.join('; ')}. It is the bracket linked by a dotted line: it changes nothing in the flow.`,
     rattrapage: (yes) =>
       yes
@@ -542,16 +745,49 @@ const MOTS: Record<Langue, Mots> = {
       yes
         ? 'The error on the border of the frame catches this failure: the flow then follows the path leaving it.'
         : 'Nothing on the border of the frame catches this failure: nobody handles it. Say, in the story, what is done when the sub-process fails.',
+    bordDuTemps: (sp, libelle, arrete, cyclique, cite) =>
+      arrete
+        ? `If the sub-process ${cite(sp, '(to be named)')} runs past the delay ${cite(libelle, 'to be specified')}, all its steps together, it is stopped, whatever step it has reached, and the flow follows this path.`
+        : `If the sub-process ${cite(sp, '(to be named)')} is not done when the delay ${cite(libelle, 'to be specified')} is up, a follow-up takes this path without stopping it: its steps go on at the same time.${cyclique ? ' And it is followed up again at every delay, as long as it is not done: it is a cycle timer, whose label states the rhythm.' : ''}`,
+    bordDuMessage: (sp, libelle, arrete, cite) =>
+      `If this message arrives during the sub-process ${cite(sp, '(to be named)')}, ${cite(libelle, 'message to be specified')}, ${
+        arrete ? 'the sub-process is stopped, whatever step it has reached, and the flow follows this path.' : 'it is handled by this path without stopping the sub-process: its steps go on at the same time.'
+      }`,
+    bordDeCondition: (sp, libelle, arrete, cite) =>
+      `If this condition becomes true during the sub-process ${cite(sp, '(to be named)')}, ${cite(libelle, 'condition to be specified')}, ${
+        arrete ? 'the sub-process is stopped, whatever step it has reached, and the flow follows this path.' : 'it is dealt with by this path without stopping the sub-process: its steps go on at the same time.'
+      } Nobody announces it: someone has to watch for it during all these steps.`,
+    bordDAppel: ({ genre, libelle, cyclique }, appele, cite) => {
+      const ici = 'What is done then is described here, not in the called process.';
+      if (estUnMessageDeBord(genre))
+        return `If this message arrives while the called process${appele === null ? ', still to be chosen,' : ` ${cite(appele, 'unnamed')}`} is running, ${cite(libelle, 'message to be specified')}, ${
+          genre === 'bordure-message' ? 'that process is stopped, wherever it has got to, and the flow follows this path.' : 'it is handled by this path without stopping the called process: it goes on at the same time.'
+        } ${ici}`;
+      const lui = `If the called process${appele === null ? ', still to be chosen,' : ` ${cite(appele, 'unnamed')}`}`;
+      const quoi =
+        genre === 'bordure-delai' ? `runs past the delay ${cite(libelle, 'to be specified')}, it is stopped, wherever it has got to, and the flow follows this path.`
+        : genre === 'bordure-relance' ? `is not done when the delay ${cite(libelle, 'to be specified')} is up, a follow-up takes this path without stopping it: it goes on at the same time.${cyclique ? ' And it is followed up again at every delay, as long as it is not done: it is a cycle timer, whose label states the rhythm.' : ''}`
+        : `fails with ${cite(libelle, 'an error to be specified')}, it is not carried on and the flow follows this path.`;
+      return `${lui} ${quoi} ${ici}`;
+    },
     bordDEchec: (sp, libelle, cite) =>
       `If the sub-process ${cite(sp, '(to be named)')} fails, on one of the lightning-bolt ends of its frame, everything still under way in it stops, and the flow follows this path.${libelle.trim() ? ` Here, the failure is called ${cite(libelle, '')}.` : ''}`,
     avecPartenaire: (p, emis) =>
       emis
         ? `The message goes to “${p}”, outside the process: its pool is drawn apart, below the lanes, and the dashed message flow runs from the envelope to it.`
         : `The message comes from “${p}”, outside the process: its pool is drawn apart, below the lanes, and the dashed message flow runs from it to the envelope.`,
+    pourChaqueAppel: (quoi, mode) =>
+      `This process runs once for each ${quoi}, ${mode === 'en-meme-temps' ? 'all at the same time; the flow goes on when all are done' : 'one after the other; the flow goes on after the last one'}.`,
+    pourChaqueDuCadre: (quoi, mode) =>
+      `The whole sub-process is done again for each ${quoi}, ${mode === 'en-meme-temps' ? 'all at the same time; the flow goes on when all are done' : 'one after the other; the flow goes on after the last one'}.`,
+    finPourUnElement: (quoi, mode) =>
+      `This end completes the work for one ${quoi} only: ${mode === 'en-meme-temps' ? 'the process waits until all have arrived here' : 'the frame starts over with the next one, and the process goes on after the last'}.`,
     pourChaque: (quoi, mode) =>
       mode === 'en-meme-temps'
         ? `It is done again for each ${quoi}, all at the same time; the flow goes on when all are done.`
         : `It is done again for each ${quoi}, one after the other; the flow goes on after the last one.`,
+    cheminParDefaut: (exclusive, reponse, cite) =>
+      `If no other ${exclusive ? 'answer fits' : 'condition holds'}, the flow takes the default path${reponse.trim() ? `, ${cite(reponse, '')}` : ''}${exclusive ? '' : ', and only that one'}: its arrow has a small slash across it.`,
     dire: (n, sorties, entrees, reponses, nomAppele, cite, qui, porteur) => {
       switch (n.genre) {
         case 'debut':
@@ -560,9 +796,12 @@ const MOTS: Record<Langue, Mots> = {
           return `It all starts on a date, or on a schedule: ${cite(n.libelle, 'the date or schedule is still to be written')}. Nobody has to start the process.`;
         case 'debut-message':
           return `It all starts when this message arrives: ${cite(n.libelle, 'the message is still to be written')}.`;
+        case 'debut-condition':
+          return `It all starts as soon as this condition becomes true: ${cite(n.libelle, 'the condition is still to be written')}. Nobody announces it: someone has to watch for it.`;
         case 'fin':
-          if (n.finDuMessage) return 'The message is handled. This end stops only this path: the work during which it arrived goes on, and so does the process.';
-          if (n.finDeRelance) return 'The follow-up ends here. This end stops only the follow-up: the work it accompanied goes on, and so does the process.';
+          if (n.finDuMessage) return 'The message is handled. This end stops only this path: what was under way when it arrived goes on, and so does the process.';
+          if (n.finDeCondition) return 'This condition has been dealt with. This end stops only this path: what was under way when it became true goes on, and so does the process.';
+          if (n.finDeRelance) return 'The follow-up ends here. This end stops only the follow-up: what it accompanied goes on, and so does the process.';
           if (n.finDEscalade) return 'The escalated issue is handled. This end stops only this path: the sub-process went on without waiting for it, and so did the process.';
           return n.origine.sorte === 'resultat'
             ? `The process has reached its outcome: ${cite(n.libelle, 'the outcome is still to be written')}.`
@@ -583,6 +822,12 @@ const MOTS: Record<Langue, Mots> = {
           return `When a step of the sub-process ${cite(porteur, '(to be named)')} escalates an issue, the flow follows this path, without interrupting it: the sub-process goes on at the same time.${n.libelle.trim() ? ` Here it is called ${cite(n.libelle, '')}.` : ''}`;
         case 'activite':
           return `${qui} does this work: ${cite(n.libelle, 'to be described')}.`;
+        case 'activite-ecran':
+          return `${qui} does this work on screen, in software: ${cite(n.libelle, 'to be described')}.`;
+        case 'activite-manuelle':
+          return `${qui} does this work by hand, without any software: ${cite(n.libelle, 'to be described')}.`;
+        case 'activite-reglee':
+          return `${qui} applies a written rule, which gives the result: ${cite(n.libelle, 'to be described')}.`;
         case 'activite-logicielle':
           return `${qui} does this work on its own, with no one stepping in: ${cite(n.libelle, 'to be described')}.`;
         case 'appel':
@@ -597,10 +842,14 @@ const MOTS: Record<Langue, Mots> = {
           return n.origine.sorte === 'chemin'
             ? `If this message comes first, ${cite(n.libelle, '(to be specified)')}, the flow follows this path; the other events are no longer awaited.`
             : `Waiting for a message: ${cite(n.libelle, 'to be specified')}.`;
+        case 'attente-condition':
+          return n.origine.sorte === 'chemin'
+            ? `If this condition becomes true first, ${cite(n.libelle, '(to be specified)')}, the flow follows this path; the other events are no longer awaited.`
+            : `Waiting for this condition to be true: ${cite(n.libelle, 'to be specified')}.`;
         case 'ouverture-evenements':
           return `${qui} waits for ${sorties} events at once. The first one to occur wins: the flow follows its path, and the others are no longer awaited.`;
         case 'aiguillage':
-          return `The question ${cite(n.libelle, '(to be written)')} is asked. ${sorties} possible answers: ${reponses.map((r) => cite(r, '(no answer)')).join(', ')}. Only one is followed.`;
+          return `The question ${cite(n.libelle, '(to be written)')} is asked. ${sorties} possible answers: ${reponses.map((r) => cite(r.libelle, r.parDefaut ? 'all other cases' : '(no answer)')).join(', ')}. Only one is followed.`;
         case 'jonction-aiguillage':
           return `The ${entrees} paths of the question merge: what follows is the same whatever the answer.`;
         case 'ouverture-parallele':
@@ -608,13 +857,13 @@ const MOTS: Record<Langue, Mots> = {
         case 'jonction-parallele':
           return `The process waits for the ${entrees} pieces of work started together to finish before going on.`;
         case 'ouverture-inclusive':
-          return `The question ${cite(n.libelle, '(to be written)')} is asked. Depending on the case, one, several or all of the ${sorties} paths are followed: ${reponses.map((r) => cite(r, '(no condition)')).join(', ')}. Every path whose condition holds is followed, at the same time as the others.`;
+          return `The question ${cite(n.libelle, '(to be written)')} is asked. Depending on the case, one, several or all of the ${sorties} paths are followed: ${reponses.map((r) => cite(r.libelle, r.parDefaut ? 'all other cases' : '(no condition)')).join(', ')}. Every path whose condition holds is followed, at the same time as the others.`;
         case 'jonction-inclusive':
           return `The paths of the question merge: the process waits for those that were taken, among the ${entrees}, and only those, before going on.`;
         case 'fusion-reprise':
           return 'Here begins work that may be redone: the flow passes here a first time, then comes back each time the check asks to start again.';
         case 'controle-reprise':
-          return `${qui} checks: ${cite(n.libelle, '(question to be written)')}. On ${cite(reponses[0] ?? '', '(answer to be written)')}, the flow goes on; on ${cite(reponses[1] ?? '', '(answer to be written)')}, it is corrected if need be and done again.`;
+          return `${qui} checks: ${cite(n.libelle, '(question to be written)')}. On ${cite(reponses[0]?.libelle ?? '', '(answer to be written)')}, the flow goes on; on ${cite(reponses[1]?.libelle ?? '', '(answer to be written)')}, it is corrected if need be and done again.`;
         case 'bordure-delai':
           return `If the work ${cite(porteur, '(to be described)')} runs past the delay ${cite(n.libelle, 'to be specified')}, it is dropped and the flow follows this path.`;
         case 'bordure-erreur':
@@ -625,6 +874,10 @@ const MOTS: Record<Langue, Mots> = {
           return `If this message arrives during the work ${cite(porteur, '(to be described)')}, ${cite(n.libelle, 'message to be specified')}, the work is stopped and the flow follows this path.`;
         case 'bordure-message-a-cote':
           return `If this message arrives during the work ${cite(porteur, '(to be described)')}, ${cite(n.libelle, 'message to be specified')}, it is handled by this path without stopping the work: the work goes on at the same time.`;
+        case 'bordure-condition':
+          return `If this condition becomes true during the work ${cite(porteur, '(to be described)')}, ${cite(n.libelle, 'condition to be specified')}, the work is stopped and the flow follows this path. Nobody announces it: someone has to watch for it.`;
+        case 'bordure-condition-a-cote':
+          return `If this condition becomes true during the work ${cite(porteur, '(to be described)')}, ${cite(n.libelle, 'condition to be specified')}, it is dealt with by this path without stopping the work: the work goes on at the same time. Nobody announces it: someone has to watch for it.`;
         case 'sous-processus':
           return `${qui} runs this sub-process: ${cite(n.libelle, 'to be named')}. It is collapsed: its steps are packed into this box. Expand it, in the story, to see them in the diagram.`;
         case 'debut-du-sous-processus':
@@ -636,7 +889,7 @@ const MOTS: Record<Langue, Mots> = {
   },
 };
 
-/** Explique un nœud du schéma. `nomAppele` : le nom du processus appelé, quand le nœud est un appel choisi. */
+/** Explique un nœud du schéma. `nomAppele` : le nom du processus appelé, quand le nœud est un appel choisi, ou ce qui est posé sur son bord. */
 export const lire = (noeud: Noeud, graphe: GrapheDeFlux, nomAppele: string | null = null, langue: Langue = 'fr'): Lecture => {
   const sorties = sortiesDans(graphe, noeud.id);
   const entrees = graphe.arcs.filter((a) => a.vers === noeud.id).length;
@@ -649,34 +902,62 @@ export const lire = (noeud: Noeud, graphe: GrapheDeFlux, nomAppele: string | nul
   const porteur = bordDuCadre
     ? (cadre?.libelle ?? '')
     : (graphe.noeuds.find((n) => n.id === noeud.accroche)?.libelle ?? graphe.sousProcessus.find((s) => s.id === noeud.accroche)?.libelle ?? '');
-  // L'erreur posée sur le bord d'un sous-processus rattrape son échec, et non celui d'un travail.
+  // L'erreur posée sur le bord d'un sous-processus rattrape son échec, et non celui d'un travail ; une minuterie y mesure
+  // le temps de toutes ses étapes, et un message ou une condition peut y survenir pendant n'importe laquelle.
   const surUnSousProcessus =
-    noeud.genre === 'bordure-erreur' && (graphe.sousProcessus.some((s) => s.id === noeud.accroche) || graphe.noeuds.some((n) => n.id === noeud.accroche && n.genre === 'sous-processus'));
-  const dit0 = surUnSousProcessus ? mots.bordDEchec(porteur, noeud.libelle, mots.cite) : mots.dire(noeud, sorties.length, entrees, sorties.map((a) => a.libelle), nomAppele, mots.cite, qui, porteur);
+    noeud.accroche !== undefined && (graphe.sousProcessus.some((s) => s.id === noeud.accroche) || graphe.noeuds.some((n) => n.id === noeud.accroche && n.genre === 'sous-processus'));
+  const duTemps = noeud.genre === 'bordure-delai' || noeud.genre === 'bordure-relance';
+  const dit0 =
+    appelPorteur(graphe, noeud) ? mots.bordDAppel(noeud, nomAppele, mots.cite)
+    : surUnSousProcessus && noeud.genre === 'bordure-erreur' ? mots.bordDEchec(porteur, noeud.libelle, mots.cite)
+    : surUnSousProcessus && duTemps ? mots.bordDuTemps(porteur, noeud.libelle, noeud.genre === 'bordure-delai', noeud.cyclique === true, mots.cite)
+    : surUnSousProcessus && estUnMessageDeBord(noeud.genre) ? mots.bordDuMessage(porteur, noeud.libelle, noeud.genre === 'bordure-message', mots.cite)
+    : surUnSousProcessus && (noeud.genre === 'bordure-condition' || noeud.genre === 'bordure-condition-a-cote') ? mots.bordDeCondition(porteur, noeud.libelle, noeud.genre === 'bordure-condition', mots.cite)
+    : mots.dire(noeud, sorties.length, entrees, sorties, nomAppele, mots.cite, qui, porteur);
+  const defaut = sorties.find((a) => a.parDefaut);
   // Une escalade, ou un échec, dit si le bord de son sous-processus le rattrape : sans quoi, personne ne le traite.
   const dit =
     noeud.genre === 'escalade'
       ? `${dit0} ${mots.rattrapage(rattrapageDe(graphe, noeud) !== undefined)}`
       : noeud.genre === 'fin-erreur'
         ? `${dit0} ${mots.echecRattrape(rattrapageDe(graphe, noeud) !== undefined)}`
-        : dit0;
+        : defaut
+          ? `${dit0} ${mots.cheminParDefaut(noeud.genre === 'aiguillage', defaut.libelle, mots.cite)}`
+          : dit0;
   const avec = noeud.partenaire === undefined ? dit : `${dit} ${mots.avecPartenaire(noeud.partenaire, estUnMessageEmis(noeud.genre))}`;
   const ici0 = cadre && !bordDuCadre ? `${avec} ${mots.dansLeSousProcessus(mots.cite(cadre.libelle, langue === 'fr' ? '(à nommer)' : '(to be named)'))}` : avec;
   // Les documents de l'activité, et d'où ils viennent ou où ils vont : un même nom est un même document qui circule.
   const aNommer = langue === 'fr' ? '(document à nommer)' : '(document to be named)';
+  const baseANommer = langue === 'fr' ? '(à nommer)' : '(to be named)';
   const etape = (id: string): string => mots.cite(graphe.noeuds.find((n) => n.id === id)?.libelle ?? '', langue === 'fr' ? '(à décrire)' : '(to be described)');
-  const autres = (nom: string, sens: 'lu' | 'produit'): string[] =>
-    nom.trim() ? graphe.documents.filter((d) => d.activite !== noeud.id && d.sens === sens && memeDocument(d.nom, nom)).map((d) => etape(d.activite)) : [];
+  const autres = (de: DocumentDuGraphe, sens: 'lu' | 'produit'): string[] =>
+    de.nom.trim()
+      ? [...new Set(graphe.documents.filter((d) => d.activite !== noeud.id && d.sens === sens && estUneBase(d) === estUneBase(de) && memeDocument(d.nom, de.nom)).map((d) => etape(d.activite)))]
+      : [];
   const siens = graphe.documents.filter((d) => d.activite === noeud.id);
   const phrases = siens.map((d) =>
-    d.sens === 'lu' ? mots.documentLu(mots.cite(d.nom, aNommer), autres(d.nom, 'produit')[0] ?? null) : mots.documentProduit(mots.cite(d.nom, aNommer), [...new Set(autres(d.nom, 'lu'))]),
+    estUneBase(d)
+      ? d.sens === 'lu'
+        ? mots.baseLue(mots.cite(d.nom, baseANommer), autres(d, 'produit'))
+        : mots.baseMiseAJour(mots.cite(d.nom, baseANommer), autres(d, 'lu'))
+      : d.sens === 'lu'
+        ? mots.documentLu(mots.cite(d.nom, aNommer), autres(d, 'produit')[0] ?? null)
+        : mots.documentProduit(mots.cite(d.nom, aNommer), autres(d, 'lu')),
   );
-  const avecDocuments = phrases.length ? `${ici0} ${phrases.join(' ')} ${mots.documentsAuDessus}` : ici0;
+  const auDessus = [...(siens.some((d) => !estUneBase(d)) ? [mots.documentsAuDessus] : []), ...(siens.some(estUneBase) ? [mots.basesAuDessus] : [])];
+  const avecDocuments = [ici0, ...phrases, ...auDessus].join(' ');
   // Les notes de l'étape, ou, sur le début d'un sous-processus déplié, celles du sous-processus.
   const annotation = graphe.annotations.find((a) => a.cible === noeud.id || (noeud.genre === 'debut-du-sous-processus' && a.cible === noeud.dans));
   const textes = (annotation?.notes ?? []).map((n) => mots.cite(n.texte, langue === 'fr' ? '(note vide)' : '(empty note)'));
   const ici = textes.length ? `${avecDocuments} ${mots.notes(textes)}` : avecDocuments;
+  const duCadre = noeud.genre === 'sous-processus' ? r : repetitionDuCadre(graphe, noeud);
+  if (duCadre) {
+    const quoi = mots.cite(duCadre.quoi, mots.elementAPreciser);
+    if (noeud.genre === 'fin-du-sous-processus') return { ...NOTATION[langue][noeud.genre], ici: `${ici} ${mots.finPourUnElement(quoi, duCadre.mode)}` };
+    return { ...MARQUEURS_DU_CADRE[langue][duCadre.mode], ici: `${ici} ${mots.pourChaqueDuCadre(quoi, duCadre.mode)}` };
+  }
   if (!r) return { ...NOTATION[langue][noeud.genre], ici };
+  if (noeud.genre === 'appel') return { ...MARQUEURS_DE_L_APPEL[langue][r.mode], ici: `${ici} ${mots.pourChaqueAppel(mots.cite(r.quoi, mots.elementAPreciser), r.mode)}` };
   return { ...MARQUEURS[langue][r.mode], ici: `${ici} ${mots.pourChaque(mots.cite(r.quoi, mots.elementAPreciser), r.mode)}` };
 };
 
@@ -691,7 +972,7 @@ export const LECTURE_DES_COULOIRS: Record<Langue, string> = {
  * Ce qu'une entrée de légende désigne : un symbole, un marqueur posé sur un rectangle, ou ce qui relie le processus
  * à ses partenaires (leur piscine, le flux de message). Ces deux-là désignent les enveloppes qui s'y rattachent.
  */
-export type CleDeLegende = GenreDeNoeud | `repetition-${ModeDeRepetition}` | ElementDeCollaboration | 'document' | 'annotation';
+export type CleDeLegende = GenreDeNoeud | `repetition-${ModeDeRepetition}` | `cadre-repete-${ModeDeRepetition}` | `appel-repete-${ModeDeRepetition}` | ElementDeCollaboration | 'document' | 'base' | 'annotation' | 'flux-par-defaut';
 
 /** L'annotation textuelle : elle désigne les symboles qui portent une note. */
 const ANNOTATION: Record<Langue, { symbole: string; forme: string; regle: string }> = {
@@ -718,6 +999,34 @@ const DOCUMENT: Record<Langue, { symbole: string; forme: string; regle: string }
     symbole: 'Data object',
     forme: 'A sheet with a folded corner, linked to a task by a dotted line',
     regle: 'A sheet with a folded corner is a document: an order, an invoice, a file. The tip of the dotted line gives the direction: towards the sheet, the task produces it; towards the task, the task relies on it. It is not a message: the document stays inside the process, nothing goes outside. The same name in several places is the same document moving along; produced twice, it is often re-keyed.',
+  },
+};
+
+/** La base ou le registre, l'entrepôt de données de BPMN : il désigne les activités qui le consultent ou le mettent à jour. */
+const BASE: Record<Langue, { symbole: string; forme: string; regle: string }> = {
+  fr: {
+    symbole: 'Entrepôt de données',
+    forme: 'Un cylindre, relié à une activité par des pointillés',
+    regle: fr('Un cylindre est une base ou un registre : un fichier clients, un stock, un journal. La pointe des pointillés dit le sens : vers le cylindre, l’activité le met à jour ; vers l’activité, elle le consulte. Un document naît et circule avec le dossier ; la base, elle, demeure une fois le processus fini, et d’autres processus peuvent s’en servir. Un même nom à plusieurs endroits, c’est la même base.'),
+  },
+  en: {
+    symbole: 'Data store',
+    forme: 'A cylinder, linked to a task by a dotted line',
+    regle: 'A cylinder is a database or a register: a customer file, a stock, a log. The tip of the dotted line gives the direction: towards the cylinder, the task updates it; towards the task, the task looks it up. A document is born and moves along with the case; the database remains once the process is over, and other processes can use it. The same name in several places is the same database.',
+  },
+};
+
+/** Le flux par défaut de BPMN : il désigne les losanges d'où part une flèche barrée. */
+const PAR_DEFAUT: Record<Langue, { symbole: string; forme: string; regle: string }> = {
+  fr: {
+    symbole: 'Flux de séquence par défaut',
+    forme: 'Une flèche barrée d’un petit trait, à sa sortie d’un losange',
+    regle: fr('Le petit trait dit « sinon » : on suit cette flèche quand aucune autre réponse du losange ne convient. Un losange n’en a qu’une. Elle garantit que le jeton trouve toujours une sortie, même dans un cas que personne n’avait prévu. Ce trait n’interdit pas le passage : il le réserve aux autres cas.'),
+  },
+  en: {
+    symbole: 'Default sequence flow',
+    forme: 'An arrow with a small slash across it, where it leaves a diamond',
+    regle: 'The small slash means “otherwise”: this arrow is followed when no other answer of the diamond fits. A diamond has only one. It guarantees that the token always finds a way out, even in a case nobody had foreseen. The slash does not forbid the way: it keeps it for the other cases.',
   },
 };
 
@@ -754,9 +1063,11 @@ const COLLABORATION: Record<Langue, Record<ElementDeCollaboration, { symbole: st
 /** Le nœud porte-t-il ce symbole, ou ce marqueur ? Une piscine, un flux de message : il est relié à un partenaire. */
 export const porteLaCle = (noeud: Noeud, cle: CleDeLegende, graphe?: GrapheDeFlux): boolean =>
   cle === noeud.genre ||
-  (cle === 'document' && (graphe?.documents.some((d) => d.activite === noeud.id) ?? false)) ||
+  ((cle === 'document' || cle === 'base') && (graphe?.documents.some((d) => d.activite === noeud.id && estUneBase(d) === (cle === 'base')) ?? false)) ||
   (cle === 'annotation' && (graphe?.annotations.some((a) => a.cible === noeud.id || (noeud.genre === 'debut-du-sous-processus' && a.cible === noeud.dans)) ?? false)) ||
-  (noeud.repetition !== undefined && cle === `repetition-${noeud.repetition.mode}`) ||
+  (cle === 'flux-par-defaut' && (graphe?.arcs.some((a) => a.parDefaut && a.de === noeud.id) ?? false)) ||
+  (noeud.repetition !== undefined && cle === `${noeud.genre === 'sous-processus' ? 'cadre-repete' : noeud.genre === 'appel' ? 'appel-repete' : 'repetition'}-${noeud.repetition.mode}`) ||
+  (graphe !== undefined && noeud.genre === 'debut-du-sous-processus' && cle === `cadre-repete-${repetitionDuCadre(graphe, noeud)?.mode}`) ||
   ((cle === 'piscine' || cle === 'flux-de-message') && noeud.partenaire !== undefined);
 
 export interface EntreeDeLegende {
@@ -769,27 +1080,39 @@ export interface EntreeDeLegende {
 }
 
 /** L'ordre où l'on rencontre les symboles en lisant un schéma : du début à la fin. */
-const ORDRE_DE_LECTURE: readonly CleDeLegende[] = [
+export const ORDRE_DE_LECTURE: readonly CleDeLegende[] = [
   'debut',
   'debut-echeance',
   'debut-message',
+  'debut-condition',
   'activite',
+  'activite-ecran',
+  'activite-manuelle',
   'activite-logicielle',
+  'activite-reglee',
   'repetition-en-meme-temps',
   'repetition-a-la-suite',
   'document',
+  'base',
   'bordure-delai',
   'bordure-erreur',
   'bordure-relance',
   'bordure-message',
   'bordure-message-a-cote',
+  'bordure-condition',
+  'bordure-condition-a-cote',
   'appel',
+  'appel-repete-en-meme-temps',
+  'appel-repete-a-la-suite',
   'bordure-escalade',
   'sous-processus',
   'debut-du-sous-processus',
   'fin-du-sous-processus',
+  'cadre-repete-en-meme-temps',
+  'cadre-repete-a-la-suite',
   'attente-echeance',
   'attente-message',
+  'attente-condition',
   'envoi-message',
   'escalade',
   'aiguillage',
@@ -799,6 +1122,7 @@ const ORDRE_DE_LECTURE: readonly CleDeLegende[] = [
   'jonction-parallele',
   'ouverture-inclusive',
   'jonction-inclusive',
+  'flux-par-defaut',
   'fusion-reprise',
   'controle-reprise',
   'fin',
@@ -810,6 +1134,26 @@ const ORDRE_DE_LECTURE: readonly CleDeLegende[] = [
   'piscine',
 ];
 
+/** Ce que la notation dit d'un symbole, quel que soit le schéma : son nom, sa forme, sa règle de lecture. */
+const notationDe = (cle: CleDeLegende, langue: Langue): { symbole: string; forme: string; regle: string } =>
+  cle === 'document'
+    ? DOCUMENT[langue]
+    : cle === 'base'
+      ? BASE[langue]
+      : cle === 'annotation'
+        ? ANNOTATION[langue]
+        : cle === 'flux-par-defaut'
+          ? PAR_DEFAUT[langue]
+          : cle === 'piscine' || cle === 'flux-de-message'
+            ? COLLABORATION[langue][cle]
+            : cle.startsWith('appel-repete-')
+              ? MARQUEURS_DE_L_APPEL[langue][cle.slice('appel-repete-'.length) as ModeDeRepetition]
+              : cle.startsWith('cadre-repete-')
+                ? MARQUEURS_DU_CADRE[langue][cle.slice('cadre-repete-'.length) as ModeDeRepetition]
+                : cle.startsWith('repetition-')
+                  ? MARQUEURS[langue][cle.slice('repetition-'.length) as ModeDeRepetition]
+                  : NOTATION[langue][cle as GenreDeNoeud];
+
 /**
  * La légende du schéma : les seuls symboles qu'il emploie, chacun avec sa règle de lecture.
  * On apprend la notation sur son propre processus, pas dans un manuel.
@@ -819,16 +1163,38 @@ export const legende = (graphe: GrapheDeFlux, langue: Langue = 'fr'): EntreeDeLe
     const portent = graphe.noeuds.filter((n) => porteLaCle(n, cle, graphe));
     // Une piscine par partenaire : l'entrée en désigne une enveloppe chacune, pour que son nombre soit celui des piscines.
     const noeuds = (cle === 'piscine' ? portent.filter((n, i) => portent.findIndex((m) => m.partenaire === n.partenaire) === i) : portent).map((n) => n.id);
-    if (!noeuds.length) return [];
-    const notation =
-      cle === 'document'
-        ? DOCUMENT[langue]
-        : cle === 'annotation'
-        ? ANNOTATION[langue]
-        : cle === 'piscine' || cle === 'flux-de-message'
-        ? COLLABORATION[langue][cle]
-        : cle.startsWith('repetition-')
-          ? MARQUEURS[langue][cle.slice('repetition-'.length) as ModeDeRepetition]
-          : NOTATION[langue][cle as GenreDeNoeud];
-    return [{ cle, ...notation, noeuds }];
+    return noeuds.length ? [{ cle, ...notationDe(cle, langue), noeuds }] : [];
   });
+
+/** Où l'on raconte un symbole : un geste, une question sous l'étape, un bout du récit, ou nulle part : l'atelier le pose. */
+export type RayonDePlanche = Geste | 'et-si' | 'pour-chaque' | 'avec-quoi' | 'bornes' | 'calcule';
+
+const PLANCHE: Readonly<Record<RayonDePlanche, readonly CleDeLegende[]>> = {
+  faire: ['activite', 'activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee'],
+  attendre: ['attente-echeance', 'attente-message', 'attente-condition', 'ouverture-evenements'],
+  prevenir: ['envoi-message', 'escalade'],
+  separer: ['aiguillage', 'ouverture-parallele', 'ouverture-inclusive', 'flux-par-defaut'],
+  recommencer: ['controle-reprise', 'fusion-reprise'],
+  regrouper: ['debut-du-sous-processus', 'sous-processus', 'appel'],
+  'et-si': ['bordure-delai', 'bordure-relance', 'bordure-erreur', 'bordure-message', 'bordure-message-a-cote', 'bordure-condition', 'bordure-condition-a-cote', 'bordure-escalade'],
+  'pour-chaque': [
+    'repetition-en-meme-temps',
+    'repetition-a-la-suite',
+    'cadre-repete-en-meme-temps',
+    'cadre-repete-a-la-suite',
+    'appel-repete-en-meme-temps',
+    'appel-repete-a-la-suite',
+  ],
+  'avec-quoi': ['document', 'base', 'annotation'],
+  bornes: ['debut', 'debut-echeance', 'debut-message', 'debut-condition', 'fin', 'fin-message', 'fin-arret', 'fin-erreur'],
+  calcule: ['jonction-aiguillage', 'jonction-parallele', 'jonction-inclusive', 'fin-du-sous-processus', 'piscine', 'flux-de-message'],
+};
+
+export interface RayonDeSymboles {
+  readonly rayon: RayonDePlanche;
+  readonly symboles: readonly Omit<EntreeDeLegende, 'noeuds'>[];
+}
+
+/** La planche : tous les symboles que l'atelier sait dessiner, rangés par la façon de les raconter. */
+export const planche = (langue: Langue = 'fr'): RayonDeSymboles[] =>
+  (Object.keys(PLANCHE) as RayonDePlanche[]).map((rayon) => ({ rayon, symboles: PLANCHE[rayon].map((cle) => ({ cle, ...notationDe(cle, langue) })) }));

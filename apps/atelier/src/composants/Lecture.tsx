@@ -1,4 +1,4 @@
-import { LECTURE_DES_COULOIRS, legende, lire, type CleDeLegende, type GrapheDeFlux, type Noeud } from '@atelier/projections';
+import { LECTURE_DES_COULOIRS, legende, lire, repetitionDuCadre, type CleDeLegende, type GrapheDeFlux, type Noeud } from '@atelier/projections';
 import { useEffect, useRef } from 'react';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
@@ -17,10 +17,12 @@ interface Props {
   readonly surOuvrir: (ouverte: boolean) => void;
   readonly surEpingler: (epinglee: boolean) => void;
   readonly surDerouler: () => void;
+  /** Ouvre la planche de tous les symboles, y compris ceux que ce schéma n'emploie pas. */
+  readonly surPlanche: () => void;
 }
 
 /** Le panneau qui apprend à lire : le nom du symbole, ce qu'il dit ici, la règle à retenir. */
-export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, epinglee, surOuvrir, surEpingler, surDerouler }: Props) => {
+export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, epinglee, surOuvrir, surEpingler, surDerouler, surPlanche }: Props) => {
   const t = useTextes();
   const langue = t.langue === 'en' ? 'en' : 'fr';
   // Un symbole choisi dans la légende : sa description se montre en entier, sans qu'il faille faire défiler.
@@ -68,6 +70,11 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
             </button>
           )}
           {deplie && <p className="text-[13px] text-encre-douce">{t.lecture.invite}</p>}
+          {deplie && (
+            <button type="button" onClick={surPlanche} className="rounded-lg px-1.5 py-1 text-[13px] font-medium text-accent hover:bg-accent-doux">
+              {t.planche.ouvrir}
+            </button>
+          )}
           <button
             type="button"
             onClick={surDerouler}
@@ -119,7 +126,7 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
     <aside aria-label={t.lecture.zone} aria-live="polite" className="relative max-h-[45%] shrink-0 overflow-y-auto border-t border-trait bg-feuille px-6 py-4">
       <div key={noeud.id} className="apparait flex items-start gap-4">
         <div className="rounded-xl border border-trait bg-papier p-2">
-          <Vignette genre={noeud.genre} taille={52} repetition={noeud.repetition?.mode} />
+          <Vignette genre={noeud.genre} taille={52} repetition={(noeud.genre === 'debut-du-sous-processus' ? repetitionDuCadre(graphe, noeud) : noeud.repetition)?.mode} />
         </div>
         <div className="grid min-w-0 flex-1 gap-x-8 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div>

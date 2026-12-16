@@ -109,7 +109,7 @@ export const parcours = [
       // 5. Accueillir : un envoi « Contrat signé » ; le coach demande avec qui ; la liste propose « Le fournisseur » ;
       // « La banque » fait naître sa piscine, qui disparaît quand on efface le nom.
       await p.choisirProcessus(/Accueillir un nouveau collaborateur/);
-      await ajouter(p, recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last(), /^On envoie un message/);
+      await ajouter(p, recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last(), /^On prévient/);
       const nouvel = etape(p, 'envoie le message :');
       await nouvel.getByRole('textbox', { name: 'Quel message ?' }).fill('Contrat signé');
       await p.voir('Avec qui échange-t-on ce message ?', nouvel);

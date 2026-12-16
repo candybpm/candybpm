@@ -81,11 +81,11 @@ export const parcours = [
       // « Et ensuite ? » ouvre des choix dits en clair, chacun avec le symbole qu'il produira.
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
       const menu = onglet.getByRole('list', { name: 'Que se passe-t-il ensuite ?' });
-      await p.voir('Une question se pose', menu);
-      await p.voir('Plusieurs choses avancent en même temps', menu);
+      await p.voir('Les chemins se séparent', menu);
+      await p.voir('On regroupe, on réutilise', menu);
       const choix = menu.getByRole('button');
       const n = await choix.count();
-      p.verifier(n >= 10, `« Et ensuite ? » devait offrir une dizaine de choix ; il en offre ${n}.`);
+      p.verifier(n === 6, `« Et ensuite ? » devait offrir six gestes ; il en offre ${n}.`);
       for (let i = 0; i < n; i++)
         p.verifier((await choix.nth(i).locator('svg').count()) === 1, `Le choix « ${lisible(await choix.nth(i).innerText())} » devait montrer le symbole qu’il produira.`);
       await p.capture('et-ensuite', menu);

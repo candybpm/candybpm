@@ -4,6 +4,8 @@
  * D1 — à sens unique : on écrit du BPMN, on n'en relit jamais.
  * D2 — valide ou pas proposé : identifiants uniques dans tout le fichier, activités en
  * `task`, processus appelés inclus. Les tests le vérifient sur des récits tirés au hasard.
+ * D3 — stables : un élément garde son identifiant d'un export à l'autre, quoi qu'on ajoute, retire ou déplace autour de
+ * lui. Il vient de l'identifiant de l'étape dans le récit, jamais d'un rang. Voir `planDe`.
  *
  * Le fichier réunit un participant par processus : le processus exporté, puis ceux qu'il
  * appelle, directement ou non. Chaque participant a un couloir par acteur, et la mise en page
@@ -13,9 +15,9 @@
  * Pur calcul : ni horloge, ni hasard, ni navigateur.
  */
 
-import { appels, memeDocument, trouverEtape, type Atelier, type Id, type Processus } from '@atelier/domaine';
+import { appels, estUneBase, memeDocument, trouverEtape, type Atelier, type Id, type Processus, type Repetition } from '@atelier/domaine';
 import { disposer, placeDuLibelleDuBord, MESURES, type Disposition } from './geometrie';
-import { projeterEnGrapheDeFlux, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
+import { estUnBordACote, projeterEnGrapheDeFlux, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
 import type { Langue } from './lecture';
 
 const MOTS: Record<
@@ -43,22 +45,28 @@ const MOTS: Record<
 };
 
 /**
- * Élément BPMN de chaque genre de nœud : une activité racontée devient une simple `task`, et
- * celle qu'un logiciel fait seul une `serviceTask`, sans rien dire de la façon de l'appeler.
+ * Élément BPMN de chaque genre de nœud : une activité racontée devient une simple `task`, une `userTask` ou une
+ * `manualTask` si l'on a dit comment la personne la fait, celle qu'un logiciel fait seul une `serviceTask`, sans rien
+ * dire de la façon de l'appeler, et celle qu'une règle décide une `businessRuleTask`.
  */
 const ELEMENT: Record<GenreDeNoeud, string> = {
   debut: 'startEvent',
   'debut-echeance': 'startEvent',
   'debut-message': 'startEvent',
+  'debut-condition': 'startEvent',
   fin: 'endEvent',
   'fin-message': 'endEvent',
   'fin-arret': 'endEvent',
   'fin-erreur': 'endEvent',
   activite: 'task',
+  'activite-ecran': 'userTask',
+  'activite-manuelle': 'manualTask',
   'activite-logicielle': 'serviceTask',
+  'activite-reglee': 'businessRuleTask',
   appel: 'callActivity',
   'attente-echeance': 'intermediateCatchEvent',
   'attente-message': 'intermediateCatchEvent',
+  'attente-condition': 'intermediateCatchEvent',
   'envoi-message': 'intermediateThrowEvent',
   escalade: 'intermediateThrowEvent',
   aiguillage: 'exclusiveGateway',
@@ -76,6 +84,8 @@ const ELEMENT: Record<GenreDeNoeud, string> = {
   'bordure-escalade': 'boundaryEvent',
   'bordure-message': 'boundaryEvent',
   'bordure-message-a-cote': 'boundaryEvent',
+  'bordure-condition': 'boundaryEvent',
+  'bordure-condition-a-cote': 'boundaryEvent',
   'sous-processus': 'subProcess',
   'debut-du-sous-processus': 'startEvent',
   'fin-du-sous-processus': 'endEvent',
@@ -145,12 +155,13 @@ interface Plan {
   readonly replies: ReadonlyMap<string, Plan>;
   /** Un objet de données par document distinct du niveau : les mentions d'un même nom en sont des références. */
   readonly donnees: readonly { readonly id: string; readonly nom: string }[];
-  /** L'objet de données de chaque mention de document, par son identifiant. */
+  /** L'objet de données, ou l'entrepôt, de chaque mention, par son identifiant ; une base sans nom n'en a pas. */
   readonly donneeDe: ReadonlyMap<string, string>;
 }
 
 interface Participant extends Plan {
-  readonly rang: number;
+  /** L'identifiant du processus, tel que le fichier l'écrit : de quoi nommer ce qui n'appartient qu'à lui. */
+  readonly cle: string;
   readonly processus: Processus;
   /** Décalage vertical du participant dans le diagramme. */
   readonly dy: number;
@@ -186,54 +197,109 @@ const contenuReplie = (processus: Processus, etapeId: Id): Processus | null => {
   return { id: etape.id, nom: etape.libelle, service: '', declencheur: '', resultat: '', beneficiaire: '', etapes: etape.chemins[0]?.etapes ?? [], rejeux: [] };
 };
 
-const planDe = (processus: Processus, prefixe: string): Plan => {
+/**
+ * Les bases nommées de tout le fichier, une fois chacune. Un objet de données vit dans son processus ; un entrepôt se
+ * déclare hors de tous : deux processus qui nomment la même base en partagent un seul.
+ */
+type Entrepots = { readonly id: string; readonly nom: string }[];
+
+/**
+ * Un identifiant du récit, écrit comme XML l'admet. Ceux que tire l'atelier (`act-1a2b3c4d`) passent tels quels ; un
+ * fichier écrit à la main peut en porter d'autres. Le `:` sépare une étape de ce que le graphe en tire (`dec-1:jonction`).
+ */
+const ecrire = (id: string): string => id.replace(/[^A-Za-z0-9.:-]/gu, (c) => `_x${(c.codePointAt(0) as number).toString(16)}_`).replaceAll(':', '_');
+
+/**
+ * Rend l'identifiant voulu, et le retient. Deux processus d'un même fichier ne partagent aucune étape ; si un fichier
+ * écrit à la main en répète une, la seconde prend le nom de son processus, puis un numéro : le fichier reste valide.
+ */
+type Nommer = (genre: string, id: string, processus: string) => string;
+const creerNommer = (): Nommer => {
+  const pris = new Set<string>();
+  return (genre, id, processus) => {
+    const seul = `${genre}_${ecrire(id)}`;
+    const avecSonProcessus = `${genre}_${processus}_${ecrire(id)}`;
+    let choisi = pris.has(seul) ? avecSonProcessus : seul;
+    for (let k = 2; pris.has(choisi); k += 1) choisi = `${avecSonProcessus}_${k}`;
+    pris.add(choisi);
+    return choisi;
+  };
+};
+
+/**
+ * Ce qui identifie une flèche. Celle qui ouvre un chemin (« Oui ») est ce chemin ; toute autre est la seule à sortir de
+ * son nœud, elle est sa suite. Ajouter une étape après une autre ne renomme donc aucune flèche déjà là. Replier un
+ * sous-processus non plus : ses flèches de bord disent la même chose dessinées sur le cadre ou dans la boîte.
+ */
+const cleDeLaFleche = (graphe: GrapheDeFlux, arc: GrapheDeFlux['arcs'][number]): string => {
+  const source = graphe.noeuds.find((n) => n.id === arc.de);
+  if (source?.genre === 'fin-du-sous-processus') return `${source.dans}:suite`;
+  return arc.origine?.sorte === 'chemin' && source?.genre !== 'debut-du-sous-processus' ? `${arc.origine.cheminId}:chemin` : `${arc.de}:suite`;
+};
+
+/**
+ * `cle` est l'identifiant du processus, déjà écrit. Le début et la fin d'un processus n'ont pas d'identifiant à eux dans
+ * le graphe (`debut`, `fin`) : ils prennent le sien, ou celui du sous-processus replié dont on écrit le contenu, comme
+ * s'il était déplié.
+ */
+const planDe = (processus: Processus, cle: string, nommer: Nommer, entrepots: Entrepots): Plan => {
   const graphe = projeterEnGrapheDeFlux(processus);
   const disposition = disposer(graphe);
   const ids = new Map<string, string>();
-  graphe.noeuds.forEach((noeud, k) => ids.set(noeud.id, `${prefixe}_Element_${k + 1}`));
-  graphe.arcs.forEach((arc, k) => ids.set(arc.id, `${prefixe}_Flux_${k + 1}`));
-  graphe.sousProcessus.forEach((sp, k) => ids.set(sp.id, `${prefixe}_SousProcessus_${k + 1}`));
-  graphe.documents.forEach((d, k) => ids.set(d.id, `${prefixe}_Document_${k + 1}`));
-  graphe.annotations.forEach((a, k) => ids.set(a.id, `${prefixe}_Note_${k + 1}`));
+  const aLui = (id: string): string => (/^(debut|fin)(:|$)/.test(id) ? `${processus.id}:${id}` : id);
+  for (const noeud of graphe.noeuds) ids.set(noeud.id, nommer('Element', aLui(noeud.id), cle));
+  for (const arc of graphe.arcs) ids.set(arc.id, nommer('Flux', aLui(cleDeLaFleche(graphe, arc)), cle));
+  for (const sp of graphe.sousProcessus) ids.set(sp.id, nommer('Element', sp.id, cle));
+  for (const d of graphe.documents) ids.set(d.id, nommer('Document', d.id, cle));
+  for (const a of graphe.annotations) ids.set(a.id, nommer('Note', a.cible, cle));
   // Un même nom, aux espaces et à la casse près, est un même document : un seul objet de données, plusieurs références.
   const donnees: { id: string; nom: string }[] = [];
   const donneeDe = new Map<string, string>();
   for (const d of graphe.documents) {
+    if (estUneBase(d)) {
+      if (!d.nom.trim()) continue;
+      let base = entrepots.find((b) => memeDocument(b.nom, d.nom));
+      if (!base) entrepots.push((base = { id: nommer('Base', d.id, cle), nom: d.nom.trim() }));
+      donneeDe.set(d.id, base.id);
+      continue;
+    }
     const deja = d.nom.trim() ? donnees.find((o) => memeDocument(o.nom, d.nom)) : undefined;
-    const objet = deja ?? { id: `${prefixe}_Donnee_${donnees.length + 1}`, nom: d.nom.trim() };
+    const objet = deja ?? { id: nommer('Donnee', d.id, cle), nom: d.nom.trim() };
     if (!deja) donnees.push(objet);
     donneeDe.set(d.id, objet.id);
   }
   const replies = new Map<string, Plan>();
   for (const noeud of graphe.noeuds) {
     const contenu = noeud.genre === 'sous-processus' && noeud.origine.sorte === 'etape' ? contenuReplie(processus, noeud.origine.etapeId) : null;
-    if (contenu) replies.set(noeud.id, planDe(contenu, `${ids.get(noeud.id)}_Contenu`));
+    if (contenu) replies.set(noeud.id, planDe(contenu, cle, nommer, entrepots));
   }
   return { graphe, disposition, ids, flux: fluxBpmn(graphe), replies, donnees, donneeDe };
 };
 
-const idDuProcessus = (rang: number): string => `Processus_${rang}`;
-const idDuPartenaire = (rang: number, k: number): string => `P${rang}_Partenaire_${k + 1}`;
-const idDuMessage = (rang: number, k: number): string => `P${rang}_Message_${k + 1}`;
+const idDuProcessus = (cle: string): string => `Processus_${cle}`;
+// Un partenaire et un couloir n'ont pas d'identifiant dans le récit, où ils ne sont qu'un nom : ils gardent un rang.
+const idDuPartenaire = (cle: string, k: number): string => `Partenaire_${cle}_${k + 1}`;
+const idDuCouloir = (cle: string, k: number): string => `Couloir_${cle}_${k + 1}`;
+const idDuMessage = (enveloppe: string): string => `${enveloppe}_Message`;
 
 /** Les participants fermés des partenaires d'un processus, puis ses flux de message, dans la collaboration. */
 const collaborationDesPartenaires = (p: Participant): { participants: string[]; messages: string[] } => {
   const { piscines, flux } = p.disposition;
-  const participants = piscines.map((piscine, k) => `    <bpmn:participant id="${idDuPartenaire(p.rang, k)}"${nom(piscine.partenaire)} />`);
-  const messages = flux.map((f, k) => {
-    const partenaire = idDuPartenaire(p.rang, piscines.findIndex((piscine) => piscine.partenaire === f.partenaire));
+  const participants = piscines.map((piscine, k) => `    <bpmn:participant id="${idDuPartenaire(p.cle, k)}"${nom(piscine.partenaire)} />`);
+  const messages = flux.map((f) => {
+    const partenaire = idDuPartenaire(p.cle, piscines.findIndex((piscine) => piscine.partenaire === f.partenaire));
     const enveloppe = p.ids.get(f.noeud) as string;
     const [source, cible] = f.emis ? [enveloppe, partenaire] : [partenaire, enveloppe];
-    return `    <bpmn:messageFlow id="${idDuMessage(p.rang, k)}" sourceRef="${source}" targetRef="${cible}" />`;
+    return `    <bpmn:messageFlow id="${idDuMessage(enveloppe)}" sourceRef="${source}" targetRef="${cible}" />`;
   });
   return { participants, messages };
 };
 
-const preparer = (liste: readonly Processus[]): Participant[] => {
+const preparer = (liste: readonly Processus[], nommer: Nommer, entrepots: Entrepots): Participant[] => {
   let dy = 0;
-  return liste.map((processus, i) => {
-    const rang = i + 1;
-    const participant = { ...planDe(processus, `P${rang}`), rang, processus, dy };
+  return liste.map((processus) => {
+    const cle = ecrire(processus.id);
+    const participant = { ...planDe(processus, cle, nommer, entrepots), cle, processus, dy };
     dy += participant.disposition.hauteur + ECART_ENTRE_PARTICIPANTS;
     return participant;
   });
@@ -270,10 +336,19 @@ const fleches = (p: Plan, id: string): string =>
       .map(({ f }) => `\n      <bpmn:outgoing>${p.ids.get(f.id)}</bpmn:outgoing>`),
   ].join('');
 
+/** Ce sur quoi porte la répétition, dans la documentation, et la boucle multi-instance qui la dit aux outils. */
+const multiInstance = (id: string, r: Repetition | undefined, langue: Langue): { pourChaque: string; boucle: string } =>
+  r
+    ? {
+        pourChaque: `\n      <bpmn:documentation>${echapperXml(MOTS[langue].pourChaque(r.quoi.trim() || MOTS[langue].aPreciser))}</bpmn:documentation>`,
+        boucle: `\n      <bpmn:multiInstanceLoopCharacteristics id="${id}_Boucle" isSequential="${r.mode === 'a-la-suite'}" />`,
+      }
+    : { pourChaque: '', boucle: '' };
+
 const elementDuNoeud = (
   noeud: Noeud,
   p: Plan,
-  rangDe: ReadonlyMap<Id, number>,
+  cleDe: ReadonlyMap<Id, string>,
   langue: Langue,
   atelier: Atelier,
 ): string => {
@@ -284,23 +359,29 @@ const elementDuNoeud = (
   let definition = '';
   if (noeud.genre === 'appel') {
     const appele = noeud.processusId ? atelier.processus[noeud.processusId] : undefined;
-    const rang = noeud.processusId ? rangDe.get(noeud.processusId) : undefined;
+    const cle = noeud.processusId ? cleDe.get(noeud.processusId) : undefined;
     attributs = nom(appele ? titre(appele, langue) : MOTS[langue].aChoisir);
-    if (rang !== undefined) attributs += ` calledElement="${idDuProcessus(rang)}"`;
+    if (cle !== undefined) attributs += ` calledElement="${idDuProcessus(cle)}"`;
   }
   // Une ouverture distribue le flux, une jonction le rassemble.
   if (OUVERTURES.has(noeud.genre) || JONCTIONS.has(noeud.genre))
     attributs += ` gatewayDirection="${OUVERTURES.has(noeud.genre) ? 'Diverging' : 'Converging'}"`;
+  // Le flux par défaut se dit sur la passerelle, qui nomme sa flèche : c'est à elle de savoir où aller quand rien ne convient.
+  const defaut = p.graphe.arcs.find((a) => a.de === noeud.id && a.parDefaut);
+  if (defaut) attributs += ` default="${p.ids.get(defaut.id)}"`;
   if (noeud.genre === 'debut-echeance') definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'debut-message') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'envoi-message' || noeud.genre === 'fin-message') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'fin-arret') definition = `\n      <bpmn:terminateEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'attente-echeance') definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'attente-message') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
-  // Un imprévu est accroché à l'activité qui le porte ; il l'annule, sauf une relance, une escalade ou un message traité
-  // à côté, qui la laissent continuer. L'escalade d'un sous-processus déplié est accrochée au sous-processus lui-même.
+  // Le schéma XML exige la condition dans sa définition : elle y est dite en clair, comme le récit la dit.
+  if (noeud.genre === 'attente-condition' || noeud.genre === 'debut-condition' || noeud.genre === 'bordure-condition' || noeud.genre === 'bordure-condition-a-cote')
+    definition = `\n      <bpmn:conditionalEventDefinition id="${id}_Definition">\n        <bpmn:condition>${echapperXml(noeud.libelle)}</bpmn:condition>\n      </bpmn:conditionalEventDefinition>`;
+  // Un imprévu est accroché à l'activité qui le porte ; il l'annule, sauf une relance, une escalade, un message ou une
+  // condition traités à côté, qui la laissent continuer. L'escalade d'un sous-processus déplié est accrochée au sous-processus lui-même.
   if (noeud.accroche !== undefined)
-    attributs += ` attachedToRef="${p.ids.get(noeud.accroche)}" cancelActivity="${noeud.genre !== 'bordure-relance' && noeud.genre !== 'bordure-escalade' && noeud.genre !== 'bordure-message-a-cote'}"`;
+    attributs += ` attachedToRef="${p.ids.get(noeud.accroche)}" cancelActivity="${!estUnBordACote(noeud.genre)}"`;
   if (noeud.genre === 'bordure-message' || noeud.genre === 'bordure-message-a-cote') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   // L'escalade émise nomme l'escalade qu'elle fait remonter, déclarée à part ; le bord, sans la nommer, les rattrape toutes.
   if (noeud.genre === 'escalade') definition = `\n      <bpmn:escalationEventDefinition id="${id}_Definition" escalationRef="${id}_Escalade" />`;
@@ -314,12 +395,11 @@ const elementDuNoeud = (
   if (noeud.genre === 'bordure-erreur') definition = `\n      <bpmn:errorEventDefinition id="${id}_Definition" />`;
   // Refaite pour chaque élément d'une liste : la boucle multi-instance vient après les flèches,
   // et ce sur quoi elle porte se garde dans la documentation, que le schéma XML place en premier.
-  const r = noeud.repetition;
-  const pourChaque = r ? `\n      <bpmn:documentation>${echapperXml(MOTS[langue].pourChaque(r.quoi.trim() || MOTS[langue].aPreciser))}</bpmn:documentation>` : '';
-  if (r) definition = `\n      <bpmn:multiInstanceLoopCharacteristics id="${id}_Boucle" isSequential="${r.mode === 'a-la-suite'}" />`;
+  const { pourChaque, boucle } = multiInstance(id, noeud.repetition, langue);
+  if (boucle) definition = boucle;
   // Replié, le sous-processus garde tout son contenu dans le fichier : les outils l'ouvrent sur son propre plan.
   const replie = p.replies.get(noeud.id);
-  const interieur = replie ? `\n${contenuDuNiveau(replie, undefined, rangDe, langue, atelier).map((l) => `  ${l}`).join('\n')}` : '';
+  const interieur = replie ? `\n${contenuDuNiveau(replie, undefined, cleDe, langue, atelier).map((l) => `  ${l}`).join('\n')}` : '';
   // Les documents d'une activité : ceux qu'elle lit entrent par une propriété, comme les outils l'écrivent ; ceux
   // qu'elle produit en sortent. Le schéma XML veut les propriétés, puis les entrées, puis les sorties, avant la boucle.
   const docs = p.graphe.documents.filter((d) => d.activite === noeud.id);
@@ -347,20 +427,26 @@ const elementDuNoeud = (
  * Les éléments d'un niveau, lignes à l'indentation du processus : ses nœuds, ses sous-processus dépliés avec leur
  * contenu emboîté, puis ses flèches. `conteneur` absent : le niveau du processus.
  */
-const contenuDuNiveau = (p: Plan, conteneur: Id | undefined, rangDe: ReadonlyMap<Id, number>, langue: Langue, atelier: Atelier): string[] => [
+const contenuDuNiveau = (p: Plan, conteneur: Id | undefined, cleDe: ReadonlyMap<Id, string>, langue: Langue, atelier: Atelier): string[] => [
   // Les objets de données se déclarent au niveau du plan : les références des sous-processus dépliés les voient.
   ...(conteneur === undefined ? p.donnees.map((o) => `    <bpmn:dataObject id="${o.id}"${nom(o.nom)} />`) : []),
   ...p.graphe.documents
     .filter((d) => p.graphe.noeuds.find((noeud) => noeud.id === d.activite)?.dans === conteneur)
-    .map((d) => `    <bpmn:dataObjectReference id="${p.ids.get(d.id)}"${nom(d.nom)} dataObjectRef="${p.donneeDe.get(d.id)}" />`),
-  ...p.graphe.noeuds.filter((noeud) => noeud.dans === conteneur).flatMap((noeud) => elementDuNoeud(noeud, p, rangDe, langue, atelier).split('\n')),
+    .map((d) => {
+      const ref = p.donneeDe.get(d.id);
+      return estUneBase(d)
+        ? `    <bpmn:dataStoreReference id="${p.ids.get(d.id)}"${nom(d.nom)}${ref ? ` dataStoreRef="${ref}"` : ''} />`
+        : `    <bpmn:dataObjectReference id="${p.ids.get(d.id)}"${nom(d.nom)} dataObjectRef="${ref}" />`;
+    }),
+  ...p.graphe.noeuds.filter((noeud) => noeud.dans === conteneur).flatMap((noeud) => elementDuNoeud(noeud, p, cleDe, langue, atelier).split('\n')),
   ...p.graphe.sousProcessus
     .filter((sp) => sp.dans === conteneur)
     .flatMap((sp) => {
       const id = p.ids.get(sp.id) as string;
+      const { pourChaque, boucle } = multiInstance(id, sp.repetition, langue);
       return [
-        `    <bpmn:subProcess id="${id}"${nom(sp.libelle)}>${fleches(p, sp.id)}`,
-        ...contenuDuNiveau(p, sp.id, rangDe, langue, atelier).map((l) => `  ${l}`),
+        ...`    <bpmn:subProcess id="${id}"${nom(sp.libelle)}>${pourChaque}${fleches(p, sp.id)}${boucle}`.split('\n'),
+        ...contenuDuNiveau(p, sp.id, cleDe, langue, atelier).map((l) => `  ${l}`),
         '    </bpmn:subProcess>',
       ];
     }),
@@ -384,7 +470,7 @@ const contenuDuNiveau = (p: Plan, conteneur: Id | undefined, rangDe: ReadonlyMap
     }),
 ];
 
-const processusXml = (p: Participant, rangDe: ReadonlyMap<Id, number>, langue: Langue, atelier: Atelier): string => {
+const processusXml = (p: Participant, cleDe: ReadonlyMap<Id, string>, langue: Langue, atelier: Atelier): string => {
   // Un couloir partage les éléments du processus lui-même : ce que contient un sous-processus déplié suit le sien.
   const couloirDe = (id: string): number | undefined => p.disposition.noeuds.find((place) => place.id === id)?.couloir;
   const elements = [
@@ -394,14 +480,14 @@ const processusXml = (p: Participant, rangDe: ReadonlyMap<Id, number>, langue: L
   const couloirs = p.disposition.couloirs.map((couloir, i) => {
     const refs = elements.filter((e) => e.couloir === i).map((e) => `\n        <bpmn:flowNodeRef>${p.ids.get(e.id)}</bpmn:flowNodeRef>`);
     const intitule = couloir.acteur.trim() || MOTS[langue].acteurAPreciser;
-    return `      <bpmn:lane id="P${p.rang}_Couloir_${i + 1}"${nom(intitule)}>${refs.join('')}\n      </bpmn:lane>`;
+    return `      <bpmn:lane id="${idDuCouloir(p.cle, i)}"${nom(intitule)}>${refs.join('')}\n      </bpmn:lane>`;
   });
   return [
-    `  <bpmn:process id="${idDuProcessus(p.rang)}"${nom(titre(p.processus, langue))} isExecutable="false">${documentation(p.processus, langue)}`,
-    `    <bpmn:laneSet id="P${p.rang}_Couloirs">`,
+    `  <bpmn:process id="${idDuProcessus(p.cle)}"${nom(titre(p.processus, langue))} isExecutable="false">${documentation(p.processus, langue)}`,
+    `    <bpmn:laneSet id="Couloirs_${p.cle}">`,
     ...couloirs,
     '    </bpmn:laneSet>',
-    ...contenuDuNiveau(p, undefined, rangDe, langue, atelier),
+    ...contenuDuNiveau(p, undefined, cleDe, langue, atelier),
     '  </bpmn:process>',
   ].join('\n');
 };
@@ -409,8 +495,9 @@ const processusXml = (p: Participant, rangDe: ReadonlyMap<Id, number>, langue: L
 const bornes = (x: number, y: number, largeur: number, hauteur: number): string =>
   `<dc:Bounds x="${n(x)}" y="${n(y)}" width="${n(largeur)}" height="${n(hauteur)}" />`;
 
-/** Hauteur, dans le fichier BPMN, d'une tâche de service : les outils centrent le texte, l'engrenage doit rester libre. */
-const HAUTEUR_TACHE_DE_SERVICE = 84;
+/** Hauteur, dans le fichier BPMN, d'une tâche marquée : les outils centrent le texte, la marque du coin doit rester libre. */
+const HAUTEUR_TACHE_MARQUEE = 84;
+const MARQUEES = new Set<GenreDeNoeud | undefined>(['activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee']);
 /**
  * Cadre de l'étiquette d'une question, posée au-dessus ou au-dessous de son losange, sans sortir de sa rangée :
  * au-delà, elle chevaucherait le trait du couloir. Presque une colonne de large, pour tenir en deux lignes.
@@ -442,7 +529,7 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     const id = p.ids.get(place.id) as string;
     const genre = p.graphe.noeuds.find((noeud) => noeud.id === place.id)?.genre;
     const marque = genre !== undefined && ELEMENT[genre] === 'exclusiveGateway' ? ' isMarkerVisible="true"' : '';
-    const demiHauteur = genre === 'activite-logicielle' ? Math.max(place.demiHauteur, HAUTEUR_TACHE_DE_SERVICE / 2) : place.demiHauteur;
+    const demiHauteur = MARQUEES.has(genre) ? Math.max(place.demiHauteur, HAUTEUR_TACHE_MARQUEE / 2) : place.demiHauteur;
     // La question d'un losange se pose du côté où aucun chemin ne part, comme dans l'atelier : sinon les outils
     // la mettent dessous, en travers du chemin qui descend.
     const question = genre === 'aiguillage' || genre === 'ouverture-inclusive' || genre === 'controle-reprise';
@@ -450,7 +537,7 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     const noeud = p.graphe.noeuds.find((x) => x.id === place.id);
     const bord = noeud?.accroche !== undefined;
     // Le nom d'un imprévu s'écrit sous le bord de l'activité, contre la verticale de son chemin, comme dans l'atelier.
-    const surLeBord = noeud !== undefined && bord ? placeDuLibelleDuBord(p.graphe, noeud, place, d.arcs) : undefined;
+    const surLeBord = noeud !== undefined && bord ? placeDuLibelleDuBord(p.graphe, noeud, place, d) : undefined;
     const etiquetteDuBord = surLeBord
       ? [
           '        <bpmndi:BPMNLabel>',
@@ -547,13 +634,13 @@ const diagrammeXml = (participants: readonly Participant[]): string => {
     const haut = (d.couloirs[0]?.y ?? 0) + dy;
     const hauteur = d.couloirs.reduce((total, c) => total + c.hauteur, 0);
     formes.push(
-      `      <bpmndi:BPMNShape id="Participant_${p.rang}_di" bpmnElement="Participant_${p.rang}" isHorizontal="true">`,
+      `      <bpmndi:BPMNShape id="Participant_${p.cle}_di" bpmnElement="Participant_${p.cle}" isHorizontal="true">`,
       `        ${bornes(X_PARTICIPANT, haut, d.largeur - X_PARTICIPANT, hauteur)}`,
       '      </bpmndi:BPMNShape>',
     );
     d.couloirs.forEach((c, i) =>
       formes.push(
-        `      <bpmndi:BPMNShape id="P${p.rang}_Couloir_${i + 1}_di" bpmnElement="P${p.rang}_Couloir_${i + 1}" isHorizontal="true">`,
+        `      <bpmndi:BPMNShape id="${idDuCouloir(p.cle, i)}_di" bpmnElement="${idDuCouloir(p.cle, i)}" isHorizontal="true">`,
         `        ${bornes(X_COULOIRS, c.y + dy, d.largeur - X_COULOIRS, c.hauteur)}`,
         '      </bpmndi:BPMNShape>',
       ),
@@ -561,14 +648,14 @@ const diagrammeXml = (participants: readonly Participant[]): string => {
     formes.push(...formesDuPlan(p, dy));
     d.piscines.forEach((piscine, k) =>
       formes.push(
-        `      <bpmndi:BPMNShape id="${idDuPartenaire(p.rang, k)}_di" bpmnElement="${idDuPartenaire(p.rang, k)}" isHorizontal="true">`,
+        `      <bpmndi:BPMNShape id="${idDuPartenaire(p.cle, k)}_di" bpmnElement="${idDuPartenaire(p.cle, k)}" isHorizontal="true">`,
         `        ${bornes(X_PARTICIPANT, piscine.y + dy, d.largeur - X_PARTICIPANT, piscine.hauteur)}`,
         '      </bpmndi:BPMNShape>',
       ),
     );
-    d.flux.forEach((f, k) =>
+    d.flux.forEach((f) =>
       formes.push(
-        `      <bpmndi:BPMNEdge id="${idDuMessage(p.rang, k)}_di" bpmnElement="${idDuMessage(p.rang, k)}">`,
+        `      <bpmndi:BPMNEdge id="${idDuMessage(p.ids.get(f.noeud) as string)}_di" bpmnElement="${idDuMessage(p.ids.get(f.noeud) as string)}">`,
         ...f.points.map(([x, y]) => `        <di:waypoint x="${n(x)}" y="${n(y + dy)}" />`),
         '      </bpmndi:BPMNEdge>',
       ),
@@ -605,8 +692,9 @@ const escaladesDe = (p: Plan): string[] => [
 export const exporterEnBpmn = (atelier: Atelier, processusId: Id, langue: Langue = 'fr'): string | null => {
   const liste = processusDiffuses(atelier, processusId);
   if (!liste.length) return null;
-  const participants = preparer(liste);
-  const rangDe = new Map(participants.map((p) => [p.processus.id, p.rang]));
+  const entrepots: Entrepots = [];
+  const participants = preparer(liste, creerNommer(), entrepots);
+  const cleDe = new Map(participants.map((p) => [p.processus.id, p.cle]));
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"' +
@@ -617,14 +705,15 @@ export const exporterEnBpmn = (atelier: Atelier, processusId: Id, langue: Langue
       ' exporter="candyBPM" exporterVersion="1">',
     '  <bpmn:collaboration id="Collaboration_1">',
     ...participants.map(
-      (p) => `    <bpmn:participant id="Participant_${p.rang}"${nom(titre(p.processus, langue))} processRef="${idDuProcessus(p.rang)}" />`,
+      (p) => `    <bpmn:participant id="Participant_${p.cle}"${nom(titre(p.processus, langue))} processRef="${idDuProcessus(p.cle)}" />`,
     ),
     // Le schéma XML veut tous les participants avant le premier flux de message.
     ...participants.flatMap((p) => collaborationDesPartenaires(p).participants),
     ...participants.flatMap((p) => collaborationDesPartenaires(p).messages),
     '  </bpmn:collaboration>',
     ...participants.flatMap(escaladesDe),
-    ...participants.map((p) => processusXml(p, rangDe, langue, atelier)),
+    ...entrepots.map((b) => `  <bpmn:dataStore id="${b.id}"${nom(b.nom)} />`),
+    ...participants.map((p) => processusXml(p, cleDe, langue, atelier)),
     diagrammeXml(participants),
     '</bpmn:definitions>',
     '',

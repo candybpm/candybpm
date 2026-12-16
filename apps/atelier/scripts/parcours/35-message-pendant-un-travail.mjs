@@ -1,4 +1,4 @@
-/** PR #50 : « Et si un message arrive pendant ce travail ? », l'enveloppe posée sur le bord d'une activité. */
+/** PR #50 : « Et si… ? », un message arrive, l'enveloppe posée sur le bord d'une activité. */
 import { avancerJusqua, bande, boite, ceQuiSePasse, champ, champVide, choisirEtape, cliquerLePas, ecrire, exporter, lancerLePasAPas, libellesQuiSeRecouvrent, norm, recit } from './32-selon-le-cas.mjs';
 
 /** L'enveloppe du bord est-elle en pointillés (non interruptive) ? */
@@ -66,14 +66,15 @@ export const parcours = [
 
       // Sur « Émettre le bon de commande » : un message, un délai, un échec, une relance.
       const poser = [
-        ['Et si un message arrive pendant ce travail ?', 'Quel message peut arriver pendant ce travail ?', 'Commande modifiée'],
-        ['Et si ça prend trop de temps ?', 'Au bout de combien de temps ?', '3 jours'],
-        ['Et si ça échoue ?', 'Quel échec ?', 'Fournisseur fermé'],
-        ['Et si on relance en attendant ?', 'Au bout de combien de temps relance-t-on ?', '2 jours'],
+        ['un message arrive', 'Quel message peut arriver pendant ce travail ?', 'Commande modifiée'],
+        ['le temps passe', 'Au bout de combien de temps ?', '3 jours'],
+        ['ça échoue', 'Quel échec ?', 'Fournisseur fermé'],
+        ['le temps passe', 'Au bout de combien de temps relance-t-on ?', '2 jours'],
       ];
-      for (const [question, etiquette, nom] of poser) {
+      for (const [mot, etiquette, nom] of poser) {
         const ligne = await choisirEtape(p, 'Fait quoi ?', 'Émettre le bon de commande');
-        await ligne.getByRole('button', { name: question }).click();
+        await ligne.getByRole('button', { name: 'Et si… ?' }).click();
+        await ligne.getByRole('button', { name: mot, exact: true }).click();
         await p.attendre(200);
         await ecrire(p, await champVide(p, etiquette), nom);
       }

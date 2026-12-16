@@ -167,7 +167,7 @@ describe('Les documents qui circulent', () => {
     const objet = /<bpmn:dataObject id="([^"]+)" name="Bon de commande"/.exec(xml)![1];
     expect(xml.match(new RegExp(`dataObjectRef="${objet}"`, 'g'))).toHaveLength(2);
     // Chaque feuille a sa forme, et chaque association son tracé.
-    expect(xml.match(/_Document_\d+_di"/g)).toHaveLength(3);
-    expect(xml.match(/_Document_\d+_Association_di"/g)).toHaveLength(3);
+    expect(xml.match(/<bpmndi:BPMNShape id="Document_[\w.-]+_di"/g)).toHaveLength(3);
+    expect(xml.match(/<bpmndi:BPMNEdge id="Document_[\w.-]+_Association_di"/g)).toHaveLength(3);
   });
 });

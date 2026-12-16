@@ -7,7 +7,8 @@
  * ne l'écrase jamais sans choix : on le remplace, ou on l'ouvre comme une copie.
  */
 
-import { appels, avecCheminsChanges, type Atelier, type Etape, type GenerateurId, type Id, type Processus } from '../recit/recit';
+import { appels, avecCheminsChanges, parcourir, type ConseilEcarte, type Atelier, type Etape, type GenerateurId, type Id, type Processus } from '../recit/recit';
+import { ranger } from '../partage/ranger';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import { ajouterProcessus, atteint, remplacerProcessus } from './atelier';
 import { reconnaitreProcessus } from './reconnaitre';
@@ -66,7 +67,7 @@ export const lireFichier = (donnee: unknown): LectureDuFichier => {
 export const comparerAuFichier = (atelier: Atelier, fichier: FichierDeProcessus): 'nouveau' | 'identique' | 'different' => {
   const present = atelier.processus[fichier.processus.id];
   if (!present) return 'nouveau';
-  return JSON.stringify(present) === JSON.stringify(fichier.processus) ? 'identique' : 'different';
+  return JSON.stringify(ranger(present)) === JSON.stringify(ranger(fichier.processus)) ? 'identique' : 'different';
 };
 
 /** Les processus que ce fichier appelle et que l'atelier n'a pas. */
@@ -86,6 +87,14 @@ const renumeroter = (etapes: readonly Etape[], gen: GenerateurId): Etape[] =>
     const avecDocs: Etape = copie.type === 'activite' && copie.documents ? { ...copie, documents: copie.documents.map((d) => ({ ...d, id: gen('doc') })) } : copie;
     return avecDocs.notes ? { ...avecDocs, notes: avecDocs.notes.map((n) => ({ ...n, id: gen('note') })) } : avecDocs;
   });
+
+/** Les conseils écartés désignent leur étape par son identifiant : dans la copie, ils suivent la même étape, renumérotée. */
+const suivreLesEtapes = (ecarts: readonly ConseilEcarte[], avant: readonly Etape[], apres: readonly Etape[]): ConseilEcarte[] => {
+  const [de, vers]: [Id[], Id[]] = [[], []];
+  parcourir(avant, (e) => de.push(e.id));
+  parcourir(apres, (e) => vers.push(e.id));
+  return ecarts.map((e) => (e.cible.sorte === 'etape' ? { ...e, cible: { sorte: 'etape', etapeId: vers[de.indexOf(e.cible.etapeId)] ?? e.cible.etapeId } } : e));
+};
 
 export type Ouverture = 'ajouter' | 'remplacer' | 'copie';
 
@@ -117,7 +126,9 @@ export const ouvrirFichier = (
       return r.ok ? reussite({ atelier: r.valeur, processusId: p.id }) : r;
     }
     case 'copie': {
-      const copie: Processus = { ...p, id: gen('proc'), etapes: renumeroter(p.etapes, gen) };
+      const id = gen('proc');
+      const etapes = renumeroter(p.etapes, gen);
+      const copie: Processus = { ...p, id, etapes, ...(p.conseilsEcartes ? { conseilsEcartes: suivreLesEtapes(p.conseilsEcartes, p.etapes, etapes) } : {}) };
       return sansBoucle(ajouterProcessus(atelier, copie), copie);
     }
   }

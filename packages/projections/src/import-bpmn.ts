@@ -17,7 +17,7 @@
  * Pur calcul : les identifiants viennent de l'appelant, comme partout dans le cœur.
  */
 
-import { avecCheminsChanges, profondeurDuRecit, PROFONDEUR_MAX_DU_RECIT } from '@atelier/domaine';
+import { accepteLImprevu, aDesBords, arreteOuPas, avecCheminsChanges, dansLOrdreDuCadre, interrompt, profondeurDuRecit, PROFONDEUR_MAX_DU_RECIT } from '@atelier/domaine';
 import type {
   Activite,
   Appel,
@@ -25,6 +25,7 @@ import type {
   CheminDeCourse,
   CheminDeDecision,
   DocumentDEtape,
+  NatureDuDeclencheur,
   Envoi,
   Escalade,
   Etape,
@@ -36,8 +37,10 @@ import type {
   NoteDEtape,
   Processus,
   SousProcessus,
+  Repetition,
 } from '@atelier/domaine';
 import type { Langue } from './lecture';
+import { reglagesDExecution, type ReglagesDExecution } from './reglages-d-execution';
 import { descendants, enfantsNommes, lireXml, type ElementXml } from './xml';
 
 /* ---------- Ce que l'import rend ---------- */
@@ -56,6 +59,8 @@ export type RaisonDuRefus =
   | 'trop-imbrique';
 
 export type Remarque =
+  /** Des réglages posés pour un moteur d'exécution, ou propres à un outil : l'atelier ne les garde pas. */
+  | ReglagesDExecution
   /** Un élément traduit par le plus proche que le récit sache dire. */
   | { readonly code: 'approche'; readonly processus: string; readonly element: string; readonly nom: string }
   /** Un élément laissé de côté : le récit n'a rien pour le dire. */
@@ -142,6 +147,10 @@ const definitionDe = (element: ElementXml): string | null => {
   if (defs.length > 1) return 'multiple';
   return defs[0] ? defs[0].nom.replace('EventDefinition', '') : null;
 };
+
+/** La condition écrite dans la définition d'un événement conditionnel : sans nom, l'événement la dit encore. */
+const conditionEcrite = (element: ElementXml): string =>
+  element.enfants.find((e) => e.nom === 'conditionalEventDefinition')?.enfants.find((e) => e.nom === 'condition')?.texte.trim() ?? '';
 
 /** Le nom technique d'un élément, pour les remarques : sa balise, et ce qu'il porte. */
 const genreLisible = (element: ElementXml): string => {
@@ -264,6 +273,9 @@ interface Contexte {
   readonly aCote: boolean;
 }
 
+/** Les débuts que le récit sait dire ; un autre est repris comme un événement quelconque, et signalé. */
+const NATURES_DU_DEBUT: Readonly<Record<string, NatureDuDeclencheur | undefined>> = { timer: 'echeance', message: 'message', conditional: 'condition' };
+
 /** Ce qu'on a lu du fichier autour d'un processus, et ce qu'on en note. */
 interface Lecteur {
   readonly gen: GenerateurId;
@@ -274,8 +286,10 @@ interface Lecteur {
   readonly notesDe: ReadonlyMap<string, readonly string[]>;
   /** Le partenaire relié à chaque élément par un flux de message. */
   readonly partenaireDe: ReadonlyMap<string, string>;
-  /** Chaque objet de données, par l'identifiant de sa référence ou de lui-même ; `null` pour un stock, laissé de côté. */
-  readonly donnees: ReadonlyMap<string, string | null>;
+  /** Chaque objet de données et chaque entrepôt, par l'identifiant de sa référence ou de lui-même, dans l'ordre du fichier. */
+  readonly donnees: ReadonlyMap<string, Pick<DocumentDEtape, 'nom' | 'nature'>>;
+  /** Les entrepôts qu'une tâche consulte ou met à jour ; les autres, le récit n'a pas d'étape où les dire. */
+  readonly basesReliees: ReadonlySet<string>;
   /** Les sous-processus repliés dans le diagramme. */
   readonly replies: ReadonlySet<string>;
   /** Les appels à relier une fois tous les processus lus : étape → identifiant du processus appelé dans le fichier. */
@@ -286,10 +300,23 @@ const noter = (l: Lecteur, code: 'approche' | 'ignore', element: ElementXml | st
   l.remarques.push({ code, processus: l.processus, element: typeof element === 'string' ? element : genreLisible(element), nom: typeof element === 'string' ? nom : nomDe(element) });
 };
 
+/** Ce que le récit n'a pas su dire d'un niveau. Un entrepôt relié à une tâche, lui, est dit sous son étape. */
+const laisser = (l: Lecteur, etrangers: readonly ElementXml[]): void => {
+  for (const e of etrangers) if (!l.basesReliees.has(e.attributs.id ?? '')) noter(l, 'ignore', e);
+};
+
 /** Les notes d'un élément, et une note « à revoir » s'il a fallu l'approcher. */
 const notesPour = (l: Lecteur, id: string, aRevoir: ElementXml | null = null, plus: readonly string[] = []): { notes?: NoteDEtape[] } => {
   const textes = [...(l.notesDe.get(id) ?? []), ...plus, ...(aRevoir === null ? [] : [MOTS[l.langue].aRevoir(genreLisible(aRevoir))])];
   return textes.length ? { notes: textes.map((texte) => ({ id: l.gen('note'), texte })) } : {};
+};
+
+/** La boucle multi-instance d'une activité ou d'un sous-processus ; la documentation dit sur quoi elle porte, si l'atelier l'a écrite. */
+const repetitionDe = (e: ElementXml): { repetition?: Repetition } => {
+  const multi = enfantsNommes(e, 'multiInstanceLoopCharacteristics')[0];
+  if (!multi) return {};
+  const quoi = enfantsNommes(e, 'documentation').map((d) => POUR_CHAQUE.exec(texteDe(d))?.[1]?.trim()).find((q) => q !== undefined) ?? '';
+  return { repetition: { quoi: A_PRECISER.has(quoi) ? '' : quoi, mode: multi.attributs.isSequential === 'true' ? 'a-la-suite' : 'en-meme-temps' } };
 };
 
 const partenaireDe = (l: Lecteur, id: string): { partenaire?: string } => {
@@ -303,6 +330,7 @@ const NATURE_DU_BORD: Readonly<Record<string, { readonly interrompt: NatureDImpr
   timer: { interrompt: 'delai', aCote: 'relance' },
   error: { interrompt: 'echec', aCote: 'relance' },
   message: { interrompt: 'message', aCote: 'message' },
+  conditional: { interrompt: 'condition', aCote: 'condition' },
   escalation: { interrompt: 'echec', aCote: 'escalade' },
 };
 
@@ -393,8 +421,8 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     const traverse = niveau.retours.has(retour.id) ? new Set<string>() : portee(retour);
     return ![...traverse].some((id) => {
       const g = niveau.noeuds.get(id);
-      // Revenir vers une reprise intérieure, ce n'est pas sortir.
-      const sort = (x: Flux): boolean => !niveau.retours.has(x.id) && !revientA(x, boucle.entree);
+      // Revenir vers une reprise intérieure, ce n'est pas sortir ; vers une reprise plus large, qu'on n'a pas croisée, si.
+      const sort = (x: Flux): boolean => (niveau.retours.has(x.id) ? x.vers !== boucle.entree.id && !traverse.has(x.vers) : !revientA(x, boucle.entree));
       return g?.balise === 'exclusiveGateway' && g.sortants.length > 1 && g.sortants.some((x) => revientA(x, boucle.entree)) && g.sortants.some(sort);
     });
   };
@@ -481,6 +509,11 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     return rejoindre(vivants, tete);
   };
 
+  /** Un flux par défaut que le récit ne peut pas dire ici : on le note, plutôt que de le perdre en silence. */
+  const defautIgnore = (n: Noeud): void => {
+    if (n.element.attributs.default) noter(l, 'ignore', 'default', n.nom);
+  };
+
   /** Une passerelle qui divise : décision, parallèle, selon le cas ou course ; ou le contrôle d'une reprise. */
   const ouvrir = (ctx: Contexte, n: Noeud): Bloc => {
     const acteur = acteurDe(n.id);
@@ -492,6 +525,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       const [sortie] = sorties;
       // L'autre chemin doit sortir de la boucle vers la suite du fil : celui d'une décision du corps finit à part.
       if (retours.length === 1 && sorties.length === 1 && retour && sortie && sortDeLaBoucle(sortie, retour, boucle)) {
+        defautIgnore(n);
         const corrections = suivre({ ...ctx, boucle: { ...boucle, enCorrection: true } }, { flux: retour });
         if (corrections.arret.sorte !== 'retour' || corrections.arret.noeud !== boucle.entree) throw new Emmele('boucle-libre');
         // Après la sortie, c'est le fil d'avant la boucle qui continue.
@@ -502,6 +536,11 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     const approche = n.balise === 'complexGateway' ? n.element : null;
     if (approche) noter(l, 'approche', approche);
     const notes = notesPour(l, n.id, approche);
+    // La flèche barrée d'un trait : la passerelle la nomme. Un parallèle ou une course n'en ont pas.
+    const choisit = n.balise !== 'parallelGateway' && n.balise !== 'eventBasedGateway';
+    const defaut = choisit ? n.sortants.find((f) => f.id === n.element.attributs.default)?.id : undefined;
+    if (defaut === undefined) defautIgnore(n);
+    const parDefaut = (f: Flux): { parDefaut?: true } => (defaut !== undefined && f.id === defaut ? { parDefaut: true } : {});
     const chemins = n.sortants.map((f) => ({ flux: f, parcours: suivre(ctx, { flux: f }) }));
     // Un chemin qui revient en arrière ne peut que refaire la reprise qu'on parcourt, et seul : il en est la correction.
     const revient = chemins.filter((c) => c.parcours.arret.sorte === 'retour');
@@ -514,7 +553,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       const etape: Etape =
         n.balise === 'parallelGateway'
           ? { id: l.gen('par'), ...notes, type: 'parallele', chemins: chemins.map((c) => ({ id: l.gen('ch'), etapes: c.parcours.etapes })) }
-          : { id: l.gen('inc'), ...notes, type: 'inclusive', libelle: n.nom, acteur, chemins: chemins.map((c) => ({ id: l.gen('ch'), condition: c.flux.nom, etapes: c.parcours.etapes })) };
+          : { id: l.gen('inc'), ...notes, type: 'inclusive', libelle: n.nom, acteur, chemins: chemins.map((c) => ({ id: l.gen('ch'), condition: c.flux.nom, etapes: c.parcours.etapes, ...parDefaut(c.flux) })) };
       return rejoindre(chemins.map((c) => c.parcours).filter(continue_), [etape]);
     }
 
@@ -558,6 +597,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
           id: l.gen('ch'),
           reponse: flux.nom,
           ...chemin(parcours),
+          ...parDefaut(flux),
         })),
       }),
     );
@@ -604,24 +644,24 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     const connue = NATURE_DU_BORD[def ?? ''];
     let nature: NatureDImprevu = connue ? (annule ? connue.interrompt : connue.aCote) : annule ? 'echec' : 'relance';
     if (nature === 'escalade' && porteur.type !== 'sous-processus') nature = 'relance';
-    if ((porteur.type !== 'activite' && porteur.type !== 'sous-processus') || deja.some((i) => i.nature === nature) || (porteur.type === 'sous-processus' && nature !== 'escalade' && nature !== 'echec')) {
+    if (!accepteLImprevu(porteur, nature) || deja.some((i) => i.nature === nature)) {
       noter(l, 'ignore', b.element);
       return null;
     }
-    const exact = (def === 'timer' && (nature === 'delai' || nature === 'relance')) || (def === 'error' && nature === 'echec') || def === 'message' || (def === 'escalation' && nature === 'escalade');
+    const exact = (def === 'timer' && (nature === 'delai' || nature === 'relance')) || (def === 'error' && nature === 'echec') || def === 'message' || nature === 'condition' || (def === 'escalation' && nature === 'escalade');
     if (!exact) noter(l, 'approche', b.element);
     const sortie = b.sortants[0];
-    const aCote = nature === 'relance' || nature === 'escalade' || (nature === 'message' && !annule);
+    const aCote = nature === 'relance' || nature === 'escalade' || (arreteOuPas(nature) && !annule);
     const parcours: Parcours = sortie ? suivre(ctx, { flux: sortie }, aCote) : { etapes: [], arret: { sorte: 'termine' } };
     const cycle = descendants(b.element, 'timeCycle')[0];
     const imprevu: Imprevu = {
       id: l.gen('ch'),
       nature,
-      libelle: b.nom || texteDe(cycle),
+      libelle: b.nom || texteDe(cycle) || conditionEcrite(b.element),
       etapes: parcours.etapes,
       fin: !aCote && parcours.arret.sorte === 'fin' ? finDe(parcours.arret.noeud) : null,
       ...(nature === 'relance' && cycle ? { repete: true as const } : {}),
-      ...(nature === 'message' && !annule ? { sansInterrompre: true as const } : {}),
+      ...(arreteOuPas(nature) && !annule ? { sansInterrompre: true as const } : {}),
       ...(nature === 'message' ? partenaireDe(l, b.id) : {}),
     };
     if (aCote && continue_(parcours)) throw new Emmele('chemin-a-cote-qui-rejoint');
@@ -639,12 +679,13 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       imprevus.push(lu.imprevu);
       if (interrompt(lu.imprevu) && continue_(lu.parcours)) secours.push(lu.parcours);
     }
-    // Le bord d'un sous-processus dit son escalade, puis son échec, quel que soit l'ordre du fichier : celui du récit.
-    if (faite?.type === 'sous-processus') imprevus.sort((a, b) => Number(a.nature === 'echec') - Number(b.nature === 'echec'));
-    const tete = faite ? [imprevus.length && (faite.type === 'activite' || faite.type === 'sous-processus') ? { ...faite, imprevus } : faite] : [];
+    // Le bord d'un sous-processus se dit dans l'ordre du récit, quel que soit celui du fichier.
+    const ranges = faite?.type === 'sous-processus' ? dansLOrdreDuCadre(imprevus) : imprevus;
+    const tete = faite ? [ranges.length && aDesBords(faite) ? { ...faite, imprevus: ranges } : faite] : [];
     // Plusieurs flèches qui sortent d'une étape partent toutes : un parallèle qui ne dit pas son nom.
     if (n.sortants.length > 1) {
       noter(l, 'approche', `${n.balise} · sorties-multiples`, n.nom);
+      defautIgnore(n);
       if (secours.length) throw new Emmele('jonctions-croisees');
       const branches = n.sortants.map((f) => suivre(ctx, { flux: f }));
       const parallele: Etape = { id: l.gen('par'), type: 'parallele', chemins: branches.map((p) => ({ id: l.gen('ch'), etapes: p.etapes })) };
@@ -664,22 +705,26 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     const def = definitionDe(n.element);
     switch (n.balise) {
       case 'task':
-      case 'userTask':
-      case 'manualTask':
         return activite(n, acteur, 'personne');
+      case 'userTask':
+        return activite(n, acteur, 'ecran');
+      case 'manualTask':
+        return activite(n, acteur, 'main');
       case 'serviceTask':
       case 'scriptTask':
-      case 'businessRuleTask':
         return activite(n, acteur, 'logiciel');
+      case 'businessRuleTask':
+        return activite(n, acteur, 'regle');
       case 'sendTask':
         return { id: l.gen('env'), ...notesPour(l, n.id), type: 'envoi', libelle: n.nom, acteur, ...partenaireDe(l, n.id) } satisfies Envoi;
       case 'receiveTask':
         return { id: l.gen('att'), ...notesPour(l, n.id), type: 'attente', nature: 'message', libelle: n.nom, acteur, ...partenaireDe(l, n.id) } satisfies Attente;
       case 'intermediateCatchEvent': {
-        const exact = def === 'timer' || def === 'message';
+        const exact = def === 'timer' || def === 'message' || def === 'conditional';
         if (!exact) noter(l, 'approche', n.element);
-        const nature = def === 'message' ? 'message' : 'echeance';
-        return { id: l.gen('att'), ...notesPour(l, n.id, exact ? null : n.element), type: 'attente', nature, libelle: n.nom, acteur, ...(nature === 'message' ? partenaireDe(l, n.id) : {}) } satisfies Attente;
+        const nature = def === 'message' ? 'message' : def === 'conditional' ? 'condition' : 'echeance';
+        const libelle = n.nom.trim() ? n.nom : conditionEcrite(n.element);
+        return { id: l.gen('att'), ...notesPour(l, n.id, exact ? null : n.element), type: 'attente', nature, libelle, acteur, ...(nature === 'message' ? partenaireDe(l, n.id) : {}) } satisfies Attente;
       }
       case 'intermediateThrowEvent':
         if (def === 'message') return { id: l.gen('env'), ...notesPour(l, n.id), type: 'envoi', libelle: n.nom, acteur, ...partenaireDe(l, n.id) } satisfies Envoi;
@@ -688,7 +733,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
         noter(l, 'ignore', n.element);
         return null;
       case 'callActivity': {
-        const appel: Appel = { id: l.gen('app'), ...notesPour(l, n.id), type: 'appel', processusId: null, acteur };
+        const appel: Appel = { id: l.gen('app'), ...notesPour(l, n.id), type: 'appel', processusId: null, acteur, ...repetitionDe(n.element) };
         const cible = n.element.attributs.calledElement;
         if (cible) l.appels.set(appel.id, cible);
         else if (n.nom && !A_CHOISIR.has(n.nom)) l.remarques.push({ code: 'appel-a-choisir', processus: l.processus, nom: n.nom });
@@ -703,10 +748,10 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
         }
         const approche = n.balise === 'subProcess' ? null : n.element;
         if (approche) noter(l, 'approche', approche);
-        if (enfantsNommes(n.element, 'multiInstanceLoopCharacteristics').length || enfantsNommes(n.element, 'standardLoopCharacteristics').length)
+        if (enfantsNommes(n.element, 'standardLoopCharacteristics').length)
           noter(l, 'ignore', `${n.balise} · loop`, n.nom);
         const dedans = lireNiveau(n.element);
-        for (const e of dedans.etrangers) noter(l, 'ignore', e);
+        laisser(l, dedans.etrangers);
         const contenu = traduireNiveau(l, dedans, () => acteur, true).etapes;
         return {
           id: l.gen('sp'),
@@ -716,6 +761,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
           acteur,
           chemins: [{ id: l.gen('ch'), etapes: contenu }],
           ...(l.replies.has(n.id) ? { replie: true as const } : {}),
+          ...repetitionDe(n.element),
         } satisfies SousProcessus;
       }
       default:
@@ -728,11 +774,9 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
   /** Une activité : ses documents, ce sur quoi elle est refaite, ses notes. */
   const activite = (n: Noeud, acteur: string, executant: Activite['executant']): Activite => {
     const e = n.element;
-    const multi = enfantsNommes(e, 'multiInstanceLoopCharacteristics')[0];
     if (enfantsNommes(e, 'standardLoopCharacteristics').length) noter(l, 'ignore', 'standardLoopCharacteristics', n.nom);
     // La documentation dit sur quoi porte la répétition, si l'atelier l'a écrite ; toute autre devient une note.
     const docs = enfantsNommes(e, 'documentation').map(texteDe).filter(Boolean);
-    const pourChaque = docs.map((d) => POUR_CHAQUE.exec(d)?.[1]?.trim()).find((q) => q !== undefined) ?? '';
     // BPMN range les documents lus avant les produits ; le fichier les mentionne dans l'ordre du récit.
     const mentions: { ref: string; sens: DocumentDEtape['sens'] }[] = [
       ...enfantsNommes(e, 'dataInputAssociation').flatMap((a) => enfantsNommes(a, 'sourceRef').map((s) => ({ ref: texteDe(s), sens: 'lu' as const }))),
@@ -741,8 +785,8 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     const rang = [...l.donnees.keys()];
     mentions.sort((a, b) => rang.indexOf(a.ref) - rang.indexOf(b.ref));
     const documents: DocumentDEtape[] = mentions.flatMap(({ ref, sens }) => {
-      const nom = l.donnees.get(ref);
-      return typeof nom === 'string' ? [{ id: l.gen('doc'), nom, sens }] : [];
+      const donnee = l.donnees.get(ref);
+      return donnee ? [{ id: l.gen('doc'), ...donnee, sens }] : [];
     });
     return {
       id: l.gen('act'),
@@ -751,7 +795,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       libelle: n.nom,
       acteur,
       executant,
-      ...(multi ? { repetition: { quoi: A_PRECISER.has(pourChaque) ? '' : pourChaque, mode: multi.attributs.isSequential === 'true' ? 'a-la-suite' : 'en-meme-temps' } } : {}),
+      ...repetitionDe(e),
       ...(documents.length ? { documents } : {}),
     };
   };
@@ -768,8 +812,6 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
   for (const n of niveau.noeuds.values()) if (!vus.has(n.id)) noter(l, 'ignore', n.element);
   return { etapes: parcours.etapes, debut, fin: parcours.arret.sorte === 'fin' ? parcours.arret.noeud : null };
 };
-
-const interrompt = (i: Imprevu): boolean => i.nature === 'delai' || i.nature === 'echec' || (i.nature === 'message' && !i.sansInterrompre);
 
 /* ---------- Le fichier ---------- */
 
@@ -847,27 +889,39 @@ const importer = (source: string, gen: GenerateurId, langue: Langue): ImportBpmn
   // Les sous-processus repliés : le diagramme les dit `isExpanded="false"`.
   const replies = new Set(descendants(racine, 'BPMNShape').filter((s) => s.attributs.isExpanded === 'false').map((s) => s.attributs.bpmnElement ?? ''));
 
+  // Les données, lues sur tout le fichier : un entrepôt se déclare hors des processus, et un outil peut ranger sa
+  // référence dans la piscine voisine.
+  const donnees = new Map<string, Pick<DocumentDEtape, 'nom' | 'nature'>>();
+  const objets = new Map(descendants(racine, 'dataObject', 'dataStore').map((o) => [o.attributs.id ?? '', nomDe(o)]));
+  for (const o of descendants(racine, 'dataObject')) donnees.set(o.attributs.id ?? '', { nom: nomDe(o) });
+  for (const r of descendants(racine, 'dataObjectReference', 'dataStoreReference')) {
+    const base = r.nom === 'dataStoreReference';
+    donnees.set(r.attributs.id ?? '', { nom: nomDe(r) || objets.get(r.attributs[base ? 'dataStoreRef' : 'dataObjectRef'] ?? '') || '', ...(base ? { nature: 'base' as const } : {}) });
+  }
+  const basesReliees = new Set(
+    descendants(racine, ...[...TACHES].filter((balise) => balise !== 'sendTask' && balise !== 'receiveTask')).flatMap((tache) => [
+      ...enfantsNommes(tache, 'dataInputAssociation').flatMap((a) => enfantsNommes(a, 'sourceRef').map(texteDe)),
+      ...enfantsNommes(tache, 'dataOutputAssociation').flatMap((a) => enfantsNommes(a, 'targetRef').map(texteDe)),
+    ]),
+  );
+
   const traduits: { xmlId: string; processus: Processus; appels: Map<Id, string> }[] = [];
   for (const proc of internes) {
     const intitule = nomDe(participantDe.get(proc.attributs.id ?? '') ?? proc) || nomDe(proc);
     const nom = SANS_NOM.has(intitule) ? '' : intitule;
-    const donnees = new Map<string, string | null>();
-    const objets = new Map(descendants(proc, 'dataObject').map((o) => [o.attributs.id ?? '', nomDe(o)]));
-    for (const [id, nomObjet] of objets) donnees.set(id, nomObjet);
-    for (const r of descendants(proc, 'dataObjectReference')) donnees.set(r.attributs.id ?? '', nomDe(r) || objets.get(r.attributs.dataObjectRef ?? '') || '');
-    for (const r of descendants(proc, 'dataStoreReference')) donnees.set(r.attributs.id ?? '', null);
-    const l: Lecteur = { gen, langue, processus: nom, remarques: [], notesDe: notesDuProcessus(proc), partenaireDe: partenaires, donnees, replies, appels: new Map() };
+    const l: Lecteur = { gen, langue, processus: nom, remarques: [], notesDe: notesDuProcessus(proc), partenaireDe: partenaires, donnees, basesReliees, replies, appels: new Map() };
     const acteurs = couloirsDe(proc);
     const haut = lireNiveau(proc);
-    for (const e of haut.etrangers) noter(l, 'ignore', e);
+    laisser(l, haut.etrangers);
     try {
       const { etapes, debut, fin } = traduireNiveau(l, haut, (id) => acteurs.get(id) ?? '');
       if (profondeurDuRecit(etapes) > PROFONDEUR_MAX_DU_RECIT) throw new Emmele('trop-imbrique');
       const doc = enfantsNommes(proc, 'documentation').flatMap((d) => texteDe(d).split('\n'));
       const ligne = (motif: RegExp): string => doc.map((d) => motif.exec(d.trim())?.[1]?.trim()).find((x) => x !== undefined) ?? '';
       const defDebut = debut ? definitionDe(debut.element) : null;
+      const natureDuDebut = defDebut ? NATURES_DU_DEBUT[defDebut] : undefined;
       const defFin = fin ? definitionDe(fin.element) : null;
-      if (debut && defDebut && defDebut !== 'timer' && defDebut !== 'message') noter(l, 'approche', debut.element);
+      if (debut && defDebut && !NATURES_DU_DEBUT[defDebut]) noter(l, 'approche', debut.element);
       if (fin && defFin && defFin !== 'message' && defFin !== 'terminate') noter(l, 'approche', fin.element);
       const deQui = debut && defDebut === 'message' ? partenaires.get(debut.id) : undefined;
       const versQui = fin && defFin === 'message' ? partenaires.get(fin.id) : undefined;
@@ -875,8 +929,8 @@ const importer = (source: string, gen: GenerateurId, langue: Langue): ImportBpmn
         id: gen('proc'),
         nom,
         service: ligne(SERVICE),
-        declencheur: debut?.nom ?? '',
-        ...(defDebut === 'timer' ? { natureDuDeclencheur: 'echeance' as const } : defDebut === 'message' ? { natureDuDeclencheur: 'message' as const } : {}),
+        declencheur: debut ? debut.nom || conditionEcrite(debut.element) : '',
+        ...(natureDuDebut ? { natureDuDeclencheur: natureDuDebut } : {}),
         ...(deQui ? { partenaireDuDeclencheur: deQui } : {}),
         resultat: fin?.nom ?? '',
         ...(defFin === 'message' ? { natureDuResultat: 'message' as const } : defFin === 'terminate' ? { natureDuResultat: 'arret' as const } : {}),
@@ -913,9 +967,11 @@ const importer = (source: string, gen: GenerateurId, langue: Langue): ImportBpmn
   };
   const relies = traduits.map((t): Processus => {
     const relier = (etapes: readonly Etape[]): Etape[] =>
-      etapes.map((e): Etape => {
+      etapes.map((brute): Etape => {
+        // Ses chemins d'abord, l'échec d'un appel compris : ils peuvent en lancer d'autres.
+        const e = avecCheminsChanges(brute, (c) => ({ ...c, etapes: relier(c.etapes) }));
         const cible = e.type === 'appel' ? t.appels.get(e.id) : undefined;
-        if (e.type !== 'appel' || cible === undefined) return avecCheminsChanges(e, (c) => ({ ...c, etapes: relier(c.etapes) }));
+        if (e.type !== 'appel' || cible === undefined) return e;
         const trouve = idDe.get(cible);
         const nom = nomDuXml.get(cible) || cible;
         if (!trouve) remarques.push({ code: 'appel-a-choisir', processus: t.processus.nom, nom });
@@ -930,5 +986,6 @@ const importer = (source: string, gen: GenerateurId, langue: Langue): ImportBpmn
     return { ...t.processus, etapes: relier(t.processus.etapes) };
   });
   const principal = relies.find((p) => !appeles.has(p.id)) ?? (relies[0] as Processus);
-  return { ok: true, processus: relies, principal: principal.id, remarques };
+  // Le travail de qui a rendu le schéma exécutable passe en premier : c'est ce qu'un nouvel export ferait perdre.
+  return { ok: true, processus: relies, principal: principal.id, remarques: [...reglagesDExecution(racine), ...remarques] };
 };

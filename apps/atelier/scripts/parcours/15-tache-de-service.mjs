@@ -1,4 +1,4 @@
-/** PR #19 (consignes reprises le 13-12) : la tâche de service, « Un logiciel fait quelque chose, seul ». */
+/** PR #19 (consignes reprises le 13-12) : la tâche de service, « un logiciel, seul ». */
 import { avancerJusqua } from './39-echec-de-sous-processus.mjs';
 
 /** La ligne du récit dont le champ « Fait quoi ? » porte `texte`. */
@@ -11,7 +11,7 @@ const etapeDuRecit = async (onglet, texte) => {
 export const parcours = [
   {
     id: 'P15',
-    titre: 'Tâche de service : le panneau, la bascule personne / logiciel, le menu, le pas à pas, les exports, la légende',
+    titre: 'Tâche de service : le panneau, les mots « une personne » et « un logiciel, seul », le menu, le pas à pas, les exports, la légende',
     jouer: async (p) => {
       const { onglet } = p;
       await p.choisirProcessus(/^Payer un fournisseur/);
@@ -28,29 +28,27 @@ export const parcours = [
       await p.voir('L’engrenage dit qu’un logiciel fait ce travail seul, sans que personne n’intervienne. Son couloir porte le nom du logiciel.', panneau);
       await p.rienChoisir();
 
-      // Le petit rectangle devant « Trésorier · Émettre le virement » : son infobulle, puis la bascule aller-retour.
+      // « Trésorier · Émettre le virement » passe au logiciel, puis revient à la personne, par les mots de l'étape.
       const virement = await etapeDuRecit(onglet, 'Émettre le virement');
-      const bascule = virement.getByRole('switch', { name: 'Fait automatiquement par un logiciel' }).first();
-      p.verifier((await bascule.getAttribute('title')) === 'Une personne fait ce travail. Cliquez si c’est un logiciel qui le fait seul : le rectangle prend un engrenage.', `L'infobulle devait dire « Une personne fait ce travail. Cliquez si c’est un logiciel qui le fait seul : le rectangle prend un engrenage. » ; elle dit « ${await bascule.getAttribute('title')} ».`);
-      p.verifier((await bascule.getAttribute('aria-checked')) === 'false', 'Au départ, « Émettre le virement » devait être fait par une personne.');
-      await bascule.click();
+      const mot = onglet.locator('[data-mot]');
+      await virement.getByRole('textbox', { name: 'Fait quoi ?' }).first().click();
       await p.attendre(200);
-      p.verifier((await bascule.getAttribute('aria-checked')) === 'true', 'Cliqué, le petit rectangle devait passer au logiciel.');
-      p.verifier((await bascule.getAttribute('title')) === 'Un logiciel fait ce travail seul. Cliquez si c’est une personne qui le fait.', 'Cliqué, l’infobulle devait devenir « Un logiciel fait ce travail seul. Cliquez si c’est une personne qui le fait. ».');
-      p.verifier(await virement.getByRole('combobox', { name: 'Quel logiciel ?' }).first().isVisible(), 'Cliqué, le champ « Qui ? » devait devenir « Quel logiciel ? ».');
+      await mot.getByText('un logiciel, seul', { exact: true }).click();
+      await p.attendre(200);
+      p.verifier(await virement.getByRole('combobox', { name: 'Quel logiciel ?' }).first().isVisible(), 'Le champ « Qui ? » devait devenir « Quel logiciel ? ».');
       p.verifier(await p.symbole(/^Tâche de service\. Trésorier fait ce travail seul, sans que personne n’intervienne : « Émettre le virement »/).isVisible(), 'Le schéma devait suivre : « Émettre le virement » en tâche de service, avec un engrenage.');
-      await bascule.click();
+      await mot.getByText('une personne', { exact: true }).click();
       await p.attendre(200);
-      p.verifier((await bascule.getAttribute('aria-checked')) === 'false', 'Recliqué, le petit rectangle devait revenir à la personne.');
-      p.verifier(await virement.getByRole('combobox', { name: 'Qui ?' }).first().isVisible(), 'Recliqué, le champ devait redevenir « Qui ? ».');
-      p.verifier(await p.symbole(/^Activité\. Trésorier fait ce travail : « Émettre le virement »/).isVisible(), 'Recliqué, le schéma devait revenir à l’activité « Émettre le virement ».');
+      p.verifier(await virement.getByRole('combobox', { name: 'Qui ?' }).first().isVisible(), 'Le champ devait redevenir « Qui ? ».');
+      p.verifier(await p.symbole(/^Activité\. Trésorier fait ce travail : « Émettre le virement »/).isVisible(), 'Le schéma devait revenir à l’activité « Émettre le virement ».');
 
-      // « + Et ensuite ? » : le deuxième choix est « Un logiciel fait quelque chose, seul ».
+      // « + Et ensuite ? » : on fait quelque chose, puis le mot « un logiciel, seul ». Le couloir ne garde pas la personne d'avant.
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
       const menu = recit.getByRole('list', { name: 'Que se passe-t-il ensuite ?' });
-      const choix = await menu.getByRole('button').allInnerTexts();
-      p.verifier(choix[1]?.startsWith('Un logiciel fait quelque chose, seul'), `Le deuxième choix du menu devait être « Un logiciel fait quelque chose, seul » ; c'est « ${choix[1]} ».`);
-      await menu.getByRole('button', { name: /^Un logiciel fait quelque chose, seul/ }).click();
+      await menu.getByRole('button', { name: /^On fait quelque chose/ }).click();
+      await onglet.locator('[data-mot]').getByText('un logiciel, seul', { exact: true }).click();
+      await p.attendre(250);
+      p.verifier((await recit.getByRole('combobox', { name: 'Quel logiciel ?' }).last().inputValue()) === '', 'Le nom du logiciel devait être à écrire, pas repris de la personne d’avant.');
       await recit.getByRole('textbox', { name: 'Fait quoi ?' }).last().fill('Archiver la facture');
       await recit.getByRole('combobox', { name: 'Quel logiciel ?' }).last().fill('GED');
       await p.attendre(250);

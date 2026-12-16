@@ -8,21 +8,9 @@
  */
 
 import type { Atelier, GenerateurId, Id, Processus } from '../recit/recit';
+import { ranger } from '../partage/ranger';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import { ouvrirFichier, versFichier, type FichierDeProcessus } from './fichier';
-
-/** Une valeur JSON dont les clés sont rangées : deux contenus égaux donnent le même texte. */
-const ranger = (v: unknown): unknown => {
-  if (Array.isArray(v)) return v.map(ranger);
-  if (typeof v !== 'object' || v === null) return v;
-  const objet = v as Record<string, unknown>;
-  return Object.fromEntries(
-    Object.keys(objet)
-      .filter((k) => objet[k] !== undefined)
-      .sort()
-      .map((k) => [k, ranger(objet[k])]),
-  );
-};
 
 /**
  * Le texte canonique du fichier : clés rangées, deux espaces, une fin de ligne. Le même

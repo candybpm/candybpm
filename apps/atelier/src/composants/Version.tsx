@@ -1,5 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { MoyensDeLAvis } from '../adaptateurs/avis';
 import { useTextes, type Langue } from '../textes/langue';
+import { Avis } from './Avis';
 import { Icone } from './Icone';
 
 /** La version construite dans la page (vite.config.ts) ; dans les tests, il n'y en a pas. */
@@ -18,10 +21,13 @@ const jourLisible = (jour: string, langue: Langue): string =>
 /**
  * La version de la page, discrète à côté du nom ; un clic ouvre « À propos ». Un fichier téléchargé vit des mois
  * sur un poste : la vérification se fait à la demande, en ouvrant le site dans un nouvel onglet. Rien ne part tout seul.
+ * C'est aussi là, et seulement là, qu'on donne son avis : une ligne, hors du chemin de qui raconte un processus.
  */
-export const Version = ({ langue }: { langue: Langue }) => {
+export const Version = ({ langue, avis }: { langue: Langue; avis?: MoyensDeLAvis | undefined }) => {
   const t = useTextes();
   const menu = useRef<HTMLDetailsElement>(null);
+  const [donneSonAvis, ouvrirLAvis] = useState(false);
+  const [commentaire, commenter] = useState('');
   // Comme les autres menus : il se referme quand on clique ailleurs ou qu'on appuie sur Échap.
   useEffect(() => {
     const fermer = (e: Event) => {
@@ -39,6 +45,10 @@ export const Version = ({ langue }: { langue: Langue }) => {
   }, []);
 
   const numero = VERSION?.numero ?? 'dev';
+  const fermerLAvis = useCallback(() => {
+    ouvrirLAvis(false);
+    menu.current?.querySelector('summary')?.focus();
+  }, []);
   return (
     <details ref={menu} className="group relative">
       <summary className="flex cursor-pointer list-none items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums tracking-wide text-encre-douce ring-1 ring-inset ring-trait transition-colors hover:bg-creux hover:text-encre group-open:bg-creux group-open:text-encre [&::-webkit-details-marker]:hidden">
@@ -70,8 +80,22 @@ export const Version = ({ langue }: { langue: Langue }) => {
             <Icone nom="arrow-up-right" />
           </a>
           <p className="mt-2.5 text-[12px] leading-snug text-encre-douce">{t.version.avant}</p>
+          {avis && (
+            <button
+              type="button"
+              onClick={() => {
+                menu.current?.removeAttribute('open');
+                ouvrirLAvis(true);
+              }}
+              className="mt-3 flex w-full items-center gap-2 border-t border-trait pt-3 text-left text-[13.5px] font-medium text-accent hover:underline"
+            >
+              <Icone nom="mail" taille={15} />
+              {t.avis.titre}
+            </button>
+          )}
         </div>
       </div>
+      {avis && donneSonAvis && createPortal(<Avis numero={numero} moyens={avis} commentaire={commentaire} ecrire={commenter} surFermer={fermerLAvis} />, document.body)}
     </details>
   );
 };

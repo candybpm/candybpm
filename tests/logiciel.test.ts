@@ -109,7 +109,7 @@ describe('une activité faite par un logiciel', () => {
     const losange = forme('La facture est-elle conforme \\?');
     expect(losange.etiquette![1]! + losange.etiquette![3]!).toBeLessThan(losange.boite[1]!);
     // Elle reste dans le couloir du comptable, le premier : sans quoi elle chevauche son trait.
-    const couloir = /<bpmndi:BPMNShape id="P\d+_Couloir_1_di"[^>]*>\s*<dc:Bounds x="[\d.-]+" y="([\d.-]+)"/.exec(xml)!;
+    const couloir = /<bpmndi:BPMNShape id="Couloir_proc-\d+_1_di"[^>]*>\s*<dc:Bounds x="[\d.-]+" y="([\d.-]+)"/.exec(xml)!;
     expect(losange.etiquette![1]!).toBeGreaterThanOrEqual(Number(couloir[1]));
     expect(forme('Demander un avoir').etiquette).toBeUndefined();
   });

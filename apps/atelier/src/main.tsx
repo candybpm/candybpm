@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Atelier } from './Atelier';
 import { langueDeLAdresse } from './adaptateurs/adresse';
+import { avisDuNavigateur } from './adaptateurs/avis';
 import { dossiersDuNavigateur } from './adaptateurs/dossier-partage';
 import { aujourdhuiDuNavigateur, maintenantDuNavigateur } from './adaptateurs/horloge';
 import { identifiantsDuNavigateur } from './adaptateurs/identifiants';
@@ -36,6 +37,7 @@ if (racine)
         signataire={relireSignataire()}
         garderSignataire={garderSignataire}
         pleinEcran={pleinEcranDuNavigateur}
+        moyensDeLAvis={avisDuNavigateur}
         dossiers={dossiersDuNavigateur()}
       />
     </StrictMode>,

@@ -43,7 +43,7 @@
  * les règles de ces blocs le traitent comme elle.
  */
 
-import { cheminsDe, echecsDuCadre, parcourir, type Etape, type Fin, type Id, type Processus } from './recit';
+import { cheminsDe, echecsDuCadre, interrompt, parcourir, type Etape, type Fin, type Id, type Processus } from './recit';
 
 export type Constat =
   | { readonly code: 'etape-inatteignable'; readonly etapeId: Id }
@@ -85,10 +85,10 @@ const neRendJamaisLaMain = (etape: Etape): boolean => {
     return etape.chemins.length > 0 && etape.chemins.every((c) => suiteNeRendJamaisLaMain(c.etapes));
   // Une reprise ne rend la main qu'en sortant du contrôle : si son corps s'arrête toujours, jamais.
   if (etape.type === 'reprise') return suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? []);
-  // Un sous-processus dont le contenu ne rend jamais la main peut encore la rendre par le chemin de son échec.
+  // Un sous-processus dont le contenu ne rend jamais la main peut encore la rendre par un chemin qui l'interrompt : son échec, son délai.
   if (etape.type === 'sous-processus') {
-    const secours = (etape.imprevus ?? []).find((i) => i.nature === 'echec');
-    return suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? []) && (!secours || secours.fin !== null || suiteNeRendJamaisLaMain(secours.etapes));
+    const secours = (etape.imprevus ?? []).filter(interrompt);
+    return suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? []) && secours.every((i) => i.fin !== null || suiteNeRendJamaisLaMain(i.etapes));
   }
   return false;
 };
@@ -130,7 +130,7 @@ export const verifierBonneFormation = (processus: Processus): Constat[] => {
       if (controleMort && atteignable && vivant) constats.push({ code: 'controle-inatteignable', etapeId: etape.id });
       for (const [rang, chemin] of cheminsDe(etape).entries()) {
         noter(chemin.id);
-        // Seul le contenu d'un sous-processus est dedans ; son escalade, rattrapée sur le bord, est dehors.
+        // Seul le contenu d'un sous-processus est dedans ; le chemin d'un imprévu posé sur son bord est dehors.
         const enfoui = etape.type === 'sous-processus' && rang === 0 ? etape.id : sousProcessus;
         // Une fin qui arrête tout emporte les autres chemins : la jonction n'attend plus personne.
         if ('fin' in chemin && chemin.fin !== null && !arreteTout(chemin.fin) && dedans !== null)

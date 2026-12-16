@@ -1,14 +1,33 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import {
+  accepteLImprevu,
+  aDesBords,
+  arreteOuPas,
   atteint,
+  changerDeGeste,
+  creerParGeste,
+  gesteDe,
+  GESTES,
+  interrompt,
+  motDe,
+  MOTS_DU_GESTE,
+  peutSeDire,
   type Atelier,
   type Cadre as CadreDuProcessus,
   type Chemin,
   type CheminDeCourse,
+  type CheminDeDecision,
+  type CheminInclusif,
   type Fin,
+  type Geste,
+  type Mot,
+  type Perte,
   type Etape,
+  type EtapeABords,
   type Id,
   type Imprevu,
+  type Executant,
+  type NatureDAttente,
   type NatureDImprevu,
   type NatureDuDeclencheur,
   type NatureDuResultat,
@@ -18,31 +37,33 @@ import {
   type NoteDEtape,
   type SensDuDocument,
 } from '@atelier/domaine';
-import type { Conseil as ConseilDuCoach, GenreDeNoeud } from '@atelier/projections';
-import { Conseil } from './Conseil';
+import { chercherUnGeste, genreDuBord, GENRE_DE_L_ACTIVITE, type ConseilADire, type GenreDeNoeud, type SousLEtape } from '@atelier/projections';
+import { Conseil, type SurEcarter } from './Conseil';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
 import type { Textes } from '../textes/fr';
-import { Vignette, VignetteDeDocument, VignetteDeNote } from './Symbole';
+import { Vignette, VignetteDeBase, VignetteDeDocument, VignetteDeNote, VignetteParDefaut } from './Symbole';
 import type { NomDIcone } from './icones-lucide';
+import { Recherche, type Trouvaille } from './Recherche';
 import { teinteDe, teintesDuProcessus, type Teintes } from './teintes';
 
-/** Ce qu'on peut raconter : un type d'étape, ou une activité faite par un logiciel. */
-export type SorteDEtape = Etape['type'] | 'logiciel';
-
 export interface Gestes {
-  readonly inserer: (conteneur: Id | 'racine', rang: number, sorte: SorteDEtape, acteur: string) => void;
+  readonly inserer: (conteneur: Id | 'racine', rang: number, geste: Geste, acteur: string, dedans: boolean, mot?: Mot) => void;
+  /** L'étape devient autre chose, à sa place, en gardant ce qu'elle peut ; ce qu'elle perd a été validé. */
+  readonly changerDeGeste: (etapeId: Id, geste: Geste, acteur: string, dedans: boolean) => void;
+  /** Précise l'étape d'un autre mot du même geste ; `acteur` : celui de l'étape d'avant, si elle n'en a pas. */
+  readonly changerDeMot: (etapeId: Id, mot: Mot, acteur: string) => void;
   readonly retirer: (etapeId: Id) => void;
   readonly deplacer: (etapeId: Id, sens: -1 | 1) => void;
   readonly reformuler: (
     etapeId: Id,
-    mots: { libelle?: string; acteur?: string; nature?: 'echeance' | 'message'; executant?: 'personne' | 'logiciel'; sortie?: string; retour?: string; partenaire?: string; replie?: boolean },
+    mots: { libelle?: string; acteur?: string; nature?: NatureDAttente; executant?: Executant; sortie?: string; retour?: string; partenaire?: string; replie?: boolean },
   ) => void;
   readonly ajouterChemin: (etapeId: Id) => void;
   readonly retirerChemin: (cheminId: Id) => void;
   readonly reformulerChemin: (
     cheminId: Id,
-    mots: { reponse?: string; condition?: string; libelle?: string; nature?: 'echeance' | 'message'; fin?: Fin | null; repete?: boolean; sansInterrompre?: boolean; partenaire?: string },
+    mots: { reponse?: string; condition?: string; libelle?: string; nature?: NatureDAttente; fin?: Fin | null; repete?: boolean; sansInterrompre?: boolean; partenaire?: string; parDefaut?: boolean },
   ) => void;
   /** Prévoit ce qu'on fait si une activité prend trop de temps ou échoue. */
   readonly ajouterImprevu: (etapeId: Id, nature: NatureDImprevu) => void;
@@ -50,6 +71,8 @@ export interface Gestes {
   readonly repeter: (etapeId: Id, repetition: Repetition | null) => void;
   /** Un document que l'activité lit ou laisse : une feuille au coin plié, au-dessus d'elle dans le schéma. */
   readonly ajouterDocument: (etapeId: Id, sens: SensDuDocument) => void;
+  /** Une base ou un registre que l'activité consulte ou met à jour : un cylindre, au-dessus d'elle dans le schéma. */
+  readonly ajouterBase: (etapeId: Id, sens: SensDuDocument) => void;
   readonly reformulerDocument: (documentId: Id, mots: { nom?: string; sens?: SensDuDocument }) => void;
   readonly retirerDocument: (documentId: Id) => void;
   /** Une précision libre sur une étape, quelle qu'elle soit : le crochet de l'annotation, au-dessus de son symbole. */
@@ -69,14 +92,21 @@ interface Proprietes {
   readonly surChoix: (etapeId: Id) => void;
   readonly nouvelle: Id | null;
   readonly acteursConnus: readonly string[];
+  /** Ouvre la planche de tous les symboles. */
+  readonly surPlanche: () => void;
+  /** Ouvre « Renommer partout » sur ce nom. */
+  readonly surRenommer: (nom: string) => void;
   /** Les partenaires déjà nommés, hors du processus : les proposer évite deux piscines pour le même. */
   readonly partenairesConnus: readonly string[];
   /** Les documents déjà nommés : les proposer évite deux feuilles pour la même pièce. */
   readonly documentsConnus: readonly string[];
+  /** Les bases déjà nommées, de même. */
+  readonly basesConnues: readonly string[];
   /** Qui envoie le message qui déclenche le processus, ou à qui part celui qui l'achève ; vide : personne. */
   readonly surPartenaire: (borne: 'declencheur' | 'resultat', partenaire: string) => void;
   /** Les conseils du coach, par étape. */
-  readonly conseils: ReadonlyMap<Id, readonly ConseilDuCoach[]>;
+  readonly conseils: ReadonlyMap<Id, readonly ConseilADire[]>;
+  readonly surEcarter: SurEcarter;
   /** Le début et la fin du récit sont deux lignes du cadre : ce qui déclenche, ce qui fait dire que c'est réussi. */
   readonly surCadre: (cadre: CadreDuProcessus) => void;
   /** Ce qui déclenche le processus : un événement quelconque (`null`), une date ou un rythme, un message reçu. */
@@ -84,7 +114,7 @@ interface Proprietes {
   /** Ce que fait la fin du processus en s'arrêtant : rien de plus (`null`), ou envoyer un message. */
   readonly surNatureDuResultat: (nature: NatureDuResultat | null) => void;
   /** Les conseils du coach qui portent sur le déclencheur ou le résultat. */
-  readonly conseilsDesBornes: readonly ConseilDuCoach[];
+  readonly conseilsDesBornes: readonly ConseilADire[];
   /** L'acteur survolé dans l'en-tête, que le schéma montre aussi sur son couloir. */
   readonly acteurMontre: string | null;
   readonly surMontrerActeur: (acteur: string | null) => void;
@@ -221,72 +251,116 @@ const GRILLE = 'grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-2.5';
 /** Ce qui se raconte sous une étape (chemins, imprévus) commence sous son texte, pas sous son symbole. */
 const SOUS = 'ml-[2.875rem]';
 
-const CHOIX: readonly { sorte: SorteDEtape; genre: GenreDeNoeud }[] = [
-  { sorte: 'activite', genre: 'activite' },
-  { sorte: 'logiciel', genre: 'activite-logicielle' },
-  { sorte: 'decision', genre: 'aiguillage' },
-  { sorte: 'parallele', genre: 'ouverture-parallele' },
-  { sorte: 'inclusive', genre: 'ouverture-inclusive' },
-  { sorte: 'reprise', genre: 'controle-reprise' },
-  { sorte: 'attente', genre: 'attente-echeance' },
-  { sorte: 'envoi', genre: 'envoi-message' },
-  { sorte: 'escalade', genre: 'escalade' },
-  { sorte: 'course', genre: 'ouverture-evenements' },
-  { sorte: 'appel', genre: 'appel' },
-  { sorte: 'sous-processus', genre: 'debut-du-sous-processus' },
-];
+/** Le symbole de chaque geste dans le menu : celui de son mot le plus courant. */
+const GENRE_DU_GESTE: Readonly<Record<Geste, GenreDeNoeud>> = {
+  faire: 'activite',
+  attendre: 'attente-echeance',
+  prevenir: 'envoi-message',
+  separer: 'aiguillage',
+  recommencer: 'controle-reprise',
+  regrouper: 'debut-du-sous-processus',
+};
+
+const GENRE_DU_MOT: Readonly<Record<Mot, GenreDeNoeud>> = {
+  ...GENRE_DE_L_ACTIVITE,
+  echeance: 'attente-echeance',
+  message: 'attente-message',
+  condition: 'attente-condition',
+  premier: 'ouverture-evenements',
+  envoi: 'envoi-message',
+  escalade: 'escalade',
+  'un-seul': 'aiguillage',
+  tous: 'ouverture-parallele',
+  plusieurs: 'ouverture-inclusive',
+  reprise: 'controle-reprise',
+  'sur-place': 'debut-du-sous-processus',
+  ailleurs: 'appel',
+};
 
 /**
- * `dedans` : on raconte déjà l'intérieur d'un sous-processus, on n'y en ouvre pas un second. On ne fait remonter un
- * problème que de là : seul le bord d'un sous-processus rattrape une escalade.
+ * Six gestes, et pas un de plus : un symbole nouveau est un mot de plus dans l'un d'eux. `budget-de-choix.test.tsx` y
+ * veille. `dedans` : on raconte déjà l'intérieur d'un sous-processus, on n'y en ouvre pas un second.
  */
-const Menu = ({ surChoix, dedans = false }: { surChoix: (sorte: SorteDEtape) => void; dedans?: boolean }) => {
+const Menu = ({
+  surChoix,
+  dedans = false,
+  nom,
+  empechements = {},
+  recherche,
+}: {
+  surChoix: (geste: Geste) => void;
+  dedans?: boolean;
+  nom?: string;
+  /** Les gestes qu'on ne peut pas choisir ici, et pourquoi. Ils restent à leur place. */
+  empechements?: Partial<Record<Geste, string>>;
+  /** Sous les gestes : dire ce qui se passe avec ses mots. */
+  recherche?: ReactNode;
+}) => {
   const t = useTextes();
   return (
-    <ul className="apparait mt-2 grid min-w-0 gap-0.5 rounded-2xl border border-trait bg-feuille p-1.5 shadow-feuille" aria-label={t.recit.menu}>
-      {CHOIX.filter((choix) => (dedans ? choix.sorte !== 'sous-processus' : choix.sorte !== 'escalade')).map((choix) => (
-        <li key={choix.sorte}>
-          <button
-            type="button"
-            onClick={() => surChoix(choix.sorte)}
-            className="flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-accent-doux"
-          >
-            <Vignette genre={choix.genre} taille={34} boucle={choix.sorte === 'reprise'} />
-            <span className="min-w-0">
-              <span className="block text-[14px] font-medium text-encre">{t.recit.choix[choix.sorte][0]}</span>
-              <span className="block text-[12.5px] text-encre-douce">{t.recit.choix[choix.sorte][1]}</span>
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="apparait mt-2 min-w-0 rounded-2xl border border-trait bg-feuille p-1.5 shadow-feuille">
+      <ul className="grid min-w-0 gap-0.5" aria-label={nom ?? t.recit.menu}>
+        {GESTES.map((geste) => {
+          const appelSeul = dedans && geste === 'regrouper';
+          const [titre, aide] = appelSeul ? t.recit.gesteReutiliser : t.recit.gestes[geste];
+          return (
+            <li key={geste}>
+              <button
+                type="button"
+                data-geste={geste}
+                disabled={empechements[geste] !== undefined}
+                onClick={() => surChoix(geste)}
+                className="flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-accent-doux disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent"
+              >
+                <Vignette genre={appelSeul ? 'appel' : GENRE_DU_GESTE[geste]} taille={34} boucle={geste === 'recommencer'} />
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-medium text-encre">{titre}</span>
+                  <span className="block text-[12.5px] text-encre-douce">{empechements[geste] ?? aide}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {recherche}
+    </div>
   );
 };
 
 /**
- * Le seul geste pour continuer le récit : il s'ouvre sur huit choix dits en clair, chacun avec son symbole.
+ * Le seul geste pour continuer le récit : il s'ouvre sur six gestes dits en clair, chacun avec son symbole.
  * Au bout d'un fil, c'est une perle vide : la place de l'étape qui vient. Sous une étape choisie, un bouton.
  */
 const Ensuite = ({
   invite,
   surChoix,
   auBoutDuFil = false,
-  dedans = false,
+  avant,
+  ctx,
 }: {
   invite: string;
-  surChoix: (sorte: SorteDEtape) => void;
+  surChoix: (geste: Geste, mot?: Mot) => void;
   auBoutDuFil?: boolean;
-  dedans?: boolean;
+  /** L'étape qui précède : « si ça traîne » se dit sous elle, pas dans une étape de plus. */
+  avant: Etape | undefined;
+  ctx: Contexte;
 }) => {
   const t = useTextes();
   const [ouvert, ouvrir] = useState(false);
-  const choisir = (sorte: SorteDEtape) => {
+  const dedans = ctx.chez !== undefined;
+  const choisir = (geste: Geste, mot?: Mot) => {
     ouvrir(false);
-    surChoix(sorte);
+    surChoix(geste, mot);
   };
+  const refermer = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Escape' || !ouvert) return;
+    e.currentTarget.querySelector('button')?.focus();
+    ouvrir(false);
+  };
+  const recherche = <Recherche trouver={(texte) => trouver(texte, { avant, ctx, surChoix: choisir, surPose: () => ouvrir(false) })} surPlanche={ctx.surPlanche} />;
   if (auBoutDuFil)
     return (
-      <div onKeyDown={(e) => e.key === 'Escape' && ouvrir(false)}>
+      <div onKeyDown={refermer}>
         <button type="button" aria-expanded={ouvert} onClick={() => ouvrir(!ouvert)} className={`group/suite ${GRILLE} w-full items-center text-left`}>
           <span className="grid justify-center">
             <span
@@ -305,13 +379,13 @@ const Ensuite = ({
         </button>
         {ouvert && (
           <div className={SOUS}>
-            <Menu surChoix={choisir} dedans={dedans} />
+            <Menu surChoix={choisir} dedans={dedans} recherche={recherche} />
           </div>
         )}
       </div>
     );
   return (
-    <div onKeyDown={(e) => e.key === 'Escape' && ouvrir(false)}>
+    <div onKeyDown={refermer}>
       <button
         type="button"
         aria-expanded={ouvert}
@@ -320,16 +394,18 @@ const Ensuite = ({
       >
         {ouvert ? t.recit.fermer : `+ ${invite}`}
       </button>
-      {ouvert && <Menu surChoix={choisir} dedans={dedans} />}
+      {ouvert && <Menu surChoix={choisir} dedans={dedans} recherche={recherche} />}
     </div>
   );
 };
 
-const Outil = ({ nom, signe, surClic, inactif = false }: { nom: string; signe: NomDIcone; surClic: () => void; inactif?: boolean }) => (
+/** `ouvert` : l'outil déplie un panneau sous l'étape. */
+const Outil = ({ nom, signe, surClic, inactif = false, ouvert }: { nom: string; signe: NomDIcone; surClic: () => void; inactif?: boolean; ouvert?: boolean }) => (
   <button
     type="button"
     title={nom}
     aria-label={nom}
+    {...(ouvert === undefined ? {} : { 'aria-expanded': ouvert, 'data-changer': true })}
     disabled={inactif}
     onClick={(e) => {
       e.stopPropagation();
@@ -349,8 +425,8 @@ const genreDe = (etape: Etape): GenreDeNoeud => {
   if (etape.type === 'parallele') return 'ouverture-parallele';
   if (etape.type === 'inclusive') return 'ouverture-inclusive';
   if (etape.type === 'reprise') return 'controle-reprise';
-  if (etape.type === 'attente') return etape.nature === 'message' ? 'attente-message' : 'attente-echeance';
-  if (etape.type === 'activite') return etape.executant === 'logiciel' ? 'activite-logicielle' : 'activite';
+  if (etape.type === 'attente') return `attente-${etape.nature}`;
+  if (etape.type === 'activite') return GENRE_DE_L_ACTIVITE[etape.executant];
   if (etape.type === 'envoi') return 'envoi-message';
   if (etape.type === 'sous-processus') return etape.replie ? 'sous-processus' : 'debut-du-sous-processus';
   return etape.type;
@@ -391,7 +467,8 @@ const Chapeau = ({ children }: { children: ReactNode }) => (
   <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-encre-douce">{children}</div>
 );
 
-const ACTION = 'mt-0.5 text-[15px] font-medium text-encre';
+/** Assez loin de la ligne du dessus pour que le contour du champ actif ne recouvre pas le trait du nom. */
+const ACTION = 'mt-1.5 text-[15px] font-medium text-encre';
 
 const Phrase = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
   const focus = ctx.nouvelle === etape.id;
@@ -452,21 +529,19 @@ const Phrase = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
         <>
           <Chapeau>
             <Qui etape={etape} ctx={ctx} />
-            <span>{t.recit.attend}</span>
-            <select
-              aria-label={t.recit.attenteNature}
-              value={etape.nature}
-              onChange={(e) => gestes.reformuler(etape.id, { nature: e.target.value === 'message' ? 'message' : 'echeance' })}
-              className="blanc cursor-pointer pr-1 text-encre"
-            >
-              <option value="echeance">{t.recit.echeance}</option>
-              <option value="message">{t.recit.message}</option>
-            </select>
+            {etape.nature === 'condition' ? (
+              <span>{t.recit.attendQue}</span>
+            ) : (
+              <>
+                <span>{t.recit.attend}</span>
+                <span>{etape.nature === 'message' ? t.recit.message : t.recit.echeance}</span>
+              </>
+            )}
           </Chapeau>
           <Texte
             valeur={etape.libelle}
             etiquette={t.recit.attendQuoiEtiquette}
-            exemple={t.recit.attendQuoi}
+            exemple={etape.nature === 'condition' ? t.recit.attendQueExemple : t.recit.attendQuoi}
             focus={focus}
             className={ACTION}
             surChange={(libelle) => gestes.reformuler(etape.id, { libelle })}
@@ -672,47 +747,85 @@ const LeSousProcessus = ({ etape, ctx }: { etape: Extract<Etape, { type: 'sous-p
   );
 };
 
+/**
+ * « Sinon » : l'interrupteur du chemin par défaut, celui qu'on suit quand aucun autre ne convient. Un seul par étape :
+ * l'appuyer sur un chemin le relève sur les autres.
+ */
+const Sinon = ({ actif, t, surChange }: { actif: boolean; t: Textes; surChange: (actif: boolean) => void }) => (
+  <button
+    type="button"
+    aria-pressed={actif}
+    title={actif ? t.recit.sinonRetirer : t.recit.sinonAide}
+    onClick={() => surChange(!actif)}
+    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[12.5px] ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+      actif ? 'bg-accent-doux font-medium text-accent ring-accent' : 'text-encre-douce ring-trait hover:bg-feuille hover:text-encre'
+    }`}
+  >
+    <VignetteParDefaut taille={15} />
+    {t.recit.sinon}
+  </button>
+);
+
+/** Ce qu'un chemin de « l'un ou l'autre » peut attendre, le plus courant d'abord. */
+const NATURES_D_ATTENTE = ['message', 'echeance', 'condition'] as const satisfies readonly NatureDAttente[];
+
 const LeChemin = ({ etape, chemin, rang, ctx }: { etape: Etape; chemin: Chemin; rang: number; ctx: Contexte }) => {
   const { gestes, t } = ctx;
   const deDecision = 'reponse' in chemin;
   const deCourse = etape.type === 'course' ? (chemin as CheminDeCourse) : null;
   const inclusif = 'condition' in chemin ? chemin : null;
+  const parDefaut = (deDecision || inclusif !== null) && (chemin as CheminDeDecision | CheminInclusif).parDefaut === true;
   const seul = (etape.type === 'decision' || etape.type === 'parallele' || etape.type === 'inclusive' || etape.type === 'course') && etape.chemins.length <= 2;
   return (
     <li data-bloc data-chemin={chemin.id} className={`${BRANCHE} ${NEUTRE}`}>
-      <EnteteDeBranche retirer={<Outil nom={t.recit.retirerChemin} signe="x" inactif={seul} surClic={() => gestes.retirerChemin(chemin.id)} />}>
+      <EnteteDeBranche
+        retirer={
+          <>
+            {(deDecision || inclusif) && <Sinon actif={parDefaut} t={t} surChange={(actif) => gestes.reformulerChemin(chemin.id, { parDefaut: actif })} />}
+            <Outil nom={t.recit.retirerChemin} signe="x" inactif={seul} surClic={() => gestes.retirerChemin(chemin.id)} />
+          </>
+        }
+      >
         {deCourse ? (
           <>
-            {/* Le symbole est l'interrupteur : une réponse venue d'ailleurs (enveloppe), ou une date, un délai (horloge). */}
-            <button
-              type="button"
-              aria-label={t.recit.natureDeLEvenement}
-              title={deCourse.nature === 'message' ? t.recit.versEcheance : t.recit.versMessage}
-              onClick={() => gestes.reformulerChemin(chemin.id, { nature: deCourse.nature === 'message' ? 'echeance' : 'message' })}
-              className="shrink-0 rounded-md transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <Vignette genre={`attente-${deCourse.nature}`} taille={22} />
-            </button>
+            {/* Le symbole est une liste : une réponse (enveloppe), une date ou un délai (horloge), une condition (feuille lignée). */}
+            <span className="relative inline-flex shrink-0 items-center rounded-md transition-colors hover:bg-feuille has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent">
+              <Vignette genre={`attente-${deCourse.nature}`} taille={24} />
+              <Icone nom="chevron-down" taille={12} className="text-encre-douce" />
+              <select
+                aria-label={t.recit.natureDeLEvenement}
+                title={t.recit.natureAide(t.recit.mots[deCourse.nature])}
+                value={deCourse.nature}
+                onChange={(e) => gestes.reformulerChemin(chemin.id, { nature: e.target.value as NatureDAttente })}
+                className="absolute inset-0 w-full cursor-pointer text-encre opacity-0"
+              >
+                {NATURES_D_ATTENTE.map((nature) => (
+                  <option key={nature} value={nature}>
+                    {t.recit.mots[nature]}
+                  </option>
+                ))}
+              </select>
+            </span>
             <span>{t.recit.si}</span>
             <Blanc
               valeur={deCourse.libelle}
               etiquette={t.recit.evenementEtiquette}
-              exemple={deCourse.nature === 'message' ? t.recit.evenementMessage : t.recit.evenementDelai}
+              exemple={{ message: t.recit.evenementMessage, echeance: t.recit.evenementDelai, condition: t.recit.evenementCondition }[deCourse.nature]}
               fort
               className="text-encre"
               surChange={(libelle) => gestes.reformulerChemin(chemin.id, { libelle })}
             />
-            <span>{t.recit.arriveEnPremier}</span>
+            <span>{deCourse.nature === 'condition' ? t.recit.vraiEnPremier : t.recit.arriveEnPremier}</span>
           </>
         ) : inclusif ? (
           <>
-            <span>{t.recit.si}</span>
-            <Blanc valeur={inclusif.condition} etiquette={t.recit.condition} exemple={t.recit.conditionExemple} fort className="text-encre" surChange={(condition) => gestes.reformulerChemin(chemin.id, { condition })} />
+            <span>{parDefaut ? t.recit.autresCas : t.recit.si}</span>
+            <Blanc valeur={inclusif.condition} etiquette={t.recit.condition} exemple={parDefaut ? t.recit.autresCasExemple : t.recit.conditionExemple} fort className="text-encre" surChange={(condition) => gestes.reformulerChemin(chemin.id, { condition })} />
           </>
         ) : deDecision ? (
           <>
-            <span>{t.recit.siReponse}</span>
-            <Blanc valeur={chemin.reponse} etiquette={t.recit.reponse} exemple={t.recit.reponseExemple} fort className="text-encre" surChange={(reponse) => gestes.reformulerChemin(chemin.id, { reponse })} />
+            <span>{parDefaut ? t.recit.autresCas : t.recit.siReponse}</span>
+            <Blanc valeur={chemin.reponse} etiquette={t.recit.reponse} exemple={parDefaut ? t.recit.autresCasExemple : t.recit.reponseExemple} fort className="text-encre" surChange={(reponse) => gestes.reformulerChemin(chemin.id, { reponse })} />
           </>
         ) : (
           <span>{rang === 0 ? t.recit.dUnCote : t.recit.deLAutre}</span>
@@ -754,8 +867,10 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
   return (
     <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-1.5 text-[12.5px]">
       <legend className="float-left mr-0.5 text-encre-douce">{'reponse' in chemin
-          ? t.recit.apres(chemin.reponse)
-          : chemin.nature === 'echeance' || chemin.nature === 'message'
+          ? chemin.parDefaut && !chemin.reponse.trim()
+            ? t.recit.apresLesAutresCas
+            : t.recit.apres(chemin.reponse)
+          : chemin.nature === 'echeance' || chemin.nature === 'message' || chemin.nature === 'condition'
             ? t.recit.apresEvenement(chemin.libelle)
             : t.recit.apresSecours}</legend>
       <span className="inline-flex rounded-full bg-feuille p-0.5 ring-1 ring-trait">
@@ -812,10 +927,6 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
   );
 };
 
-/** Le symbole posé sur le bord du rectangle, selon ce qui peut arriver au travail. */
-const BORD: Record<NatureDImprevu, GenreDeNoeud> = { delai: 'bordure-delai', echec: 'bordure-erreur', relance: 'bordure-relance', escalade: 'bordure-escalade', message: 'bordure-message' };
-const bordDe = (imprevu: Imprevu): GenreDeNoeud => (imprevu.nature === 'message' && imprevu.sansInterrompre ? 'bordure-message-a-cote' : BORD[imprevu.nature]);
-
 /** Les mots de chaque imprévu : ce qui arrive, ce qu'on fait alors. */
 const motsDeLImprevu = (nature: NatureDImprevu, t: Textes) =>
   ({
@@ -824,26 +935,46 @@ const motsDeLImprevu = (nature: NatureDImprevu, t: Textes) =>
     relance: { si: t.recit.siPasFini, etiquette: t.recit.relanceEtiquette, exemple: t.recit.relanceExemple, alors: t.recit.onRelance, invite: t.recit.commentRelancer, retirer: t.recit.retirerRelance },
     escalade: { si: t.recit.siRemonte, etiquette: t.recit.escaladeEtiquette, exemple: t.recit.escaladeExemple, alors: t.recit.onEscalade, invite: t.recit.quiTraite, retirer: t.recit.retirerEscalade },
     message: { si: t.recit.siMessage, etiquette: t.recit.messageEtiquette, exemple: t.recit.messageExemple, alors: t.recit.onLaisse, invite: t.recit.queFaitOnDuMessage, retirer: t.recit.retirerMessage },
+    condition: { si: t.recit.siCondition, etiquette: t.recit.conditionDuBordEtiquette, exemple: t.recit.attendQueExemple, alors: t.recit.onLaisse, invite: t.recit.queFaitOnAlors, retirer: t.recit.retirerCondition },
   })[nature];
+
+/** Les mots qui changent sous un sous-processus : ce n'est plus un travail qu'on laisse ou qu'on relance, mais toutes ses étapes. */
+const motsDuCadre = (nature: NatureDImprevu, t: Textes): Partial<ReturnType<typeof motsDeLImprevu>> =>
+  nature === 'echec' ? { si: t.recit.siLeSousProcessusEchoue, alors: t.recit.onArreteLeSousProcessus, retirer: t.recit.retirerEchecDuCadre }
+  : nature === 'delai' ? { si: t.recit.siLeCadreEstTropLong, alors: t.recit.onArreteLeSousProcessus, retirer: t.recit.retirerDelaiDuCadre }
+  : nature === 'relance' ? { si: t.recit.siLeCadreTraine, alors: t.recit.onRelanceLeCadre }
+  : nature === 'message' ? { etiquette: t.recit.messageDuCadreEtiquette, alors: t.recit.onArreteLeSousProcessus }
+  : nature === 'condition' ? { etiquette: t.recit.conditionDuCadreEtiquette, alors: t.recit.onArreteLeSousProcessus }
+  : {};
+
+/** Les mots qui changent sous un appel : ce n'est pas un travail qui échoue ou qui traîne, mais tout un autre processus. */
+const motsDeLAppel = (nature: NatureDImprevu, t: Textes): Partial<ReturnType<typeof motsDeLImprevu>> =>
+  nature === 'delai' ? { si: t.recit.siLAppeleEstTropLong, alors: t.recit.onArreteLeSousProcessus }
+  : nature === 'relance' ? { si: t.recit.siLAppeleTraine, alors: t.recit.onRelanceLAppele }
+  : nature === 'message' ? { etiquette: t.recit.messageDeLAppelEtiquette, alors: t.recit.onArreteLAppelePourLeMessage }
+  : { si: t.recit.siLAppeleEchoue, alors: t.recit.onArreteLAppele };
 
 /**
  * Un imprévu se raconte sous l'activité qu'il interrompt : ce qui arrive, ce qu'on fait à la place,
  * puis si l'on reprend la suite ou si le processus s'arrête là. Une relance n'interrompt rien :
  * on y dit ce qu'on fait en attendant, et elle s'achève d'elle-même, sans choix d'issue.
  * L'escalade d'un sous-processus non plus : on y dit qui traite le problème qui remonte, hors du cadre.
- * Un message qui arrive pendant le travail dit qui l'envoie, et s'il arrête le travail ou se traite à côté.
+ * Un message qui arrive pendant le travail dit qui l'envoie, et s'il arrête le travail ou se traite à côté ; une condition
+ * qui devient vraie aussi, sans personne pour l'envoyer.
  */
-const LImprevu = ({ etape, imprevu, ctx }: { etape: Extract<Etape, { type: 'activite' | 'sous-processus' }>; imprevu: Imprevu; ctx: Contexte }) => {
+const LImprevu = ({ etape, imprevu, ctx }: { etape: EtapeABords; imprevu: Imprevu; ctx: Contexte }) => {
   const { gestes, t } = ctx;
-  const duCadre = etape.type === 'sous-processus' && imprevu.nature === 'echec';
-  const mots = duCadre
-    ? { ...motsDeLImprevu('echec', t), si: t.recit.siLeSousProcessusEchoue, alors: t.recit.onArreteLeSousProcessus, retirer: t.recit.retirerEchecDuCadre }
-    : motsDeLImprevu(imprevu.nature, t);
-  const aCote = imprevu.nature === 'relance' || imprevu.nature === 'escalade' || (imprevu.nature === 'message' && imprevu.sansInterrompre === true);
+  const duCadre = etape.type === 'sous-processus';
+  const deLAppel = etape.type === 'appel';
+  const mots = { ...motsDeLImprevu(imprevu.nature, t), ...(duCadre ? motsDuCadre(imprevu.nature, t) : deLAppel ? motsDeLAppel(imprevu.nature, t) : {}) };
+  // Le temps qui passe : le délai et la relance sont le même mot, seul l'effet change. Si les deux sont prévus, chacun garde le sien.
+  const duTemps = imprevu.nature === 'delai' || imprevu.nature === 'relance';
+  const autreEffet = duTemps && !(etape.imprevus ?? []).some((i) => i !== imprevu && (i.nature === 'delai' || i.nature === 'relance'));
+  const aCote = !interrompt(imprevu);
   return (
     <li data-bloc data-chemin={imprevu.id} className={`${BRANCHE} ${CHAUD}`} data-imprevu={imprevu.nature}>
       <div className="flex min-w-0 items-start gap-1.5 px-1.5 text-[13px] text-encre-douce">
-        <Vignette genre={bordDe(imprevu)} taille={22} />
+        <Vignette genre={genreDuBord(imprevu)} taille={22} />
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
           <span>{mots.si}</span>
           <Blanc
@@ -855,10 +986,21 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: Extract<Etape, { type: 'acti
             className="text-encre"
             surChange={(libelle) => gestes.reformulerChemin(imprevu.id, { libelle })}
           />
-          <span>{imprevu.nature === 'message' && aCote ? t.recit.onTraiteACote : mots.alors}</span>
+          <span>{!aCote || !arreteOuPas(imprevu.nature) ? mots.alors : imprevu.nature === 'condition' ? (duCadre ? t.recit.onSEnOccupeACoteDuCadre : t.recit.onSEnOccupeACote) : duCadre ? t.recit.onTraiteACoteDuCadre : deLAppel ? t.recit.onTraiteACoteDeLAppel : t.recit.onTraiteACote}</span>
         </div>
         <Outil nom={mots.retirer} signe="x" surClic={() => gestes.retirerChemin(imprevu.id)} />
       </div>
+      {autreEffet && (
+        <div className="px-1.5">
+          <ChoixDeBorne
+            nom={`effet-${imprevu.id}`}
+            legende={duCadre ? t.recit.leSousProcessus : deLAppel ? t.recit.ceProcessus : t.recit.ceTravail}
+            actuelle={aCote ? 'continue' : 'arrete'}
+            choix={(['arrete', 'continue'] as const).map((valeur) => ({ valeur, genre: valeur === 'arrete' ? 'bordure-delai' : 'bordure-relance', texte: t.recit.effetDuTemps[valeur] }))}
+            surChoix={(valeur) => gestes.reformulerChemin(imprevu.id, { sansInterrompre: valeur === 'continue' })}
+          />
+        </div>
+      )}
       {imprevu.nature === 'relance' && (
         <div className="px-1.5">
           <ChoixDeBorne
@@ -870,12 +1012,12 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: Extract<Etape, { type: 'acti
           />
         </div>
       )}
-      {imprevu.nature === 'message' && (
+      {arreteOuPas(imprevu.nature) && (
         <div className="px-1.5">
-          <LePartenaire emis={false} valeur={imprevu.partenaire} t={t} surChange={(partenaire) => gestes.reformulerChemin(imprevu.id, { partenaire })} />
+          {imprevu.nature === 'message' && <LePartenaire emis={false} valeur={imprevu.partenaire} t={t} surChange={(partenaire) => gestes.reformulerChemin(imprevu.id, { partenaire })} />}
           <ChoixDeBorne
             nom={`interruption-${imprevu.id}`}
-            legende={t.recit.ceTravail}
+            legende={duCadre ? t.recit.leSousProcessus : deLAppel ? t.recit.ceProcessus : t.recit.ceTravail}
             actuelle={aCote ? 'continue' : 'arrete'}
             choix={(['arrete', 'continue'] as const).map((valeur) => ({ valeur, texte: t.recit.arretOuPas[valeur] }))}
             surChoix={(valeur) => gestes.reformulerChemin(imprevu.id, { sansInterrompre: valeur === 'continue' })}
@@ -889,10 +1031,12 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: Extract<Etape, { type: 'acti
           {imprevu.nature === 'escalade'
             ? t.recit.escaladeTraitee
             : imprevu.nature === 'message'
-              ? t.recit.messageTraite
+              ? duCadre ? t.recit.messageDuCadreTraite : deLAppel ? t.recit.messageDeLAppelTraite : t.recit.messageTraite
+            : imprevu.nature === 'condition'
+              ? duCadre ? t.recit.conditionDuCadreTraitee : t.recit.conditionTraitee
               : imprevu.repete
-                ? t.recit.relanceRepeteeFaite
-                : t.recit.relanceFaite}
+                ? duCadre ? t.recit.relanceRepeteeDuCadreFaite : deLAppel ? t.recit.relanceRepeteeDeLAppelFaite : t.recit.relanceRepeteeFaite
+                : duCadre ? t.recit.relanceDuCadreFaite : deLAppel ? t.recit.relanceDeLAppelFaite : t.recit.relanceFaite}
         </p>
       ) : (
         <Issue chemin={imprevu} ctx={ctx} />
@@ -905,17 +1049,19 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: Extract<Etape, { type: 'acti
  * « Pour chaque ligne de la commande, tous en même temps, puis on poursuit. » La phrase dit ce que
  * les trois barres du rectangle diront : sur quoi le travail est refait, et dans quel ordre.
  */
-const PourChaque = ({ etape, repetition, ctx }: { etape: Extract<Etape, { type: 'activite' }>; repetition: Repetition; ctx: Contexte }) => {
+const PourChaque = ({ etape, repetition, ctx }: { etape: Extract<Etape, { type: 'activite' | 'sous-processus' | 'appel' }>; repetition: Repetition; ctx: Contexte }) => {
   const { gestes, t } = ctx;
+  // Sur un sous-processus, la phrase précède ses étapes : ce sont elles toutes qu'on refait.
+  const duCadre = etape.type === 'sous-processus';
   return (
     <div data-pour-chaque className={`${SOUS} mt-2 flex min-w-0 items-start gap-1.5 rounded-2xl bg-accent-doux/70 px-3 py-2 text-[13px] text-encre-douce`}>
-      <Vignette genre="activite" repetition={repetition.mode} taille={22} />
+      <Vignette genre={etape.type === 'activite' ? 'activite' : genreDe(etape)} repetition={repetition.mode} taille={22} />
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
         <span>{t.recit.pourChaque}</span>
         <Blanc
           valeur={repetition.quoi}
           etiquette={t.recit.pourChaqueEtiquette}
-          exemple={t.recit.pourChaqueExemple}
+          exemple={etape.type === 'activite' ? t.recit.pourChaqueExemple : t.recit.pourChaqueExempleDuCadre}
           focus={ctx.nouvelle === `${etape.id}:pour-chaque`}
           fort
           className="text-encre"
@@ -930,45 +1076,51 @@ const PourChaque = ({ etape, repetition, ctx }: { etape: Extract<Etape, { type: 
           <option value="en-meme-temps">{t.recit.enMemeTempsTous}</option>
           <option value="a-la-suite">{t.recit.lUnApresLAutre}</option>
         </select>
-        <span>{t.recit.onPoursuitQuandTous}</span>
+        <span>{duCadre ? t.recit.onRefaitLeCadre : t.recit.onPoursuitQuandTous}</span>
       </div>
       <Outil nom={t.recit.retirerRepetition} signe="x" surClic={() => gestes.repeter(etape.id, null)} />
     </div>
   );
 };
 
-/** « On s'appuie sur le bon de commande. » Une ligne par document, sous l'activité, avec sa feuille. */
+/** « On s'appuie sur le bon de commande », « on consulte le fichier clients » : une ligne par pièce, sous l'activité, avec sa feuille ou son cylindre. */
 const LesDocuments = ({ documents, ctx }: { documents: readonly DocumentDEtape[]; ctx: Contexte }) => {
   const { gestes, t } = ctx;
   return (
     <ul data-documents className={`${SOUS} mt-2 grid min-w-0 gap-1`}>
-      {documents.map((doc) => (
-        <li key={doc.id} data-document={doc.id} className="flex min-w-0 items-start gap-1.5 rounded-2xl bg-feuille px-3 py-1.5 text-[13px] text-encre-douce ring-1 ring-trait">
-          <VignetteDeDocument taille={22} />
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
-            <select
-              aria-label={t.recit.documentSens}
-              value={doc.sens}
-              onChange={(e) => gestes.reformulerDocument(doc.id, { sens: e.target.value === 'produit' ? 'produit' : 'lu' })}
-              className="blanc cursor-pointer pr-1 text-encre"
-            >
-              <option value="lu">{t.recit.documentLu}</option>
-              <option value="produit">{t.recit.documentProduit}</option>
-            </select>
-            <Blanc
-              valeur={doc.nom}
-              etiquette={t.recit.documentEtiquette}
-              exemple={t.recit.documentExemple}
-              focus={ctx.nouvelle === doc.id}
-              liste="documents-connus"
-              fort
-              className="text-encre"
-              surChange={(nom) => gestes.reformulerDocument(doc.id, { nom })}
-            />
-          </div>
-          <Outil nom={t.recit.retirerDocument} signe="x" surClic={() => gestes.retirerDocument(doc.id)} />
-        </li>
-      ))}
+      {documents.map((doc) => {
+        const base = doc.nature === 'base';
+        const mots = base
+          ? { sens: t.recit.baseSens, lu: t.recit.baseLue, produit: t.recit.baseMiseAJour, etiquette: t.recit.baseEtiquette, exemple: t.recit.baseExemple, retirer: t.recit.retirerBase }
+          : { sens: t.recit.documentSens, lu: t.recit.documentLu, produit: t.recit.documentProduit, etiquette: t.recit.documentEtiquette, exemple: t.recit.documentExemple, retirer: t.recit.retirerDocument };
+        return (
+          <li key={doc.id} data-document={doc.id} className="flex min-w-0 items-start gap-1.5 rounded-2xl bg-feuille px-3 py-1.5 text-[13px] text-encre-douce ring-1 ring-trait">
+            {base ? <VignetteDeBase taille={22} /> : <VignetteDeDocument taille={22} />}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
+              <select
+                aria-label={mots.sens}
+                value={doc.sens}
+                onChange={(e) => gestes.reformulerDocument(doc.id, { sens: e.target.value === 'produit' ? 'produit' : 'lu' })}
+                className="blanc cursor-pointer pr-1 text-encre"
+              >
+                <option value="lu">{mots.lu}</option>
+                <option value="produit">{mots.produit}</option>
+              </select>
+              <Blanc
+                valeur={doc.nom}
+                etiquette={mots.etiquette}
+                exemple={mots.exemple}
+                focus={ctx.nouvelle === doc.id}
+                liste={base ? 'bases-connues' : 'documents-connus'}
+                fort
+                className="text-encre"
+                surChange={(nom) => gestes.reformulerDocument(doc.id, { nom })}
+              />
+            </div>
+            <Outil nom={mots.retirer} signe="x" surClic={() => gestes.retirerDocument(doc.id)} />
+          </li>
+        );
+      })}
     </ul>
   );
 };
@@ -998,100 +1150,347 @@ const LesNotes = ({ notes, ctx }: { notes: readonly NoteDEtape[]; ctx: Contexte 
   );
 };
 
-/** « Une précision ? » : toute étape peut porter des notes ; la question reste toujours posée. */
-const BoutonDeNote = ({ etapeId, ctx }: { etapeId: Id; ctx: Contexte }) => (
-  <button
-    type="button"
-    title={ctx.t.recit.noteAide}
-    onClick={() => ctx.gestes.ajouterNote(etapeId)}
-    className="inline-flex items-center gap-1.5 rounded-full bg-feuille py-1 pr-3 pl-1.5 text-[12.5px] font-medium text-encre-douce ring-1 ring-trait transition-colors hover:text-encre hover:ring-encre/30"
-  >
-    <VignetteDeNote taille={18} />
-    {ctx.t.recit.noteQuestion}
-  </button>
-);
+/** Une pastille sous l'étape : une des questions, ou un des mots qui la précisent. */
+const PASTILLE = 'inline-flex items-center gap-1.5 rounded-full bg-feuille py-1 pr-3 pl-1.5 text-[12.5px] font-medium ring-1 ring-trait transition-colors';
+const TEINTES = {
+  accent: 'text-accent hover:bg-accent-doux hover:ring-accent/40',
+  chaud: 'text-chaud hover:bg-chaud-doux hover:ring-chaud/40',
+  douce: 'text-encre-douce hover:text-encre hover:ring-encre/30',
+} as const;
 
-/** Les questions qui enrichissent une activité : pour chaque élément d'une liste, trop de temps, une relance, un échec. Chacune disparaît une fois qu'on y a répondu. */
-const QuestionsDImprevu = ({ etape, ctx }: { etape: Extract<Etape, { type: 'activite' }>; ctx: Contexte }) => {
+/** Un mot qui précise une question : il pose aussitôt ce qu'il dit, et le schéma le dessine. */
+interface MotDeQuestion {
+  readonly cle: string;
+  readonly texte: string;
+  readonly aide: string;
+  readonly symbole: ReactNode;
+  readonly poser: () => void;
+}
+
+/** Une question sous l'étape : elle ouvre ses mots, ou, quand elle n'en a qu'un, le pose directement. */
+interface Question {
+  readonly cle: 'et-si' | 'pour-chaque' | 'avec-quoi';
+  readonly texte: string;
+  readonly aide: string;
+  readonly teinte: keyof typeof TEINTES;
+  readonly symbole: ReactNode;
+  readonly mots: readonly MotDeQuestion[];
+  /** L'invite au-dessus des mots. Absente : la question n'a qu'une suite, et la pose sans rien demander. */
+  readonly invite?: string;
+}
+
+/**
+ * Les questions d'une étape, trois au plus, toujours dans le même ordre. Un symbole de plus est un mot de plus dans l'une
+ * d'elles, jamais un bouton de plus sous l'étape : `budget-de-choix.test.tsx` tient ce budget.
+ */
+const questionsDe = (etape: Etape, ctx: Contexte): Question[] => {
   const { gestes, t } = ctx;
-  const prevues = new Set((etape.imprevus ?? []).map((i) => i.nature));
-  const questions: readonly { nature: NatureDImprevu; texte: string; aide: string }[] = [
-    { nature: 'delai', texte: t.recit.imprevuDelai, aide: t.recit.imprevuDelaiAide },
-    { nature: 'relance', texte: t.recit.imprevuRelance, aide: t.recit.imprevuRelanceAide },
-    { nature: 'echec', texte: t.recit.imprevuEchec, aide: t.recit.imprevuEchecAide },
-    { nature: 'message', texte: t.recit.imprevuMessage, aide: t.recit.imprevuMessageAide },
-  ];
-  const restantes = questions.filter((q) => !prevues.has(q.nature));
-  const question = 'inline-flex items-center gap-1.5 rounded-full bg-feuille py-1 pr-3 pl-1.5 text-[12.5px] font-medium ring-1 ring-trait transition-colors';
+  const questions: Question[] = [];
+  const duCadre = etape.type === 'sous-processus';
+  if (aDesBords(etape)) {
+    const prevues = new Set((etape.imprevus ?? []).map((i) => i.nature));
+    // Le temps qui passe arrête le travail ou le laisse continuer : un seul mot, l'effet se choisit ensuite. Le mot reste
+    // tant qu'un des deux manque, et pose celui-là.
+    const duTemps: NatureDImprevu = prevues.has('delai') ? 'relance' : 'delai';
+    const natures: readonly { nature: NatureDImprevu; texte: string; aide: string }[] = [
+      { nature: duTemps, texte: t.recit.leTempsPasse, aide: duCadre ? t.recit.leTempsPasseAideDuCadre : etape.type === 'appel' ? t.recit.leTempsPasseAideDeLAppel : t.recit.leTempsPasseAide },
+      { nature: 'echec', texte: t.recit.caEchoue, aide: duCadre ? t.recit.imprevuEchecDuCadreAide : etape.type === 'appel' ? t.recit.imprevuEchecDeLAppelAide : t.recit.imprevuEchecAide },
+      { nature: 'message', texte: t.recit.unMessageArrive, aide: duCadre ? t.recit.imprevuMessageDuCadreAide : etape.type === 'appel' ? t.recit.imprevuMessageDeLAppelAide : t.recit.imprevuMessageAide },
+      { nature: 'condition', texte: t.recit.uneConditionDevientVraie, aide: duCadre ? t.recit.imprevuConditionDuCadreAide : t.recit.imprevuConditionAide },
+      ...(duCadre ? [{ nature: 'escalade', texte: t.recit.unProblemeRemonte, aide: t.recit.imprevuEscaladeAide } as const] : []),
+    ];
+    const mots = natures
+      .filter((n) => accepteLImprevu(etape, n.nature) && !prevues.has(n.nature))
+      .map(({ nature, texte, aide }) => ({ cle: nature, texte, aide, symbole: <Vignette genre={genreDuBord({ nature })} taille={18} />, poser: () => gestes.ajouterImprevu(etape.id, nature) }));
+    if (mots.length)
+      questions.push({ cle: 'et-si', texte: t.recit.etSi, aide: t.recit.etSiAide, teinte: 'chaud', symbole: <Vignette genre="bordure-delai" taille={18} />, invite: duCadre ? t.recit.pendantCesEtapes : etape.type === 'appel' ? t.recit.pendantLAppele : t.recit.pendantCeTravail, mots });
+  }
+  if ((etape.type === 'activite' || duCadre || etape.type === 'appel') && !etape.repetition) {
+    const aide = duCadre ? t.recit.pourChaqueAideDuCadre : etape.type === 'appel' ? t.recit.pourChaqueAideDeLAppel : t.recit.pourChaqueAide;
+    const symbole = <Vignette genre={etape.type === 'activite' ? 'activite' : genreDe(etape)} repetition="en-meme-temps" taille={18} />;
+    const poser = () => gestes.repeter(etape.id, { quoi: '', mode: 'en-meme-temps' });
+    questions.push({ cle: 'pour-chaque', texte: t.recit.pourChaqueQuestion, aide, teinte: 'accent', symbole, mots: [{ cle: 'liste', texte: t.recit.pourChaqueQuestion, aide, symbole, poser }] });
+  }
+  // Une étape peut porter plusieurs documents et plusieurs notes : cette question reste toujours posée.
+  const note: MotDeQuestion = { cle: 'note', texte: t.recit.unePrecision, aide: t.recit.noteAide, symbole: <VignetteDeNote taille={18} />, poser: () => gestes.ajouterNote(etape.id) };
+  if (etape.type === 'activite')
+    questions.push({
+      cle: 'avec-quoi',
+      texte: t.recit.avecQuoi,
+      aide: t.recit.avecQuoiAide,
+      teinte: 'douce',
+      symbole: <VignetteDeDocument taille={18} />,
+      invite: t.recit.onYJoint,
+      mots: [
+        ...(['lu', 'produit'] as const).map((sens) => ({
+          cle: sens,
+          texte: sens === 'lu' ? t.recit.unDocumentLu : t.recit.unDocumentProduit,
+          aide: t.recit.documentAide,
+          symbole: <VignetteDeDocument taille={18} />,
+          poser: () => gestes.ajouterDocument(etape.id, sens),
+        })),
+        // Un seul mot pour la base : la ligne posée demande ensuite si on la consulte ou si on la met à jour.
+        { cle: 'base', texte: t.recit.uneBase, aide: t.recit.baseAide, symbole: <VignetteDeBase taille={18} />, poser: () => gestes.ajouterBase(etape.id, 'lu') },
+        note,
+      ],
+    });
+  else questions.push({ cle: 'avec-quoi', texte: t.recit.noteQuestion, aide: t.recit.noteAide, teinte: 'douce', symbole: note.symbole, mots: [note] });
+  return questions;
+};
+
+/** Une chose à dire sous une étape : sa question, et le mot qui la dit. */
+const SOUS_L_ETAPE: Readonly<Record<SousLEtape, { question: Question['cle']; mot: keyof Pick<Textes['recit'], 'leTempsPasse' | 'caEchoue' | 'unMessageArrive' | 'uneConditionDevientVraie' | 'unProblemeRemonte' | 'unDocumentLu' | 'unDocumentProduit' | 'uneBase' | 'unePrecision'> | null; cle: string }>> = {
+  temps: { question: 'et-si', mot: 'leTempsPasse', cle: 'delai' },
+  relance: { question: 'et-si', mot: 'leTempsPasse', cle: 'relance' },
+  echec: { question: 'et-si', mot: 'caEchoue', cle: 'echec' },
+  message: { question: 'et-si', mot: 'unMessageArrive', cle: 'message' },
+  condition: { question: 'et-si', mot: 'uneConditionDevientVraie', cle: 'condition' },
+  escalade: { question: 'et-si', mot: 'unProblemeRemonte', cle: 'escalade' },
+  liste: { question: 'pour-chaque', mot: null, cle: 'liste' },
+  lu: { question: 'avec-quoi', mot: 'unDocumentLu', cle: 'lu' },
+  produit: { question: 'avec-quoi', mot: 'unDocumentProduit', cle: 'produit' },
+  base: { question: 'avec-quoi', mot: 'uneBase', cle: 'base' },
+  'base-mise-a-jour': { question: 'avec-quoi', mot: 'uneBase', cle: 'base' },
+  note: { question: 'avec-quoi', mot: 'unePrecision', cle: 'note' },
+};
+
+/**
+ * Ce que des mots libres évoquent, prêt à montrer. Une étape se pose à la suite ; un imprévu, une répétition ou un
+ * document se pose sous l'étape d'avant, nommée ; ce qui ne se pose pas d'ici dit où il se raconte.
+ */
+const trouver = (texte: string, { avant, ctx, surChoix, surPose }: { avant: Etape | undefined; ctx: Contexte; surChoix: (geste: Geste, mot: Mot) => void; surPose: () => void }): Trouvaille[] => {
+  const { t, gestes } = ctx;
+  const mots = t.recit.recherche;
+  const dedans = ctx.chez !== undefined;
+  return chercherUnGeste(texte, t.langue === 'en' ? 'en' : 'fr').flatMap((p): Trouvaille[] => {
+    if (p.sorte === 'ailleurs') {
+      const genre = ({ debut: 'debut', calendrier: 'debut-echeance', seuil: 'debut-condition', fin: 'fin' } as const)[p.ou as 'debut'];
+      return [{ cle: p.ou, symbole: genre ? <Vignette genre={genre} taille={28} /> : <VignetteParDefaut taille={28} />, titre: mots.ailleurs[p.ou] }];
+    }
+    if (p.sorte === 'etape') {
+      const symbole = <Vignette genre={GENRE_DU_MOT[p.mot]} taille={28} boucle={p.mot === 'reprise'} />;
+      // Seul le bord d'un sous-processus rattrape une escalade ; et l'on n'ouvre pas un sous-processus dans un autre.
+      if (p.mot === 'escalade' && !dedans) return [{ cle: p.mot, symbole, titre: mots.escaladeHorsDuCadre }];
+      if (p.mot === 'sur-place' && dedans) return [];
+      const titre = dedans && p.geste === 'regrouper' ? t.recit.gesteReutiliser[0]! : mots.geste(t.recit.gestes[p.geste][0]!, t.recit.mots[p.mot]);
+      return [{ cle: p.mot, symbole, titre, poser: () => surChoix(p.geste, p.mot) }];
+    }
+    const { question, mot, cle } = SOUS_L_ETAPE[p.quoi];
+    const intitule = question === 'et-si' ? t.recit.etSi : question === 'pour-chaque' ? t.recit.pourChaqueQuestion : t.recit.avecQuoi;
+    const dite = p.quoi === 'relance' ? mots.relance : p.quoi === 'base-mise-a-jour' ? mots.baseMiseAJour : mot ? t.recit[mot] : null;
+    const titre = dite ? mots.question(intitule, dite) : intitule;
+    const possible = avant && questionsDe(avant, ctx).find((q) => q.cle === question)?.mots.find((m) => m.cle === cle);
+    // « On relance » se pose directement, sans passer par le délai qui arrête, si l'étape n'en a pas déjà une.
+    const relancer =
+      p.quoi === 'relance' && avant && aDesBords(avant) && !avant.imprevus?.some((i) => i.nature === 'relance')
+        ? () => gestes.ajouterImprevu(avant.id, 'relance')
+        : undefined;
+    // « On met à jour le stock » se pose dans le bon sens, sans passer par « on consulte ».
+    const mettreAJour = p.quoi === 'base-mise-a-jour' && avant?.type === 'activite' ? () => gestes.ajouterBase(avant.id, 'produit') : undefined;
+    const poser = relancer ?? mettreAJour ?? possible?.poser;
+    const symbole =
+      question === 'et-si' ? (
+        <Vignette genre={genreDuBord({ nature: cle as NatureDImprevu })} taille={28} />
+      ) : question === 'pour-chaque' ? (
+        <Vignette genre="activite" repetition="en-meme-temps" taille={28} />
+      ) : p.quoi === 'note' ? (
+        <VignetteDeNote taille={28} />
+      ) : p.quoi === 'base' || p.quoi === 'base-mise-a-jour' ? (
+        <VignetteDeBase taille={28} />
+      ) : (
+        <VignetteDeDocument taille={28} />
+      );
+    if (!avant || !poser) return [{ cle: `sous-${p.quoi}`, symbole, titre, lieu: mots.sousLEtape }];
+    const nom = 'libelle' in avant ? avant.libelle.trim() : '';
+    return [
+      {
+        cle: `sous-${p.quoi}`,
+        symbole,
+        titre,
+        lieu: nom ? mots.sous(nom) : mots.sousLaPrecedente,
+        poser: () => {
+          surPose();
+          poser();
+          ctx.surChoix(avant.id);
+        },
+      },
+    ];
+  });
+};
+
+/** Les questions sous l'étape choisie, et les mots de celle qu'on a ouverte. Échap la referme. */
+const Questions = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
+  const [ouverte, ouvrir] = useState<Question['cle'] | null>(null);
+  const rangee = useRef<HTMLDivElement>(null);
+  const questions = questionsDe(etape, ctx);
+  const choisie = questions.find((q) => q.cle === ouverte && q.invite !== undefined);
   return (
-    <div className="mb-2 flex flex-wrap gap-1.5">
-      {!etape.repetition && (
-        <button
-          type="button"
-          title={t.recit.pourChaqueAide}
-          onClick={() => gestes.repeter(etape.id, { quoi: '', mode: 'en-meme-temps' })}
-          className={`${question} text-accent hover:bg-accent-doux hover:ring-accent/40`}
-        >
-          <Vignette genre="activite" repetition="en-meme-temps" taille={18} />
-          {t.recit.pourChaqueQuestion}
-        </button>
+    <div
+      ref={rangee}
+      data-questions
+      className="mb-2"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !choisie) return;
+        e.stopPropagation();
+        rangee.current?.querySelector<HTMLElement>('[aria-expanded="true"]')?.focus();
+        ouvrir(null);
+      }}
+    >
+      <div className="flex flex-wrap gap-1.5">
+        {questions.map((q) => (
+          <button
+            key={q.cle}
+            type="button"
+            data-question={q.cle}
+            title={q.aide}
+            {...(q.invite === undefined ? {} : { 'aria-expanded': q === choisie })}
+            onClick={() => (q.invite === undefined ? (ouvrir(null), q.mots[0]?.poser()) : ouvrir(q === choisie ? null : q.cle))}
+            className={`${PASTILLE} ${TEINTES[q.teinte]} ${q === choisie ? 'ring-2 ring-current' : ''}`}
+          >
+            {q.symbole}
+            {q.texte}
+          </button>
+        ))}
+      </div>
+      {choisie && (
+        <div role="group" aria-label={choisie.texte} data-mots className={`apparait mt-1.5 rounded-2xl px-2.5 py-2 ${choisie.teinte === 'chaud' ? 'bg-chaud-doux' : 'bg-creux'}`}>
+          <p className="mb-1.5 text-[12.5px] text-encre-douce">{choisie.invite}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {choisie.mots.map((mot) => (
+              <button
+                key={mot.cle}
+                type="button"
+                title={mot.aide}
+                onClick={() => {
+                  ouvrir(null);
+                  mot.poser();
+                }}
+                className={`${PASTILLE} ${TEINTES[choisie.teinte]}`}
+              >
+                {mot.symbole}
+                {mot.texte}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
-      {restantes.map((q) => (
-        <button
-          key={q.nature}
-          type="button"
-          title={q.aide}
-          onClick={() => gestes.ajouterImprevu(etape.id, q.nature)}
-          className={`${question} text-chaud hover:bg-chaud-doux hover:ring-chaud/40`}
-        >
-          <Vignette genre={BORD[q.nature]} taille={18} />
-          {q.texte}
-        </button>
-      ))}
-      {/* Une activité peut lire ou laisser plusieurs documents : ces deux questions restent toujours posées. */}
-      {(['lu', 'produit'] as const).map((sens) => (
-        <button
-          key={sens}
-          type="button"
-          title={t.recit.documentAide}
-          onClick={() => gestes.ajouterDocument(etape.id, sens)}
-          className={`${question} text-encre-douce hover:bg-feuille hover:text-encre hover:ring-encre/30`}
-        >
-          <VignetteDeDocument taille={18} />
-          {sens === 'lu' ? t.recit.documentLuQuestion : t.recit.documentProduitQuestion}
-        </button>
-      ))}
-      <BoutonDeNote etapeId={etape.id} ctx={ctx} />
     </div>
   );
 };
 
+/** Ce qu'on perdrait, dit en clair, une ligne par perte. */
+const direLaPerte = (perte: Perte, t: Textes): string => {
+  const mots = t.recit.pertes;
+  switch (perte.quoi) {
+    case 'texte':
+      return mots.texte(perte.texte);
+    case 'entrees':
+      return mots.entrees(perte.textes);
+    case 'repetition':
+      return mots.repetition(perte.texte);
+    case 'partenaire':
+      return mots.partenaire(perte.texte);
+    case 'appel':
+      return mots.appel;
+    case 'couloirs':
+      return mots.couloirs(perte.noms, perte.vers);
+    default:
+      return mots[perte.quoi](perte.nombre);
+  }
+};
+
+/** Des identifiants pour un essai qu'on ne garde pas : distincts, sinon le récit essayé paraîtrait mal formé. */
+const identifiantsDEssai = () => {
+  let n = 0;
+  return (prefixe: string): string => `essai-${prefixe}-${++n}`;
+};
+
 /**
- * Sous un sous-processus choisi : ce qu'on fait quand une de ses étapes fait remonter un problème,
- * et ce qu'on fait quand il échoue. Chaque question disparaît une fois prévue.
+ * « Changer en… » : les six mêmes gestes, pour l'étape déjà racontée. Si rien ne se perd, le changement se fait aussitôt ;
+ * sinon l'on dit d'abord ce qui serait retiré, et la personne tranche.
  */
-const QuestionsDuCadre = ({ etape, ctx }: { etape: Extract<Etape, { type: 'sous-processus' }>; ctx: Contexte }) => {
+const ChangerEn = ({ etape, ctx, acteurDAvant, fermer }: { etape: Etape; ctx: Contexte; acteurDAvant: string; fermer: () => void }) => {
   const { gestes, t } = ctx;
-  const prevues = new Set((etape.imprevus ?? []).map((i) => i.nature));
-  const questions = [
-    { nature: 'escalade' as const, texte: t.recit.imprevuEscalade, aide: t.recit.imprevuEscaladeAide },
-    { nature: 'echec' as const, texte: t.recit.imprevuEchec, aide: t.recit.imprevuEchecDuCadreAide },
-  ].filter((q) => !prevues.has(q.nature));
-  if (!questions.length) return null;
+  const [aValider, demander] = useState<{ geste: Geste; pertes: readonly Perte[] } | null>(null);
+  // La question remplace le menu : le focus la suit, pour qu'on la lise avant de trancher.
+  const question = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (aValider) question.current?.focus();
+  }, [aValider]);
+  const dedans = ctx.chez !== undefined;
+  const actuel = gesteDe(etape);
+  const essais = new Map(GESTES.filter((g) => g !== actuel).map((g) => [g, changerDeGeste(ctx.processus, etape.id, creerParGeste(g, identifiantsDEssai(), acteurDAvant, dedans))]));
+  const changer = (geste: Geste) => {
+    fermer();
+    gestes.changerDeGeste(etape.id, geste, acteurDAvant, dedans);
+  };
+  const empechements: Partial<Record<Geste, string>> = { [actuel]: t.recit.gesteActuel };
+  for (const [g, essai] of essais) if (!essai.ok) empechements[g] = t.recit.gesteImpossible;
+  if (aValider) {
+    const titre = t.recit.changerTitre((dedans && aValider.geste === 'regrouper' ? t.recit.gesteReutiliser : t.recit.gestes[aValider.geste])[0] ?? '');
+    return (
+      <div role="group" aria-label={titre} tabIndex={-1} ref={question} data-pertes className="apparait mt-2 rounded-2xl bg-chaud-doux px-3 py-2.5 text-[13px] text-encre outline-none">
+        <p className="font-medium">{titre}</p>
+        <ul className="my-1.5 list-disc pl-4">
+          {aValider.pertes.map((perte, i) => (
+            <li key={i}>{direLaPerte(perte, t)}</li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => changer(aValider.geste)} className="rounded-full bg-feuille px-3 py-1 text-[12.5px] font-medium text-chaud ring-1 ring-chaud/50 hover:ring-chaud">
+            {t.recit.changerQuandMeme}
+          </button>
+          <button type="button" onClick={fermer} className="rounded-full bg-feuille px-3 py-1 text-[12.5px] font-medium text-encre ring-1 ring-trait hover:ring-encre/40">
+            {t.recit.garderLEtape}
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="mb-2 flex flex-wrap gap-1.5">
-      {questions.map((q) => (
-        <button
-          key={q.nature}
-          type="button"
-          title={q.aide}
-          onClick={() => gestes.ajouterImprevu(etape.id, q.nature)}
-          className="inline-flex items-center gap-1.5 rounded-full bg-feuille py-1 pr-3 pl-1.5 text-[12.5px] font-medium text-chaud ring-1 ring-trait transition-colors hover:bg-chaud-doux hover:ring-chaud/40"
-        >
-          <Vignette genre={BORD[q.nature]} taille={18} />
-          {q.texte}
-        </button>
-      ))}
+    <Menu
+      nom={t.recit.changerEn}
+      dedans={dedans}
+      empechements={empechements}
+      surChoix={(geste) => {
+        const essai = essais.get(geste);
+        if (!essai?.ok) return;
+        if (essai.valeur.pertes.length) demander({ geste, pertes: essai.valeur.pertes });
+        else changer(geste);
+      }}
+    />
+  );
+};
+
+/**
+ * Le mot qui précise le geste : « on attend » une date, une réponse, ou le premier qui arrive. L'étape est déjà posée
+ * avec le plus courant, et le mot se lit juste sous la phrase, avant les chemins et les conseils ; on ne touche au mot que s'il ne convient pas, et le symbole suit. Un mot qui effacerait ce qui
+ * est raconté reste grisé, et l'on dit pourquoi. Un geste qui n'a qu'un mot ne demande rien.
+ */
+const LeMot = ({ etape, ctx, acteurDAvant }: { etape: Etape; ctx: Contexte; acteurDAvant: string }) => {
+  const { gestes, t } = ctx;
+  const geste = gesteDe(etape);
+  const actuel = motDe(etape);
+  const dedans = ctx.chez !== undefined;
+  // Seul le bord d'un sous-processus rattrape une escalade ; et l'on n'ouvre pas un sous-processus dans un autre.
+  const mots = MOTS_DU_GESTE[geste].filter((mot) => mot === actuel || (mot === 'escalade' ? dedans : mot === 'sur-place' ? !dedans : true));
+  if (mots.length < 2) return null;
+  const choix = mots.map((mot) => ({ valeur: mot, genre: GENRE_DU_MOT[mot], texte: t.recit.mots[mot], empeche: !peutSeDire(etape, mot) }));
+  return (
+    <div data-mot={geste} className="mt-1 mb-1.5">
+      <ChoixDeBorne
+        nom={`mot-${etape.id}`}
+        legende={t.recit.motQuestion[geste]}
+        actuelle={actuel}
+        choix={choix}
+        surChoix={(mot, champ) => {
+          // À la souris, on écrit aussitôt la suite ; au clavier, le focus reste sur les mots, qu'on parcourt aux flèches.
+          const ligne = parLeClavier(champ) ? null : champ.closest('[data-etape]');
+          gestes.changerDeMot(etape.id, mot, acteurDAvant);
+          if (ligne) requestAnimationFrame(() => ligne.querySelector<HTMLElement>('[data-phrase] textarea, [data-phrase] select')?.focus());
+        }}
+      />
+      {choix.some((c) => c.empeche) && <p className="mt-1 text-[12px] text-encre-douce">{t.recit.motEmpeche}</p>}
     </div>
   );
 };
@@ -1106,9 +1505,15 @@ const allerALEtape = (depuis: HTMLElement, sens: 1 | -1): void => {
   cible?.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
 };
 
-const Ligne = ({ etape, rang, total, conteneur, ctx }: { etape: Etape; rang: number; total: number; conteneur: Id | 'racine'; ctx: Contexte }) => {
+const Ligne = ({ etape, rang, total, conteneur, ctx, acteurDAvant }: { etape: Etape; rang: number; total: number; conteneur: Id | 'racine'; ctx: Contexte; acteurDAvant: string }) => {
   const { gestes, t } = ctx;
   const choisie = ctx.choisie === etape.id;
+  const [change, changer] = useState(false);
+  const outilChanger = useRef<HTMLDivElement>(null);
+  const fermerLeChangement = () => {
+    changer(false);
+    outilChanger.current?.querySelector<HTMLElement>('[data-changer]')?.focus();
+  };
   const chemins: readonly Chemin[] = etape.type === 'decision' || etape.type === 'parallele' || etape.type === 'inclusive' || etape.type === 'course' ? etape.chemins : [];
   const conseils = ctx.conseils.get(etape.id) ?? [];
   // Survoler un acteur dans l'en-tête voile ses étapes de sa couleur ; un « en même temps » n'a pas d'acteur.
@@ -1144,50 +1549,49 @@ const Ligne = ({ etape, rang, total, conteneur, ctx }: { etape: Etape; rang: num
         className={`${GRILLE} items-start`}
       >
         <div className="grid justify-center">
-          {etape.type === 'activite' ? (
-            // Le symbole d'une activité est aussi son interrupteur : à la main, ou automatiquement par un logiciel.
-            <button
-              type="button"
-              role="switch"
-              aria-checked={etape.executant === 'logiciel'}
-              aria-label={t.recit.executant}
-              title={etape.executant === 'logiciel' ? t.recit.versPersonne : t.recit.versLogiciel}
-              onClick={(e) => {
-                e.stopPropagation();
-                ctx.gestes.reformuler(etape.id, { executant: etape.executant === 'logiciel' ? 'personne' : 'logiciel' });
-              }}
-              className="rounded-md transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <Vignette genre={genreDe(etape)} taille={32} choisi={choisie} repetition={etape.repetition?.mode} />
-            </button>
-          ) : (
-            <Vignette genre={genreDe(etape)} taille={32} choisi={choisie} boucle={etape.type === 'reprise'} />
-          )}
+          <Vignette genre={genreDe(etape)} taille={32} choisi={choisie} boucle={etape.type === 'reprise'} repetition={etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel' ? etape.repetition?.mode : undefined} />
         </div>
         <div className="flex min-w-0 gap-1">
           <div className="min-w-0 flex-1">
-            <Phrase etape={etape} ctx={ctx} />
+            <div data-phrase>
+              <Phrase etape={etape} ctx={ctx} />
+            </div>
+            {choisie && change && (
+              <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), fermerLeChangement())}>
+                <ChangerEn etape={etape} ctx={ctx} acteurDAvant={acteurDAvant} fermer={fermerLeChangement} />
+              </div>
+            )}
+            {choisie && !change && <LeMot etape={etape} ctx={ctx} acteurDAvant={acteurDAvant} />}
             {conseils.length > 0 && (
               <div className="mt-0.5">
                 {conseils.map((c) => (
-                  <Conseil key={c.regle} conseil={c} deplie={choisie} />
+                  <Conseil key={`${c.regle}:${c.objet}`} conseil={c} deplie={choisie} surEcarter={ctx.surEcarter} />
                 ))}
               </div>
             )}
           </div>
-          <div className={`-mt-0.5 flex shrink-0 self-start transition-opacity ${choisie ? 'opacity-100' : 'opacity-0 group-focus-within/ligne:opacity-100 group-hover/ligne:opacity-100'}`}>
+          <div ref={outilChanger} className={`-mt-0.5 flex shrink-0 self-start transition-opacity ${choisie ? 'opacity-100' : 'opacity-0 group-focus-within/ligne:opacity-100 group-hover/ligne:opacity-100'}`}>
             <Outil nom={t.recit.monter} signe="arrow-up" inactif={rang === 0} surClic={() => gestes.deplacer(etape.id, -1)} />
             <Outil nom={t.recit.descendre} signe="arrow-down" inactif={rang === total - 1} surClic={() => gestes.deplacer(etape.id, 1)} />
+            <Outil
+              nom={t.recit.changerEn}
+              signe="replace"
+              ouvert={change && choisie}
+              surClic={() => {
+                changer(!(change && choisie));
+                ctx.surChoix(etape.id);
+              }}
+            />
             <Outil nom={t.recit.supprimerEtape} signe="x" surClic={() => gestes.retirer(etape.id)} />
           </div>
         </div>
       </div>
       {etape.type === 'reprise' && <LaReprise etape={etape} ctx={ctx} />}
+      {(etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel') && etape.repetition && <PourChaque etape={etape} repetition={etape.repetition} ctx={ctx} />}
       {etape.type === 'sous-processus' && <LeSousProcessus etape={etape} ctx={ctx} />}
-      {etape.type === 'activite' && etape.repetition && <PourChaque etape={etape} repetition={etape.repetition} ctx={ctx} />}
       {etape.type === 'activite' && etape.documents && <LesDocuments documents={etape.documents} ctx={ctx} />}
       {etape.notes && <LesNotes notes={etape.notes} ctx={ctx} />}
-      {(etape.type === 'activite' || etape.type === 'sous-processus') && (etape.imprevus ?? []).length > 0 && (
+      {aDesBords(etape) && (etape.imprevus ?? []).length > 0 && (
         <ul className={`${SOUS} mt-2 grid min-w-0 gap-2`}>
           {(etape.imprevus ?? []).map((imprevu) => (
             <LImprevu key={imprevu.id} etape={etape} imprevu={imprevu} ctx={ctx} />
@@ -1213,14 +1617,8 @@ const Ligne = ({ etape, rang, total, conteneur, ctx }: { etape: Etape; rang: num
       )}
       {choisie && (
         <div className={`${SOUS} mt-2.5`} onClick={(e) => e.stopPropagation()}>
-          {etape.type === 'activite' && <QuestionsDImprevu etape={etape} ctx={ctx} />}
-          {etape.type !== 'activite' && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              <BoutonDeNote etapeId={etape.id} ctx={ctx} />
-            </div>
-          )}
-          {etape.type === 'sous-processus' && <QuestionsDuCadre etape={etape} ctx={ctx} />}
-          <Ensuite invite={t.recit.insererApres} dedans={ctx.chez !== undefined} surChoix={(sorte) => gestes.inserer(conteneur, rang + 1, sorte, acteurDe(etape))} />
+          <Questions etape={etape} ctx={ctx} />
+          <Ensuite invite={t.recit.insererApres} avant={etape} ctx={ctx} surChoix={(geste, mot) => gestes.inserer(conteneur, rang + 1, geste, acteurDe(etape), ctx.chez !== undefined, mot)} />
         </div>
       )}
     </li>
@@ -1248,10 +1646,10 @@ const Liste = ({
   <ol className="fil mt-1 grid min-w-0">
     {avant}
     {etapes.map((etape, i) => (
-      <Ligne key={etape.id} etape={etape} rang={i} total={etapes.length} conteneur={conteneur} ctx={ctx} />
+      <Ligne key={etape.id} etape={etape} rang={i} total={etapes.length} conteneur={conteneur} ctx={ctx} acteurDAvant={acteurDe(etapes[i - 1]) || heritage} />
     ))}
     <li style={perle(8, 28)} className="py-2 pr-1.5 pl-1.5">
-      <Ensuite auBoutDuFil invite={invite} dedans={ctx.chez !== undefined} surChoix={(sorte) => ctx.gestes.inserer(conteneur, etapes.length, sorte, acteurDe(etapes.at(-1)) || heritage)} />
+      <Ensuite auBoutDuFil invite={invite} avant={etapes.at(-1)} ctx={ctx} surChoix={(geste, mot) => ctx.gestes.inserer(conteneur, etapes.length, geste, acteurDe(etapes.at(-1)) || heritage, ctx.chez !== undefined, mot)} />
     </li>
     {apres}
   </ol>
@@ -1264,8 +1662,8 @@ const Liste = ({
 /** Les identifiants que le graphe de flux donne à ses deux cercles. */
 const NOEUD_DE_LA_BORNE = { declencheur: 'debut', resultat: 'fin' } as const;
 
-/** Le cercle de début selon ce qui le déclenche : trait fin seul, horloge, ou enveloppe. */
-const GENRE_DU_DEBUT = { aucune: 'debut', echeance: 'debut-echeance', message: 'debut-message' } as const;
+/** Le cercle de début selon ce qui le déclenche : trait fin seul, horloge, enveloppe, ou feuille lignée. */
+const GENRE_DU_DEBUT = { aucune: 'debut', echeance: 'debut-echeance', message: 'debut-message', condition: 'debut-condition' } as const;
 
 /** La fin du récit selon ce qu'elle fait en s'arrêtant : rien de plus, ou envoyer un message. */
 const GENRE_DE_LA_FIN = { aucune: 'fin', message: 'fin-message', arret: 'fin-arret' } as const;
@@ -1281,17 +1679,17 @@ const ChoixDeBorne = <N extends string>({
   nom: string;
   legende: string;
   actuelle: N;
-  choix: readonly { valeur: N; genre?: GenreDeNoeud; texte: string }[];
-  surChoix: (valeur: N) => void;
+  choix: readonly { valeur: N; genre?: GenreDeNoeud; texte: string; empeche?: boolean }[];
+  surChoix: (valeur: N, champ: HTMLElement) => void;
 }) => {
   const option = 'flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent';
   return (
     <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px]">
       <legend className="float-left mr-0.5 text-encre-douce">{legende}</legend>
-      <span className="inline-flex flex-wrap rounded-full bg-feuille p-0.5 ring-1 ring-trait">
+      <span className="inline-flex flex-wrap rounded-[1.1rem] bg-feuille p-0.5 ring-1 ring-trait">
         {choix.map((c) => (
-          <label key={c.valeur} className={`${option} ${actuelle === c.valeur ? 'bg-accent-doux font-medium text-accent' : 'text-encre-douce hover:text-encre'}`}>
-            <input type="radio" name={nom} className="sr-only" checked={actuelle === c.valeur} onChange={() => surChoix(c.valeur)} />
+          <label key={c.valeur} className={`${option} ${actuelle === c.valeur ? 'bg-accent-doux font-medium text-accent' : c.empeche ? 'cursor-not-allowed text-encre-douce opacity-50' : 'text-encre-douce hover:text-encre'}`}>
+            <input type="radio" name={nom} className="sr-only" checked={actuelle === c.valeur} disabled={c.empeche} onChange={(e) => surChoix(c.valeur, e.currentTarget)} />
             {c.genre && <Vignette genre={c.genre} taille={15} />}
             {c.texte}
           </label>
@@ -1302,15 +1700,15 @@ const ChoixDeBorne = <N extends string>({
 };
 
 /**
- * Ce qui déclenche le processus, en trois choix : le cercle de début change avec lui. Une date ou un rythme
- * y met une horloge, un message reçu une enveloppe ; sans précision, il reste un simple cercle.
+ * Ce qui déclenche le processus, en quatre choix : le cercle de début change avec lui. Une date ou un rythme y met
+ * une horloge, un message reçu une enveloppe, une condition une feuille lignée ; sans précision, il reste un simple cercle.
  */
 const NatureDuDebut = ({ ctx }: { ctx: Contexte }) => (
   <ChoixDeBorne
     nom="nature-du-declencheur"
     legende={ctx.t.cadre.declenchePar}
     actuelle={ctx.processus.natureDuDeclencheur ?? 'aucune'}
-    choix={(['aucune', 'echeance', 'message'] as const).map((valeur) => ({ valeur, genre: GENRE_DU_DEBUT[valeur], texte: ctx.t.cadre.natures[valeur] }))}
+    choix={(['aucune', 'echeance', 'message', 'condition'] as const).map((valeur) => ({ valeur, genre: GENRE_DU_DEBUT[valeur], texte: ctx.t.cadre.natures[valeur] }))}
     surChoix={(nature) => ctx.surNatureDuDeclencheur(nature === 'aucune' ? null : nature)}
   />
 );
@@ -1367,7 +1765,7 @@ const Borne = ({ champ, ctx }: { champ: 'declencheur' | 'resultat'; ctx: Context
             />
           )}
           {conseils.map((c) => (
-            <Conseil key={c.regle} conseil={c} deplie />
+            <Conseil key={`${c.regle}:${c.objet}`} conseil={c} deplie surEcarter={ctx.surEcarter} />
           ))}
         </div>
       </div>
@@ -1411,6 +1809,22 @@ const Intervenants = ({ ctx }: { ctx: Contexte }) => {
             </button>
           </li>
         ))}
+        {/* L'acteur épinglé se renomme d'ici, dans ce processus et dans les autres. */}
+        {fixe !== null && (
+          <li>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.surRenommer(fixe);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-left text-[12.5px] font-medium text-accent hover:bg-accent-doux"
+            >
+              <Icone nom="pencil" taille={12} />
+              {t.renommer.ouvrirPour(t.cite(fixe))}
+            </button>
+          </li>
+        )}
       </ul>
     </div>
   );
@@ -1420,8 +1834,18 @@ export const Recit = (props: Proprietes) => {
   const t = useTextes();
   const ctx: Contexte = { ...props, t, teintes: teintesDuProcessus(props.processus) };
   const vide = ctx.processus.etapes.length === 0;
+  // L'en-tête collant grandit avec le nombre d'acteurs : ce qu'on fait défiler jusqu'à l'écran s'arrête sous sa hauteur
+  // réelle (styles.css, --entete), pour qu'un champ qui prend le focus au clavier ne reste pas caché dessous.
+  const recit = useRef<HTMLDivElement>(null);
+  const entete = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!entete.current || typeof ResizeObserver === 'undefined') return;
+    const mesure = new ResizeObserver(([e]) => e && recit.current?.style.setProperty('--entete', `${Math.ceil(e.borderBoxSize[0]?.blockSize ?? 0)}px`));
+    mesure.observe(entete.current);
+    return () => mesure.disconnect();
+  }, []);
   return (
-    <div data-recit data-acteur-montre={ctx.acteurMontre ?? undefined}>
+    <div ref={recit} data-recit data-acteur-montre={ctx.acteurMontre ?? undefined}>
       <datalist id="acteurs-connus">
         {ctx.acteursConnus.map((a) => (
           <option key={a} value={a} />
@@ -1432,12 +1856,17 @@ export const Recit = (props: Proprietes) => {
           <option key={a} value={a} />
         ))}
       </datalist>
+      <datalist id="bases-connues">
+        {ctx.basesConnues.map((a) => (
+          <option key={a} value={a} />
+        ))}
+      </datalist>
       <datalist id="partenaires-connus">
         {ctx.partenairesConnus.map((a) => (
           <option key={a} value={a} />
         ))}
       </datalist>
-      <div className="entete-collante sticky top-0 z-20 -mx-5 mt-5 px-5 pt-3 pb-2.5">
+      <div ref={entete} className="entete-collante sticky top-0 z-20 -mx-5 mt-5 px-5 pt-3 pb-2.5">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.zones.titreRecit}</h2>
         <Intervenants ctx={ctx} />
       </div>

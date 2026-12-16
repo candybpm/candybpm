@@ -115,7 +115,8 @@ export const parcours = [
       const r = recit(p);
       const etape = { nom: 'Fait quoi ?', valeur: 'Créer le dossier du collaborateur' };
       let ligne = await choisirEtape(p, etape.nom, etape.valeur);
-      await ligne.getByRole('button', { name: 'Une précision ?' }).click();
+      await ligne.getByRole('button', { name: 'Avec quoi ?' }).click();
+      await ligne.getByRole('button', { name: 'une précision', exact: true }).click();
       await p.attendre(200);
 
       // Vide : le coach demande ce qu'elle dit, le schéma écrit « note ? » en italique.
@@ -150,7 +151,8 @@ export const parcours = [
 
       // Une seconde note : un même crochet, deux paragraphes.
       ligne = await choisirEtape(p, etape.nom, etape.valeur);
-      await ligne.getByRole('button', { name: 'Une précision ?' }).click();
+      await ligne.getByRole('button', { name: 'Avec quoi ?' }).click();
+      await ligne.getByRole('button', { name: 'une précision', exact: true }).click();
       await p.attendre(200);
       await ecrire(p, await champVide(p, 'Quelle précision ?'), 'Remettre le livret d’accueil');
       const toutes = (await notes(p)).filter((n) => n.lignes.some((l) => l.texte.startsWith('Voir la liste')));

@@ -9,8 +9,8 @@
  * Pur calcul : l'état est une valeur, chaque pas en rend une nouvelle.
  */
 
-import { choixInclusifs, dansLeCadre, estUnDebut, estUneFin, marqueDuBrin, partACote, rattrapageDe, sortiesDans, type Arc, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
-import type { ModeDeRepetition } from '@atelier/domaine';
+import { appelPorteur, cadreGuette, choixInclusifs, estUnBordACote, estUnDebut, estUneFin, interieurDuCadre, marqueDuBrin, partACote, rattrapageDe, repetitionDuCadre, sortiesDans, type Arc, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
+import { estUneBase, type ModeDeRepetition } from '@atelier/domaine';
 import type { Langue } from './lecture';
 
 /**
@@ -18,6 +18,8 @@ import type { Langue } from './lecture';
  * Une relance partie y ajoute une clé à son propre identifiant : le jeton de l'activité y attend,
  * pour que la relance ne reparte pas. `jetonsSurLesFleches` le replace sur la flèche de l'activité.
  * Une relance qui se répète, elle, peut repartir de cette garde, autant de fois que le délai repasse.
+ * Celle d'un sous-processus déplié y ajoute aussi sa clé, mais n'y garde aucun jeton : ceux du cadre continuent. La clé dit
+ * seulement qu'elle est partie, et s'efface quand on sort du cadre.
  */
 export type Marquage = Readonly<Record<string, number>>;
 
@@ -30,6 +32,8 @@ export interface Pas {
   readonly reponse?: string;
   /** Pour une passerelle inclusive : les conditions vraies, une par chemin pris, dans l'ordre du récit. */
   readonly conditions?: readonly string[];
+  /** Pour une passerelle exclusive ou inclusive : aucune autre réponse ne convenait, on suit le chemin par défaut. */
+  readonly parDefaut?: true;
   /** Pour une reprise : le pas fait recommencer (au contrôle) ou ramène à l'entrée de la boucle (à la fusion). */
   readonly recommence?: true;
   /** Pour une relance qui se répète : le délai est repassé, elle repart de sa garde. On peut le faire sans fin. */
@@ -44,6 +48,10 @@ export interface Pas {
    * et combien d'autres jetons y étaient encore en cours. `rattrape` dit si le bord du cadre prend la suite.
    */
   readonly echec?: { readonly efface: readonly string[]; readonly emporte: number; readonly rattrape: boolean };
+  /** Pour le délai d'un sous-processus déplié, un message ou une condition qui l'arrête : ce qu'il efface de même, et combien de jetons étaient en cours dans son cadre. */
+  readonly arretDuCadre?: { readonly efface: readonly string[]; readonly arretes: number };
+  /** Pour la relance d'un sous-processus déplié, un message ou une condition traités à côté : les jetons du cadre restent où ils sont. */
+  readonly aCoteDuCadre?: true;
 }
 
 /** Une jonction parallèle où une partie des chemins est arrivée ; ou une jonction inclusive, qui n'attend que les chemins pris. */
@@ -71,10 +79,14 @@ const et = (textes: readonly string[], cite: (t: string, d: string) => string, m
   return cites.length > 1 ? `${cites.slice(0, -1).join(', ')} ${mot} ${cites.at(-1)}` : (cites[0] ?? defaut);
 };
 
+/** Combien de jetons s'arrêtent quand on interrompt un sous-processus déplié, dit en clair. */
+const jetonsArretes = (n: number): string => (n > 1 ? `les ${n} jetons qui y étaient en cours s’arrêtent` : 'le jeton qui y était en cours s’arrête');
+const tokensStopped = (n: number): string => (n > 1 ? `the ${n} tokens under way in it stop` : 'the token under way in it stops');
+
 const entrees = (g: GrapheDeFlux, id: string): Arc[] => g.arcs.filter((a) => a.vers === id);
 const sorties = sortiesDans;
 /** Les relances posées sur le bord d'une activité : chacune peut garder son jeton, une fois partie. */
-const relancesDe = (g: GrapheDeFlux, id: string): string[] => g.noeuds.filter((n) => partACote(g, n) && n.accroche === id).map((n) => n.id);
+const relancesDe = (g: GrapheDeFlux, id: string): string[] => g.noeuds.filter((n) => n.accroche === id && partACote(g, n)).map((n) => n.id);
 
 /**
  * Les jetons à dessiner sur les flèches : celui qu'une relance garde attend toujours devant son activité. Ce qu'une
@@ -83,12 +95,28 @@ const relancesDe = (g: GrapheDeFlux, id: string): string[] => g.noeuds.filter((n
 export const jetonsSurLesFleches = (graphe: GrapheDeFlux, m: Marquage): Marquage => {
   const vus: Record<string, number> = { ...m };
   for (const arc of graphe.arcs) if (arc.brin !== undefined) delete vus[marqueDuBrin(arc.brin)];
+  for (const n of graphe.noeuds) if (cadreGuette(graphe, n) !== undefined) delete vus[n.id];
   for (const relance of graphe.noeuds.filter((n) => partACote(graphe, n) && jetons(m, n.id) > 0)) {
     const fleche = entrees(graphe, relance.accroche ?? '')[0];
     delete vus[relance.id];
     if (fleche) vus[fleche.id] = jetons(vus, fleche.id) + jetons(m, relance.id);
   }
   return vus;
+};
+
+/** Les relances du bord d'un sous-processus déplié, les messages et les conditions traités à côté : partis ou non, ils n'ont plus lieu d'être quand on en sort. */
+const relancesDuCadre = (g: GrapheDeFlux, cadre: string): string[] => g.noeuds.filter((n) => n.accroche === cadre && estUnBordACote(n.genre) && cadreGuette(g, n) !== undefined).map((n) => n.id);
+
+/** Tout ce qu'efface un sous-processus déplié qu'on interrompt : ses jetons, ce qu'y retenaient les ouvertures et les relances. */
+const contenuDuCadre = (g: GrapheDeFlux, cadre: string): { efface: string[]; jetonsDedans: (m: Marquage) => number } => {
+  const { dedans, fleches } = interieurDuCadre(g, cadre);
+  return {
+    efface: [...fleches.flatMap((a) => [a.id, ...(a.brin === undefined ? [] : [marqueDuBrin(a.brin)])]), ...dedans, ...relancesDuCadre(g, cadre)],
+    jetonsDedans: (m) => {
+      const vus = jetonsSurLesFleches(g, m);
+      return fleches.reduce((total, a) => total + jetons(vus, a.id), 0);
+    },
+  };
 };
 
 /** Le marquage de départ : l'événement de début a eu lieu, un jeton attend sur sa flèche. */
@@ -110,6 +138,19 @@ export const situer = (graphe: GrapheDeFlux, m: Marquage): Situation => {
     // Une escalade qui remonte, quand le cadre qui l'entoure la rattrape, lance aussi le chemin de son bord, à côté.
     const rattrape = rattrapageDe(graphe, noeud);
     const s = [...sorties(graphe, noeud.id), ...(rattrape ? sorties(graphe, rattrape.id) : [])].map((a) => a.id);
+    // Ce qui guette un sous-processus déplié survient tant qu'il est en cours : un délai, ou un message qui l'arrête, vide son
+    // cadre ; une relance, ou un message qui ne l'arrête pas, part à côté.
+    const guette = cadreGuette(graphe, noeud);
+    if (guette !== undefined) {
+      if (![...interieurDuCadre(graphe, guette).enCours].some((id) => jetons(m, id) > 0)) continue;
+      const partie = jetons(m, noeud.id) > 0;
+      if (!estUnBordACote(noeud.genre)) {
+        const { efface, jetonsDedans } = contenuDuCadre(graphe, guette);
+        pas.push({ noeudId: noeud.id, pris: [], poses: s, arretDuCadre: { efface, arretes: jetonsDedans(m) } });
+      } else if (!partie) pas.push({ noeudId: noeud.id, pris: [], poses: [noeud.id, ...s], aCoteDuCadre: true });
+      else if (noeud.cyclique) pas.push({ noeudId: noeud.id, pris: [noeud.id], poses: [noeud.id, ...s], encore: true, aCoteDuCadre: true });
+      continue;
+    }
     // Une relance part à côté : elle laisse le jeton devant l'activité, sous sa garde, et lance son chemin.
     if (partACote(graphe, noeud)) {
       for (const arc of entrees(graphe, noeud.accroche ?? '').filter((a) => jetons(m, a.id) > 0)) pas.push({ noeudId: noeud.id, pris: [arc.id], poses: [noeud.id, ...s] });
@@ -142,26 +183,24 @@ export const situer = (graphe: GrapheDeFlux, m: Marquage): Situation => {
         for (const choix of sorties(graphe, noeud.id)) {
           // Après une passerelle basée sur les événements, la « réponse » est l'événement arrivé le premier.
           const reponse = noeud.genre === 'ouverture-evenements' ? (graphe.noeuds.find((n) => n.id === choix.vers)?.libelle ?? '') : choix.libelle;
-          const un: Pas = { noeudId: noeud.id, pris: [arc.id], poses: [choix.id], reponse };
+          const un: Pas = { noeudId: noeud.id, pris: [arc.id], poses: [choix.id], reponse, ...(choix.parDefaut ? { parDefaut: true } : {}) };
           pas.push(choix.origine?.sorte === 'chemin' && noeud.genre === 'controle-reprise' && choix.origine.rang === 1 ? { ...un, recommence: true } : un);
         }
       else if (noeud.genre === 'ouverture-inclusive')
-        for (const choix of choixInclusifs(sorties(graphe, noeud.id))) {
+        for (const choix of choixInclusifs(sorties(graphe, noeud.id), (c) => c.parDefaut === true)) {
           const marques = choix.flatMap((c) => (c.origine?.sorte === 'chemin' ? [marqueDuBrin(c.origine.cheminId)] : []));
-          pas.push({ noeudId: noeud.id, pris: [arc.id], poses: [...choix.map((c) => c.id), ...marques], conditions: choix.map((c) => c.libelle) });
+          pas.push({ noeudId: noeud.id, pris: [arc.id], poses: [...choix.map((c) => c.id), ...marques], conditions: choix.map((c) => c.libelle), ...(choix.some((c) => c.parDefaut) ? { parDefaut: true } : {}) });
         }
       else if (noeud.genre === 'fusion-reprise' && revient(arc)) pas.push({ noeudId: noeud.id, pris: [arc.id], poses: s, recommence: true });
       else if (noeud.genre === 'fin-erreur' && noeud.dans !== undefined) {
-        const cadre = noeud.dans;
-        const dedans = new Set(graphe.noeuds.filter((n) => dansLeCadre(graphe, n, cadre)).map((n) => n.id));
-        const fleches = graphe.arcs.filter((a) => dedans.has(a.de) && dedans.has(a.vers));
-        const efface = [...fleches.flatMap((a) => [a.id, ...(a.brin === undefined ? [] : [marqueDuBrin(a.brin)])]), ...dedans];
-        const emporte = fleches.filter((a) => a.id !== arc.id).reduce((total, a) => total + jetons(m, a.id), 0);
-        pas.push({ noeudId: noeud.id, pris: [arc.id], poses: s, echec: { efface, emporte, rattrape: rattrape !== undefined } });
+        const { efface, jetonsDedans } = contenuDuCadre(graphe, noeud.dans);
+        pas.push({ noeudId: noeud.id, pris: [arc.id], poses: s, echec: { efface, emporte: jetonsDedans(m) - 1, rattrape: rattrape !== undefined } });
       } else if (noeud.genre === 'fin-arret') {
         const visibles = Object.values(jetonsSurLesFleches(graphe, m)).reduce((a, b) => a + b, 0);
         pas.push({ noeudId: noeud.id, pris: [arc.id], poses: s, emporte: visibles - 1 });
       }
+      else if (noeud.genre === 'fin-du-sous-processus' && noeud.dans !== undefined)
+        pas.push({ noeudId: noeud.id, pris: [arc.id, ...relancesDuCadre(graphe, noeud.dans).filter((id) => jetons(m, id) > 0)], poses: s });
       else pas.push({ noeudId: noeud.id, pris: [arc.id], poses: s });
     }
   }
@@ -175,8 +214,8 @@ export const franchir = (m: Marquage, pas: Pas): Marquage => {
   if (pas.emporte !== undefined) return {};
   const suivant: Record<string, number> = { ...m };
   for (const a of pas.pris) suivant[a] = jetons(suivant, a) - 1;
-  // L'échec d'un sous-processus emporte ce qui était dans son cadre, avant que le jeton parte sur le chemin du bord.
-  for (const a of pas.echec?.efface ?? []) delete suivant[a];
+  // L'échec d'un sous-processus, ou ce qui l'arrête de son bord, emporte ce qui était dans son cadre, avant que le jeton parte sur le chemin du bord.
+  for (const a of pas.echec?.efface ?? pas.arretDuCadre?.efface ?? []) delete suivant[a];
   for (const a of pas.poses) suivant[a] = jetons(suivant, a) + 1;
   for (const [a, n] of Object.entries(suivant)) if (n <= 0) delete suivant[a];
   return suivant;
@@ -186,15 +225,20 @@ interface Mots {
   readonly cite: (texte: string, defaut: string) => string;
   readonly quelquun: string;
   readonly debut: (declencheur: string) => string;
-  readonly geste: (n: Noeud, pas: Pas, qui: string, nomAppele: string | null) => string;
-  readonly recit: (n: Noeud, pas: Pas, qui: string, nomAppele: string | null) => string;
+  readonly geste: (n: Noeud, pas: Pas, qui: string, nomAppele: string | null, surUnAppel: boolean) => string;
+  readonly recit: (n: Noeud, pas: Pas, qui: string, nomAppele: string | null, surUnAppel: boolean) => string;
   readonly attente: (a: Attente) => string;
   readonly encoreEnCours: string;
   /** Pour une activité multi-instance : le geste et le récit prennent la liste en compte. */
   readonly gestePourChaque: (quoi: string) => string;
   readonly recitPourChaque: (quoi: string, mode: ModeDeRepetition) => string;
+  /** En entrant dans un cadre refait pour chaque élément, puis en en sortant. */
+  readonly entreePourChaque: (quoi: string, mode: ModeDeRepetition) => string;
+  readonly sortiePourChaque: (quoi: string, mode: ModeDeRepetition) => string;
   /** Les documents d'une activité : ils ne portent pas de jeton, ils disent ce que le travail a lu et laissé. */
   readonly recitDocuments: (lus: readonly string[], produits: readonly string[]) => string;
+  /** Les bases d'une activité : ce qu'elle y a lu, ce qu'elle y a écrit. */
+  readonly recitBases: (lues: readonly string[], misesAJour: readonly string[]) => string;
   /** Les notes de l'étape franchie, rappelées au passage du jeton. */
   readonly recitNotes: (textes: readonly string[]) => string;
 }
@@ -204,17 +248,24 @@ const MOTS: Record<Langue, Mots> = {
     cite: (t, d) => (t.trim() ? `« ${t.trim()} »` : d),
     quelquun: 'Quelqu’un',
     debut: (d) => `Tout commence : ${d}. Un jeton est posé sur la première flèche ; il attend devant le symbole suivant.`,
-    geste: (n, pas, qui, nom) => {
+    geste: (n, pas, qui, nom, surUnAppel) => {
       const c = MOTS.fr.cite;
       switch (n.genre) {
         case 'activite':
           return `${qui} : ${c(n.libelle, 'activité à décrire')}`;
+        case 'activite-ecran':
+          return `${qui}, à l’écran : ${c(n.libelle, 'activité à décrire')}`;
+        case 'activite-manuelle':
+          return `${qui}, à la main : ${c(n.libelle, 'activité à décrire')}`;
+        case 'activite-reglee':
+          return `${qui}, selon la règle : ${c(n.libelle, 'activité à décrire')}`;
         case 'activite-logicielle':
           return `${qui}, seul : ${c(n.libelle, 'activité à décrire')}`;
         case 'appel':
           return `Dérouler ${nom === null ? 'le processus appelé' : c(nom, 'le processus appelé')}`;
         case 'attente-echeance':
         case 'attente-message':
+        case 'attente-condition':
           return `L’attente prend fin : ${c(n.libelle, 'à préciser')}`;
         case 'envoi-message':
           return `${qui} envoie : ${c(n.libelle, 'message à préciser')}`;
@@ -223,6 +274,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'bordure-escalade':
           return `Un problème remonte : ${c(n.libelle, 'à préciser')}`;
         case 'aiguillage':
+          if (pas.parDefaut) return pas.reponse?.trim() ? `Répondre ${c(pas.reponse, '')}, le chemin par défaut` : 'Suivre le chemin par défaut : aucune autre réponse ne convient';
           return `Répondre ${c(pas.reponse ?? '', '(sans réponse)')}`;
         case 'ouverture-evenements':
           return `${c(pas.reponse ?? '', 'Un événement')} arrive en premier`;
@@ -233,6 +285,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'jonction-parallele':
           return 'Réunir les chemins terminés';
         case 'ouverture-inclusive':
+          if (pas.parDefaut) return 'Suivre le chemin par défaut : aucune condition n’est vraie';
           return `Suivre ${et(pas.conditions ?? [], c, 'et', 'un chemin sans condition')}`;
         case 'jonction-inclusive':
           return 'Réunir les chemins pris';
@@ -241,19 +294,27 @@ const MOTS: Record<Langue, Mots> = {
         case 'controle-reprise':
           return `Répondre ${c(pas.reponse ?? '', '(sans réponse)')}${pas.recommence ? ' et recommencer' : ''}`;
         case 'bordure-delai':
-          return `Ça prend trop de temps : ${c(n.libelle, 'délai à préciser')}`;
+          if (pas.arretDuCadre) return `Le sous-processus prend trop de temps : ${c(n.libelle, 'délai à préciser')}`;
+          return `${surUnAppel ? 'Le processus appelé' : 'Ça'} prend trop de temps : ${c(n.libelle, 'délai à préciser')}`;
         case 'bordure-erreur':
-          return `Ça échoue : ${c(n.libelle, 'échec à préciser')}`;
+          return `${surUnAppel ? 'Le processus appelé échoue' : 'Ça échoue'} : ${c(n.libelle, 'échec à préciser')}`;
         case 'bordure-relance':
           return pas.encore
             ? `Relancer encore : ${c(n.libelle, 'délai à préciser')}`
             : `Relancer sans attendre la fin : ${c(n.libelle, 'délai à préciser')}`;
         case 'bordure-message':
-          return `Le message arrive et arrête le travail : ${c(n.libelle, 'message à préciser')}`;
+          if (pas.arretDuCadre) return `Le message arrive et arrête le sous-processus : ${c(n.libelle, 'message à préciser')}`;
+          return `Le message arrive et arrête ${surUnAppel ? 'le processus appelé' : 'le travail'} : ${c(n.libelle, 'message à préciser')}`;
         case 'bordure-message-a-cote':
           return `Le message arrive, on le traite à côté : ${c(n.libelle, 'message à préciser')}`;
+        case 'bordure-condition':
+          if (pas.arretDuCadre) return `La condition devient vraie et arrête le sous-processus : ${c(n.libelle, 'condition à préciser')}`;
+          return `La condition devient vraie et arrête le travail : ${c(n.libelle, 'condition à préciser')}`;
+        case 'bordure-condition-a-cote':
+          return `La condition devient vraie, on s’en occupe à côté : ${c(n.libelle, 'condition à préciser')}`;
         case 'fin':
           if (n.finDuMessage) return 'Finir de traiter le message';
+          if (n.finDeCondition) return 'Finir de s’occuper de la condition';
           if (n.finDEscalade) return 'Finir de traiter le problème remonté';
           return n.finDeRelance ? 'Finir la relance' : `Arriver au bout : ${c(n.libelle, 'issue à nommer')}`;
         case 'fin-message':
@@ -271,14 +332,21 @@ const MOTS: Record<Langue, Mots> = {
         case 'debut':
         case 'debut-echeance':
         case 'debut-message':
+        case 'debut-condition':
           return 'Commencer';
       }
     },
-    recit: (n, pas, qui, nom) => {
+    recit: (n, pas, qui, nom, surUnAppel) => {
       const c = MOTS.fr.cite;
       switch (n.genre) {
         case 'activite':
           return `${qui} a fait ce travail : ${c(n.libelle, 'à décrire')}. Une activité laisse passer le jeton, qui avance vers la suite.`;
+        case 'activite-ecran':
+          return `${qui} a fait ce travail à l’écran : ${c(n.libelle, 'à décrire')}. Le logiciel sait que c’est fait, et le jeton avance vers la suite.`;
+        case 'activite-manuelle':
+          return `${qui} a fait ce travail à la main : ${c(n.libelle, 'à décrire')}. Aucun logiciel ne l’a vu : seule cette personne sait que le jeton peut avancer.`;
+        case 'activite-reglee':
+          return `${qui} a appliqué la règle : ${c(n.libelle, 'à décrire')}. Elle a donné le résultat, sans qu’il y ait à décider : le jeton avance vers la suite.`;
         case 'activite-logicielle':
           return `${qui} a fait ce travail seul : ${c(n.libelle, 'à décrire')}. Personne n’a eu à agir : une tâche de service laisse passer le jeton dès que le logiciel a fini.`;
         case 'appel':
@@ -287,6 +355,8 @@ const MOTS: Record<Langue, Mots> = {
           return `L’échéance est arrivée : ${c(n.libelle, 'à préciser')}. Tant qu’elle ne l’était pas, le jeton restait immobile.`;
         case 'attente-message':
           return `La réponse attendue est arrivée : ${c(n.libelle, 'à préciser')}. Tant qu’elle ne l’était pas, le jeton restait immobile.`;
+        case 'attente-condition':
+          return `La condition est devenue vraie : ${c(n.libelle, 'à préciser')}. Personne ne l’a annoncée : il a fallu la surveiller. Tant qu’elle était fausse, le jeton restait immobile.`;
         case 'envoi-message':
           return `${qui} envoie le message : ${c(n.libelle, 'à préciser')}. L’enveloppe pleine laisse passer le jeton aussitôt : le message part, et l’on n’attend pas de réponse.`;
         case 'escalade':
@@ -298,6 +368,8 @@ const MOTS: Record<Langue, Mots> = {
         case 'bordure-escalade':
           return `Un problème remonte de l’intérieur du sous-processus : ${c(n.libelle, 'à préciser')}. L’escalade en pointillés n’interrompt rien : le jeton du sous-processus reste où il est, et un second jeton part sur le chemin de qui doit traiter le problème.`;
         case 'aiguillage':
+          if (pas.parDefaut)
+            return `À la question ${c(n.libelle, '(à écrire)')}, aucune des autres réponses ne convient. Le jeton part sur le chemin par défaut${pas.reponse?.trim() ? `, ${c(pas.reponse, '')}` : ''} : c’est ce que dit la flèche barrée d’un petit trait. Les autres chemins ne seront pas parcourus.`;
           return `À la question ${c(n.libelle, '(à écrire)')}, la réponse est ${c(pas.reponse ?? '', '(sans réponse)')}. Une passerelle exclusive n’envoie le jeton que sur ce chemin ; les autres ne seront pas parcourus.`;
         case 'ouverture-evenements':
           return `De tous les événements attendus, c’est ${c(pas.reponse ?? '', 'celui-ci (à préciser)')} qui arrive en premier. La passerelle basée sur les événements envoie le jeton sur son chemin ; les autres événements ne sont plus attendus.`;
@@ -310,6 +382,8 @@ const MOTS: Record<Langue, Mots> = {
         case 'ouverture-inclusive': {
           const vraies = pas.conditions ?? [];
           const nombre = vraies.length;
+          if (pas.parDefaut)
+            return `À la question ${c(n.libelle, '(à écrire)')}, aucune condition n’est vraie. Le jeton part sur le seul chemin par défaut${vraies[0]?.trim() ? `, ${c(vraies[0], '')}` : ''}, celui de la flèche barrée d’un petit trait : sans lui, le processus resterait bloqué ici. La jonction n’attendra que lui.`;
           return `À la question ${c(n.libelle, '(à écrire)')}, ${nombre > 1 ? `${nombre} conditions sont vraies : ${et(vraies, c, 'et', '(sans condition)')}` : `seule la condition ${c(vraies[0] ?? '', '(sans condition)')} est vraie`}. La passerelle inclusive envoie un jeton sur ${nombre > 1 ? 'chacun de ces chemins' : 'ce chemin'}, et seulement là : une décision n’en aurait suivi qu’un, un parallèle les aurait tous lancés. Sa jonction n’attendra que ${nombre > 1 ? 'ces chemins' : 'lui'}.`;
         }
         case 'jonction-inclusive':
@@ -323,11 +397,17 @@ const MOTS: Record<Langue, Mots> = {
             ? `${qui} contrôle : ${c(n.libelle, '(à écrire)')}. La réponse est ${c(pas.reponse ?? '', '(sans réponse)')} : le jeton repart en arrière, par les corrections s’il y en a, pour un nouveau tour.`
             : `${qui} contrôle : ${c(n.libelle, '(à écrire)')}. La réponse est ${c(pas.reponse ?? '', '(sans réponse)')} : le jeton sort de la boucle et le processus continue.`;
         case 'bordure-delai':
+          if (pas.arretDuCadre)
+            return `Le temps a passé avant que le sous-processus soit fini : ${c(n.libelle, 'délai à préciser')}. La minuterie posée sur le bord du cadre l’interrompt tout entier : ${jetonsArretes(pas.arretDuCadre.arretes)}, quelle que soit l’étape atteinte, et un jeton part sur le chemin prévu pour ce cas.`;
+          if (surUnAppel)
+            return `Le temps a passé avant que le processus appelé${nom === null ? '' : ` ${c(nom, '')}`} soit fini : ${c(n.libelle, 'délai à préciser')}. La minuterie posée sur le bord de l’appel l’arrête, où qu’il en soit, et le jeton part sur le chemin prévu pour ce cas, ici, dans le processus qui l’avait lancé.`;
           return `Le temps a passé avant que le travail soit fini : ${c(n.libelle, 'délai à préciser')}. La minuterie posée sur le bord de l’activité l’interrompt : le travail est abandonné, et le jeton part sur le chemin prévu pour ce cas.`;
         case 'bordure-erreur':
+          if (surUnAppel)
+            return `Le processus appelé${nom === null ? '' : ` ${c(nom, '')}`} a échoué : ${c(n.libelle, 'échec à préciser')}. L’erreur posée sur le bord de l’appel le rattrape : on ne le poursuit pas, et le jeton part sur le chemin prévu pour ce cas, ici, dans le processus qui l’avait lancé.`;
           return `Le travail a échoué : ${c(n.libelle, 'échec à préciser')}. L’erreur posée sur le bord de l’activité l’interrompt : on ne le poursuit pas, et le jeton part sur le chemin prévu pour ce cas.`;
         case 'bordure-relance':
-          return `Le temps a passé et le travail n’est pas fini : ${c(n.libelle, 'délai à préciser')}. La minuterie en pointillés n’interrompt rien : le jeton de l’activité reste où il est, et un second jeton part sur le chemin de la relance. ${
+          return `Le temps a passé et ${pas.aCoteDuCadre ? 'le sous-processus' : surUnAppel ? `le processus appelé${nom === null ? '' : ` ${c(nom, '')}`}` : 'le travail'} n’est pas fini : ${c(n.libelle, 'délai à préciser')}. La minuterie en pointillés n’interrompt rien : ${pas.aCoteDuCadre ? 'ce qui est en cours dans le cadre y reste' : surUnAppel ? 'le processus appelé continue, et le jeton reste sur l’appel' : 'le jeton de l’activité reste où il est'}, et un ${pas.aCoteDuCadre ? 'autre' : 'second'} jeton part sur le chemin de la relance. ${
             pas.encore
               ? 'Le délai est repassé : la minuterie à cycle fait partir une nouvelle relance, avec son propre jeton.'
               : n.cyclique
@@ -335,14 +415,31 @@ const MOTS: Record<Langue, Mots> = {
                 : 'Elle ne partira qu’une fois.'
           }`;
         case 'bordure-message':
+          if (pas.arretDuCadre)
+            return `Un message arrive pendant le sous-processus : ${c(n.libelle, 'message à préciser')}. L’enveloppe posée sur le bord du cadre l’interrompt tout entier : ${jetonsArretes(pas.arretDuCadre.arretes)}, quelle que soit l’étape atteinte, et un jeton part sur le chemin prévu pour ce message.`;
+          if (surUnAppel)
+            return `Un message arrive pendant que se déroule le processus appelé${nom === null ? '' : ` ${c(nom, '')}`} : ${c(n.libelle, 'message à préciser')}. L’enveloppe posée sur le bord de l’appel l’arrête, où qu’il en soit, et le jeton part sur le chemin prévu pour ce message, ici, dans le processus qui l’avait lancé.`;
           return `Un message arrive pendant le travail : ${c(n.libelle, 'message à préciser')}. L’enveloppe posée sur le bord de l’activité l’interrompt : le travail est abandonné, et le jeton part sur le chemin prévu pour ce message.`;
         case 'bordure-message-a-cote':
+          if (pas.aCoteDuCadre)
+            return `Un message arrive pendant le sous-processus : ${c(n.libelle, 'message à préciser')}. L’enveloppe en pointillés n’interrompt rien : ce qui est en cours dans le cadre y reste, et un autre jeton part traiter le message. Elle ne partira qu’une fois.`;
+          if (surUnAppel)
+            return `Un message arrive pendant que se déroule le processus appelé${nom === null ? '' : ` ${c(nom, '')}`} : ${c(n.libelle, 'message à préciser')}. L’enveloppe en pointillés n’interrompt rien : le processus appelé continue, le jeton reste sur l’appel, et un second jeton part traiter le message. Elle ne partira qu’une fois.`;
           return `Un message arrive pendant le travail : ${c(n.libelle, 'message à préciser')}. L’enveloppe en pointillés n’interrompt rien : le jeton de l’activité reste où il est, et un second jeton part traiter le message. Elle ne partira qu’une fois.`;
+        case 'bordure-condition':
+          if (pas.arretDuCadre)
+            return `Une condition devient vraie pendant le sous-processus : ${c(n.libelle, 'condition à préciser')}. Personne ne l’a annoncée : il a fallu la surveiller. La feuille lignée posée sur le bord du cadre l’interrompt tout entier : ${jetonsArretes(pas.arretDuCadre.arretes)}, quelle que soit l’étape atteinte, et un jeton part sur le chemin prévu pour cette condition.`;
+          return `Une condition devient vraie pendant le travail : ${c(n.libelle, 'condition à préciser')}. Personne ne l’a annoncée : il a fallu la surveiller. La feuille lignée posée sur le bord de l’activité l’interrompt : le travail est abandonné, et le jeton part sur le chemin prévu pour cette condition.`;
+        case 'bordure-condition-a-cote':
+          if (pas.aCoteDuCadre)
+            return `Une condition devient vraie pendant le sous-processus : ${c(n.libelle, 'condition à préciser')}. Personne ne l’a annoncée : il a fallu la surveiller. La feuille lignée en pointillés n’interrompt rien : ce qui est en cours dans le cadre y reste, et un autre jeton part s’en occuper. Elle ne partira qu’une fois.`;
+          return `Une condition devient vraie pendant le travail : ${c(n.libelle, 'condition à préciser')}. Personne ne l’a annoncée : il a fallu la surveiller. La feuille lignée en pointillés n’interrompt rien : le jeton de l’activité reste où il est, et un second jeton part s’en occuper. Elle ne partira qu’une fois.`;
         case 'fin':
-          if (n.finDuMessage) return 'Le message est traité : sa fin consomme son jeton. Le travail pendant lequel il est arrivé, lui, continue.';
+          if (n.finDuMessage) return 'Le message est traité : sa fin consomme son jeton. Ce qui était en cours quand il est arrivé continue.';
+          if (n.finDeCondition) return 'On s’est occupé de la condition : cette fin consomme son jeton. Ce qui était en cours quand elle est devenue vraie continue.';
           if (n.finDEscalade) return 'Le problème remonté est traité : sa fin consomme son jeton. Le sous-processus, lui, a continué sans l’attendre.';
           return n.finDeRelance
-            ? 'La relance est faite : sa fin consomme son jeton. Le travail qu’elle accompagnait, lui, continue.'
+            ? 'La relance est faite : sa fin consomme son jeton. Ce qu’elle accompagnait continue.'
             : `Le jeton arrive au bout : ${c(n.libelle, 'issue à nommer')}. Un événement de fin consomme le jeton.`;
         case 'fin-arret':
           return `Le jeton arrive au bout : ${c(n.libelle, 'issue à nommer')}. Le disque plein dit que cette fin arrête tout : ${
@@ -371,6 +468,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'debut':
         case 'debut-echeance':
         case 'debut-message':
+        case 'debut-condition':
           return MOTS.fr.debut(c(n.libelle, 'le déclencheur reste à écrire'));
       }
     },
@@ -380,10 +478,22 @@ const MOTS: Record<Langue, Mots> = {
         : `La jonction parallèle attend : ${a.arrives} chemin${a.arrives > 1 ? 's' : ''} sur ${a.attendus} ${a.arrives > 1 ? 'sont arrivés' : 'est arrivé'}. Elle ne laisse rien passer avant que tous le soient.`,
     encoreEnCours: 'D’autres chemins sont encore en cours.',
     gestePourChaque: (q) => `, pour chaque ${q}`,
+    entreePourChaque: (q, mode) =>
+      `Ce cadre est refait pour chaque ${q}, ${mode === 'en-meme-temps' ? 'tous en même temps : chacun y a son propre jeton' : 'l’un après l’autre : un jeton y entre pour chacun, à son tour'}. On en suit un seul ici, car la liste peut être longue.`,
+    sortiePourChaque: (q, mode) =>
+      `On a suivi un seul ${q} : en vrai, le jeton ne ressort du cadre qu’${mode === 'en-meme-temps' ? 'une fois tous les éléments finis' : 'après le dernier élément'}.`,
     recitPourChaque: (q, mode) =>
       mode === 'en-meme-temps'
         ? `Ce travail a été fait pour chaque ${q}, tous en même temps : le jeton n’est reparti qu’une fois le dernier fini. Un seul pas, car la liste peut être longue.`
         : `Ce travail a été fait pour chaque ${q}, l’un après l’autre : le jeton n’est reparti qu’après le dernier. Un seul pas, car la liste peut être longue.`,
+    recitBases: (lues, misesAJour) =>
+      [
+        lues.length ? `On a consulté ${lues.join(', ')}.` : '',
+        misesAJour.length ? `On a mis à jour ${misesAJour.join(', ')}.` : '',
+        'Le jeton n’entre pas dans une base : elle sera encore là une fois le processus fini.',
+      ]
+        .filter(Boolean)
+        .join(' '),
     recitDocuments: (lus, produits) =>
       [
         lus.length ? `Pour ce travail, on s’est appuyé sur ${lus.join(', ')}.` : '',
@@ -398,17 +508,24 @@ const MOTS: Record<Langue, Mots> = {
     cite: (t, d) => (t.trim() ? `“${t.trim()}”` : d),
     quelquun: 'Someone',
     debut: (d) => `It all starts: ${d}. A token is placed on the first arrow; it waits in front of the next symbol.`,
-    geste: (n, pas, qui, nom) => {
+    geste: (n, pas, qui, nom, surUnAppel) => {
       const c = MOTS.en.cite;
       switch (n.genre) {
         case 'activite':
           return `${qui}: ${c(n.libelle, 'task to be described')}`;
+        case 'activite-ecran':
+          return `${qui}, on screen: ${c(n.libelle, 'task to be described')}`;
+        case 'activite-manuelle':
+          return `${qui}, by hand: ${c(n.libelle, 'task to be described')}`;
+        case 'activite-reglee':
+          return `${qui}, by the rule: ${c(n.libelle, 'task to be described')}`;
         case 'activite-logicielle':
           return `${qui}, on its own: ${c(n.libelle, 'task to be described')}`;
         case 'appel':
           return `Run ${nom === null ? 'the called process' : c(nom, 'the called process')}`;
         case 'attente-echeance':
         case 'attente-message':
+        case 'attente-condition':
           return `The wait is over: ${c(n.libelle, 'to be specified')}`;
         case 'envoi-message':
           return `${qui} sends: ${c(n.libelle, 'message to be specified')}`;
@@ -417,6 +534,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'bordure-escalade':
           return `An issue is escalated: ${c(n.libelle, 'to be specified')}`;
         case 'aiguillage':
+          if (pas.parDefaut) return pas.reponse?.trim() ? `Answer ${c(pas.reponse, '')}, the default path` : 'Follow the default path: no other answer fits';
           return `Answer ${c(pas.reponse ?? '', '(no answer)')}`;
         case 'ouverture-evenements':
           return `${c(pas.reponse ?? '', 'An event')} comes first`;
@@ -427,6 +545,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'jonction-parallele':
           return 'Bring the finished paths together';
         case 'ouverture-inclusive':
+          if (pas.parDefaut) return 'Follow the default path: no condition holds';
           return `Follow ${et(pas.conditions ?? [], c, 'and', 'a path without a condition')}`;
         case 'jonction-inclusive':
           return 'Bring the taken paths together';
@@ -435,19 +554,27 @@ const MOTS: Record<Langue, Mots> = {
         case 'controle-reprise':
           return `Answer ${c(pas.reponse ?? '', '(no answer)')}${pas.recommence ? ' and start again' : ''}`;
         case 'bordure-delai':
-          return `It takes too long: ${c(n.libelle, 'delay to be specified')}`;
+          if (pas.arretDuCadre) return `The sub-process takes too long: ${c(n.libelle, 'delay to be specified')}`;
+          return `${surUnAppel ? 'The called process' : 'It'} takes too long: ${c(n.libelle, 'delay to be specified')}`;
         case 'bordure-erreur':
-          return `It fails: ${c(n.libelle, 'failure to be specified')}`;
+          return `${surUnAppel ? 'The called process fails' : 'It fails'}: ${c(n.libelle, 'failure to be specified')}`;
         case 'bordure-relance':
           return pas.encore
             ? `Follow up again: ${c(n.libelle, 'delay to be specified')}`
             : `Follow up without waiting for the end: ${c(n.libelle, 'delay to be specified')}`;
         case 'bordure-message':
-          return `The message arrives and stops the work: ${c(n.libelle, 'message to be specified')}`;
+          if (pas.arretDuCadre) return `The message arrives and stops the sub-process: ${c(n.libelle, 'message to be specified')}`;
+          return `The message arrives and stops ${surUnAppel ? 'the called process' : 'the work'}: ${c(n.libelle, 'message to be specified')}`;
         case 'bordure-message-a-cote':
           return `The message arrives, handle it alongside: ${c(n.libelle, 'message to be specified')}`;
+        case 'bordure-condition':
+          if (pas.arretDuCadre) return `The condition becomes true and stops the sub-process: ${c(n.libelle, 'condition to be specified')}`;
+          return `The condition becomes true and stops the work: ${c(n.libelle, 'condition to be specified')}`;
+        case 'bordure-condition-a-cote':
+          return `The condition becomes true, deal with it alongside: ${c(n.libelle, 'condition to be specified')}`;
         case 'fin':
           if (n.finDuMessage) return 'Finish handling the message';
+          if (n.finDeCondition) return 'Finish dealing with the condition';
           if (n.finDEscalade) return 'Finish handling the escalated issue';
           return n.finDeRelance ? 'Finish the follow-up' : `Reach the end: ${c(n.libelle, 'outcome to be named')}`;
         case 'fin-message':
@@ -465,14 +592,21 @@ const MOTS: Record<Langue, Mots> = {
         case 'debut':
         case 'debut-echeance':
         case 'debut-message':
+        case 'debut-condition':
           return 'Start';
       }
     },
-    recit: (n, pas, qui, nom) => {
+    recit: (n, pas, qui, nom, surUnAppel) => {
       const c = MOTS.en.cite;
       switch (n.genre) {
         case 'activite':
           return `${qui} did this work: ${c(n.libelle, 'to be described')}. A task lets the token through, and it moves on.`;
+        case 'activite-ecran':
+          return `${qui} did this work on screen: ${c(n.libelle, 'to be described')}. The software knows it is done, and the token moves on.`;
+        case 'activite-manuelle':
+          return `${qui} did this work by hand: ${c(n.libelle, 'to be described')}. No software saw it: only this person knows the token can move on.`;
+        case 'activite-reglee':
+          return `${qui} applied the rule: ${c(n.libelle, 'to be described')}. It gave the result, with nothing left to decide: the token moves on.`;
         case 'activite-logicielle':
           return `${qui} did this work on its own: ${c(n.libelle, 'to be described')}. No one had to act: a service task lets the token through as soon as the software is done.`;
         case 'appel':
@@ -481,6 +615,8 @@ const MOTS: Record<Langue, Mots> = {
           return `The date has come: ${c(n.libelle, 'to be specified')}. Until then, the token stood still.`;
         case 'attente-message':
           return `The awaited answer has arrived: ${c(n.libelle, 'to be specified')}. Until then, the token stood still.`;
+        case 'attente-condition':
+          return `The condition has become true: ${c(n.libelle, 'to be specified')}. Nobody announced it: someone had to watch for it. Until then, the token stood still.`;
         case 'envoi-message':
           return `${qui} sends the message: ${c(n.libelle, 'to be specified')}. The filled envelope lets the token through at once: the message goes out, and no answer is awaited.`;
         case 'escalade':
@@ -492,6 +628,8 @@ const MOTS: Record<Langue, Mots> = {
         case 'bordure-escalade':
           return `An issue is escalated from inside the sub-process: ${c(n.libelle, 'to be specified')}. The dashed escalation interrupts nothing: the token of the sub-process stays where it is, and a second token takes the path of whoever must handle the issue.`;
         case 'aiguillage':
+          if (pas.parDefaut)
+            return `To the question ${c(n.libelle, '(to be written)')}, none of the other answers fits. The token takes the default path${pas.reponse?.trim() ? `, ${c(pas.reponse, '')}` : ''}: that is what the arrow with a small slash means. The other paths will not be taken.`;
           return `To the question ${c(n.libelle, '(to be written)')}, the answer is ${c(pas.reponse ?? '', '(no answer)')}. An exclusive gateway sends the token down this path only; the others will not be taken.`;
         case 'ouverture-evenements':
           return `Of all the awaited events, ${c(pas.reponse ?? '', 'this one (to be specified)')} comes first. The event-based gateway sends the token down its path; the other events are no longer awaited.`;
@@ -504,6 +642,8 @@ const MOTS: Record<Langue, Mots> = {
         case 'ouverture-inclusive': {
           const vraies = pas.conditions ?? [];
           const nombre = vraies.length;
+          if (pas.parDefaut)
+            return `To the question ${c(n.libelle, '(to be written)')}, no condition holds. The token takes the default path only${vraies[0]?.trim() ? `, ${c(vraies[0], '')}` : ''}, the one whose arrow has a small slash: without it, the process would be stuck here. The merge will wait for it alone.`;
           return `To the question ${c(n.libelle, '(to be written)')}, ${nombre > 1 ? `${nombre} conditions hold: ${et(vraies, c, 'and', '(no condition)')}` : `only the condition ${c(vraies[0] ?? '', '(no condition)')} holds`}. The inclusive gateway sends a token down ${nombre > 1 ? 'each of these paths' : 'this path'}, and only there: a decision would have taken just one, a parallel gateway would have started them all. Its merge will wait for ${nombre > 1 ? 'these paths' : 'it'} only.`;
         }
         case 'jonction-inclusive':
@@ -517,11 +657,17 @@ const MOTS: Record<Langue, Mots> = {
             ? `${qui} checks: ${c(n.libelle, '(to be written)')}. The answer is ${c(pas.reponse ?? '', '(no answer)')}: the token goes back, through the corrections if any, for a new round.`
             : `${qui} checks: ${c(n.libelle, '(to be written)')}. The answer is ${c(pas.reponse ?? '', '(no answer)')}: the token leaves the loop and the process goes on.`;
         case 'bordure-delai':
+          if (pas.arretDuCadre)
+            return `Time ran out before the sub-process was done: ${c(n.libelle, 'delay to be specified')}. The timer on the border of the frame interrupts it as a whole: ${tokensStopped(pas.arretDuCadre.arretes)}, whatever step it had reached, and a token takes the path planned for this case.`;
+          if (surUnAppel)
+            return `Time ran out before the called process${nom === null ? '' : ` ${c(nom, '')}`} was done: ${c(n.libelle, 'delay to be specified')}. The timer on the edge of the call stops it, wherever it has got to, and the token takes the path planned for this case, here, in the process that had started it.`;
           return `Time ran out before the work was done: ${c(n.libelle, 'delay to be specified')}. The timer on the edge of the task interrupts it: the work is dropped, and the token takes the path planned for this case.`;
         case 'bordure-erreur':
+          if (surUnAppel)
+            return `The called process${nom === null ? '' : ` ${c(nom, '')}`} failed: ${c(n.libelle, 'failure to be specified')}. The error on the edge of the call catches it: it is not carried on, and the token takes the path planned for this case, here, in the process that had started it.`;
           return `The work failed: ${c(n.libelle, 'failure to be specified')}. The error on the edge of the task interrupts it: it is not carried on, and the token takes the path planned for this case.`;
         case 'bordure-relance':
-          return `Time has passed and the work is not done: ${c(n.libelle, 'delay to be specified')}. The dashed timer interrupts nothing: the task's token stays where it is, and a second token takes the follow-up path. ${
+          return `Time has passed and the ${pas.aCoteDuCadre ? 'sub-process' : surUnAppel ? `called process${nom === null ? '' : ` ${c(nom, '')}`}` : 'work'} is not done: ${c(n.libelle, 'delay to be specified')}. The dashed timer interrupts nothing: ${pas.aCoteDuCadre ? 'what is under way in the frame stays there' : surUnAppel ? 'the called process goes on, and the token stays on the call' : "the task's token stays where it is"}, and ${pas.aCoteDuCadre ? 'another' : 'a second'} token takes the follow-up path. ${
             pas.encore
               ? 'The delay has come round again: the cycle timer sends a new follow-up, with its own token.'
               : n.cyclique
@@ -529,14 +675,31 @@ const MOTS: Record<Langue, Mots> = {
                 : 'It will fire only once.'
           }`;
         case 'bordure-message':
+          if (pas.arretDuCadre)
+            return `A message arrives during the sub-process: ${c(n.libelle, 'message to be specified')}. The envelope on the border of the frame interrupts it as a whole: ${tokensStopped(pas.arretDuCadre.arretes)}, whatever step it had reached, and a token takes the path planned for this message.`;
+          if (surUnAppel)
+            return `A message arrives while the called process${nom === null ? '' : ` ${c(nom, '')}`} is running: ${c(n.libelle, 'message to be specified')}. The envelope on the edge of the call stops it, wherever it has got to, and the token takes the path planned for this message, here, in the process that had started it.`;
           return `A message arrives during the work: ${c(n.libelle, 'message to be specified')}. The envelope on the edge of the task interrupts it: the work is dropped, and the token takes the path planned for this message.`;
         case 'bordure-message-a-cote':
+          if (pas.aCoteDuCadre)
+            return `A message arrives during the sub-process: ${c(n.libelle, 'message to be specified')}. The dashed envelope interrupts nothing: what is under way in the frame stays there, and another token goes to handle the message. It will fire only once.`;
+          if (surUnAppel)
+            return `A message arrives while the called process${nom === null ? '' : ` ${c(nom, '')}`} is running: ${c(n.libelle, 'message to be specified')}. The dashed envelope interrupts nothing: the called process goes on, the token stays on the call, and a second token goes to handle the message. It will fire only once.`;
           return `A message arrives during the work: ${c(n.libelle, 'message to be specified')}. The dashed envelope interrupts nothing: the task's token stays where it is, and a second token goes to handle the message. It will fire only once.`;
+        case 'bordure-condition':
+          if (pas.arretDuCadre)
+            return `A condition becomes true during the sub-process: ${c(n.libelle, 'condition to be specified')}. Nobody announced it: someone had to watch for it. The lined sheet on the border of the frame interrupts it as a whole: ${tokensStopped(pas.arretDuCadre.arretes)}, whatever step it had reached, and a token takes the path planned for this condition.`;
+          return `A condition becomes true during the work: ${c(n.libelle, 'condition to be specified')}. Nobody announced it: someone had to watch for it. The lined sheet on the edge of the task interrupts it: the work is dropped, and the token takes the path planned for this condition.`;
+        case 'bordure-condition-a-cote':
+          if (pas.aCoteDuCadre)
+            return `A condition becomes true during the sub-process: ${c(n.libelle, 'condition to be specified')}. Nobody announced it: someone had to watch for it. The dashed lined sheet interrupts nothing: what is under way in the frame stays there, and another token goes to deal with it. It will fire only once.`;
+          return `A condition becomes true during the work: ${c(n.libelle, 'condition to be specified')}. Nobody announced it: someone had to watch for it. The dashed lined sheet interrupts nothing: the task's token stays where it is, and a second token goes to deal with it. It will fire only once.`;
         case 'fin':
-          if (n.finDuMessage) return 'The message is handled: its end consumes its token. The work during which it arrived goes on.';
+          if (n.finDuMessage) return 'The message is handled: its end consumes its token. What was under way when it arrived goes on.';
+          if (n.finDeCondition) return 'The condition has been dealt with: this end consumes its token. What was under way when it became true goes on.';
           if (n.finDEscalade) return 'The escalated issue is handled: its end consumes its token. The sub-process went on without waiting for it.';
           return n.finDeRelance
-            ? 'The follow-up is done: its end consumes its token. The work it accompanied goes on.'
+            ? 'The follow-up is done: its end consumes its token. What it accompanied goes on.'
             : `The token reaches the end: ${c(n.libelle, 'outcome to be named')}. An end event consumes the token.`;
         case 'fin-arret':
           return `The token reaches the end: ${c(n.libelle, 'outcome to be named')}. The filled disc means this end stops everything: ${
@@ -565,6 +728,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'debut':
         case 'debut-echeance':
         case 'debut-message':
+        case 'debut-condition':
           return MOTS.en.debut(c(n.libelle, 'the trigger is still to be written'));
       }
     },
@@ -574,10 +738,22 @@ const MOTS: Record<Langue, Mots> = {
         : `The parallel merge is waiting: ${a.arrives} path${a.arrives > 1 ? 's' : ''} out of ${a.attendus} ${a.arrives > 1 ? 'have' : 'has'} arrived. It lets nothing through until all have.`,
     encoreEnCours: 'Other paths are still under way.',
     gestePourChaque: (q) => `, for each ${q}`,
+    entreePourChaque: (q, mode) =>
+      `This frame is done again for each ${q}, ${mode === 'en-meme-temps' ? 'all at the same time: each has its own token inside' : 'one after the other: a token enters for each, in turn'}. We follow just one here, as the list may be long.`,
+    sortiePourChaque: (q, mode) =>
+      `We followed just one ${q}: in reality, the token leaves the frame only ${mode === 'en-meme-temps' ? 'once every item is finished' : 'after the last item'}.`,
     recitPourChaque: (q, mode) =>
       mode === 'en-meme-temps'
         ? `This work was done for each ${q}, all at the same time: the token moved on only once the last one was finished. One step only, as the list may be long.`
         : `This work was done for each ${q}, one after the other: the token moved on only after the last one. One step only, as the list may be long.`,
+    recitBases: (lues, misesAJour) =>
+      [
+        lues.length ? `${lues.join(', ')} was looked up.` : '',
+        misesAJour.length ? `${misesAJour.join(', ')} was updated.` : '',
+        'The token does not enter a database: it will still be there once the process is over.',
+      ]
+        .filter(Boolean)
+        .join(' '),
     recitDocuments: (lus, produits) =>
       [
         lus.length ? `This work relied on ${lus.join(', ')}.` : '',
@@ -596,10 +772,12 @@ const quiPour = (n: Noeud, langue: Langue): string => n.acteur.trim() || MOTS[la
 export const intitulerLePas = (graphe: GrapheDeFlux, pas: Pas, langue: Langue = 'fr', nomAppele: string | null = null): string => {
   const n = graphe.noeuds.find((x) => x.id === pas.noeudId);
   if (!n) return '';
-  const geste = MOTS[langue].geste(n, pas, quiPour(n, langue), nomAppele);
-  if (!n.repetition) return geste;
+  const geste = MOTS[langue].geste(n, pas, quiPour(n, langue), nomAppele, appelPorteur(graphe, n) !== undefined);
+  const r = n.repetition ?? (n.genre === 'debut-du-sous-processus' ? repetitionDuCadre(graphe, n) : undefined);
+  if (!r) return geste;
   // « Comptable : « vérifier » » devient « Comptable, pour chaque « ligne » : « vérifier » ».
-  const quoi = MOTS[langue].cite(n.repetition.quoi, langue === 'fr' ? 'élément' : 'item');
+  const quoi = MOTS[langue].cite(r.quoi, langue === 'fr' ? 'élément' : 'item');
+  if (n.genre === 'appel' || n.genre === 'sous-processus' || n.genre === 'debut-du-sous-processus') return `${geste}${MOTS[langue].gestePourChaque(quoi)}`;
   const deux = geste.indexOf(langue === 'fr' ? ' :' : ':');
   return deux < 0 ? geste : `${geste.slice(0, deux)}${MOTS[langue].gestePourChaque(quoi)}${geste.slice(deux)}`;
 };
@@ -614,14 +792,22 @@ export const raconterLePas = (
 ): string => {
   const n = graphe.noeuds.find((x) => x.id === pas.noeudId);
   if (!n) return '';
-  const dit = MOTS[langue].recit(n, pas, quiPour(n, langue), nomAppele);
-  const avecListe = n.repetition
-    ? `${dit} ${MOTS[langue].recitPourChaque(MOTS[langue].cite(n.repetition.quoi, langue === 'fr' ? 'élément' : 'item'), n.repetition.mode)}`
-    : dit;
+  const dit = MOTS[langue].recit(n, pas, quiPour(n, langue), nomAppele, appelPorteur(graphe, n) !== undefined);
+  const duCadre = repetitionDuCadre(graphe, n);
+  const r = n.repetition ?? duCadre;
+  const { recitPourChaque, entreePourChaque, sortiePourChaque, cite } = MOTS[langue];
+  const raconter = !duCadre ? recitPourChaque : n.genre === 'debut-du-sous-processus' ? entreePourChaque : sortiePourChaque;
+  const avecListe = r ? `${dit} ${raconter(cite(r.quoi, langue === 'fr' ? 'élément' : 'item'), r.mode)}` : dit;
   const docs = graphe.documents.filter((d) => d.activite === n.id);
-  const noms = (sens: 'lu' | 'produit') =>
-    docs.filter((d) => d.sens === sens).map((d) => MOTS[langue].cite(d.nom, langue === 'fr' ? 'un document à nommer' : 'a document to be named'));
-  const avecDocs = docs.length ? `${avecListe} ${MOTS[langue].recitDocuments(noms('lu'), noms('produit'))}` : avecListe;
+  const noms = (base: boolean, sens: 'lu' | 'produit') =>
+    docs
+      .filter((d) => estUneBase(d) === base && d.sens === sens)
+      .map((d) => MOTS[langue].cite(d.nom, langue === 'fr' ? (base ? 'une base à nommer' : 'un document à nommer') : base ? 'a database to be named' : 'a document to be named'));
+  const avecDocs = [
+    avecListe,
+    ...(docs.some((d) => !estUneBase(d)) ? [MOTS[langue].recitDocuments(noms(false, 'lu'), noms(false, 'produit'))] : []),
+    ...(docs.some(estUneBase) ? [MOTS[langue].recitBases(noms(true, 'lu'), noms(true, 'produit'))] : []),
+  ].join(' ');
   // Les notes de l'étape franchie, ou du sous-processus où l'on entre.
   const annotation = graphe.annotations.find((a) => a.cible === n.id || (n.genre === 'debut-du-sous-processus' && a.cible === n.dans));
   const textes = (annotation?.notes ?? []).filter((x) => x.texte.trim()).map((x) => MOTS[langue].cite(x.texte, ''));

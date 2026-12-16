@@ -49,6 +49,19 @@ const bpmnComplexe = `<?xml version="1.0" encoding="UTF-8"?>
   </bpmn:process>
 </bpmn:definitions>`;
 
+/** Un schéma rendu exécutable dans Camunda : une classe sur la tâche, une condition sous le nom d'une flèche. */
+const bpmnExecutable = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D">
+  <bpmn:process id="P" name="Traiter une offre" isExecutable="true">
+    <bpmn:startEvent id="S" name="Offre reçue" /><bpmn:sequenceFlow id="f0" sourceRef="S" targetRef="G" />
+    <bpmn:exclusiveGateway id="G" name="L’offre convient-elle ?" />
+    <bpmn:sequenceFlow id="f1" name="Oui" sourceRef="G" targetRef="T"><bpmn:conditionExpression>\${accord}</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="f2" name="Non" sourceRef="G" targetRef="J" />
+    <bpmn:serviceTask id="T" name="Répondre au fournisseur" camunda:class="test" /><bpmn:sequenceFlow id="f3" sourceRef="T" targetRef="J" />
+    <bpmn:exclusiveGateway id="J" /><bpmn:sequenceFlow id="f4" sourceRef="J" targetRef="E" /><bpmn:endEvent id="E" name="Offre traitée" />
+  </bpmn:process>
+</bpmn:definitions>`;
+
 /** Un schéma emmêlé : deux chemins partis du même « + » se retrouvent en des points différents. */
 const bpmnEmmele = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D">
@@ -124,7 +137,7 @@ export const parcours = [
       await onglet.locator('summary', { hasText: /points? à revoir/ }).click();
       dit = await etat(p);
       // Ce qui est laissé de côté se dit en nom courant, suivi du nom technique.
-      for (const attendu of ['Groupe (group)', 'Stock de données (dataStoreReference) « Base clients »', 'Événement émis, signal (intermediateThrowEvent · signal) « Litige instruit »', 'laissé de côté, le récit n’a rien pour le dire'])
+      for (const attendu of ['Groupe (group)', 'Entrepôt de données (dataStoreReference) « Base clients »', 'Événement émis, signal (intermediateThrowEvent · signal) « Litige instruit »', 'laissé de côté, le récit n’a rien pour le dire'])
         p.verifier(dit.includes(attendu), `Le rapport devait mentionner « ${attendu} » ; il dit : ${dit}`);
       await p.capture('rapport');
       await compris(p);
@@ -176,6 +189,24 @@ export const parcours = [
         const enTrop = apres.filter((a) => !avant.includes(a));
         p.verifier(!manquent.length && !enTrop.length, `${nom} : rouvert depuis son export, le schéma devait être le même. Rapport : ${dit}\n  Perdu : ${manquent.join('\n    ')}\n  Ajouté : ${enTrop.join('\n    ')}`);
       }
+    },
+  },
+  {
+    id: 'P37d',
+    titre: 'Import BPMN : un schéma rendu exécutable dans Camunda ; le rapport dit d’emblée ce qui n’est pas gardé',
+    jouer: async (p) => {
+      await ouvrir(p, 'executable.bpmn', bpmnExecutable);
+      // Sans un clic : le rapport est déjà déplié.
+      const dit = await etat(p);
+      for (const attendu of [
+        'Réglages propres à Camunda 7, sur « Répondre au fournisseur » : l’atelier ne les garde pas, un nouvel export ne les contiendra plus. Conservez le fichier d’origine.',
+        'Conditions ou scripts d’exécution, sur « Oui » : l’atelier ne les garde pas',
+      ])
+        p.verifier(dit.includes(attendu), `Le rapport devait dire, sans clic : « ${attendu} » ; il dit : ${dit}`);
+      await p.capture('reglages-d-execution');
+      await compris(p);
+      const bpmn = await exporter(p, 'bpmn');
+      p.verifier(!/camunda|accord/.test(bpmn.contenu ?? ''), 'L’export ne devait plus porter les réglages, comme le rapport l’annonce.');
     },
   },
   {

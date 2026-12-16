@@ -101,7 +101,7 @@ export const parcours = [
       p.verifier(!(await p.symbole(/^Passerelle exclusive, entrée de boucle/).count()), '« Accueillir un nouveau collaborateur » ne devait pas avoir de boucle au départ.');
       // Le dernier « Et ensuite ? » du récit est celui du fil principal, après la dernière étape.
       await recit.getByRole('button', { name: /Et ensuite \?/ }).last().click();
-      await recit.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /On vérifie, et l’on refait si ce n’est pas bon/ }).click();
+      await recit.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /^On vérifie, et l’on recommence/ }).click();
       await p.attendre(250);
       await p.voir('Un travail à refaire tant que le contrôle n’est pas bon :', recit);
       p.verifier(await p.symbole(/^Passerelle exclusive, entrée de boucle/).isVisible(), 'La boucle ajoutée devait dessiner un losange d’entrée de boucle.');
@@ -110,7 +110,7 @@ export const parcours = [
 
       // Un travail dans la boucle, un contrôle, mais aucune correction : le coach le signale.
       await recit.getByRole('button', { name: /Quel travail peut avoir à être refait \?/ }).click();
-      await recit.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /Quelqu’un fait quelque chose/ }).click();
+      await recit.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /On fait quelque chose/ }).click();
       await p.attendre(200);
       await onglet.keyboard.type('Vérifier les pièces du dossier');
       await recit.getByRole('textbox', { name: 'Quel contrôle ?' }).last().fill('Le dossier est-il complet ?');

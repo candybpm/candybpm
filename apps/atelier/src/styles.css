@@ -152,11 +152,13 @@ svg [role='button']:focus-visible {
 
 /* Dans la couche des composants : une classe utilitaire posée sur un blanc (taille, graisse) l'emporte. */
 @layer components {
-  /* Un blanc à remplir dans une phrase : souligné, sans boîte. */
+  /* Un blanc dans une phrase. Vide, c'est une case : un fond et un trait plein disent « à compléter » (WCAG 1.4.11).
+     Rempli, il redevient du texte, souligné d'un pointillé qui dit « modifiable ». */
   .blanc {
-    background: transparent;
+    background: color-mix(in srgb, var(--encre-douce) 9%, transparent);
     border: 0;
-    border-bottom: 1.5px dashed var(--trait);
+    border-bottom: 1.5px solid var(--encre-douce);
+    border-radius: 4px 4px 0 0;
     padding: 1px 2px;
     color: var(--encre);
     font: inherit;
@@ -193,11 +195,12 @@ svg [role='button']:focus-visible {
     opacity: 1;
     font-style: italic;
   }
-  /* Un blanc rempli se tait : seul ce qui reste à dire porte son pointillé. Le survol le rappelle modifiable. */
-  .blanc:not(select):not(:placeholder-shown) {
-    border-bottom-color: transparent;
+  .blanc:not(:placeholder-shown) {
+    background: transparent;
+    border-bottom: 1.5px dotted color-mix(in srgb, var(--encre-douce) 75%, transparent);
   }
   .blanc:hover {
+    background: color-mix(in srgb, var(--encre-douce) 9%, transparent);
     border-bottom-color: var(--encre-douce);
   }
   /* Les acteurs connus se proposent à la frappe ; la flèche de Chromium laissait un trou après le nom. */
@@ -213,7 +216,8 @@ svg [role='button']:focus-visible {
     padding: 1px 3px;
     margin-left: -3px;
   }
-  .blanc:focus {
+  .blanc:focus,
+  .blanc:focus:not(:placeholder-shown) {
     outline: none;
     border-bottom: 1.5px solid var(--accent);
     background: var(--accent-doux);
@@ -278,7 +282,7 @@ svg [role='button']:focus-visible {
    Une opacité réduite le faisait tomber sous 4,5:1. */
 [data-bloc] {
   /* Assez pour passer sous l'en-tête collant du récit (titre et acteurs) sans y disparaître. */
-  scroll-margin-top: 104px;
+  scroll-margin-top: calc(var(--entete, 92px) + 12px);
   transition:
     filter 220ms ease,
     box-shadow 260ms ease,
@@ -364,6 +368,10 @@ svg [role='button']:focus-visible {
    garde 4,5:1 ; contrastes.test.ts le vérifie à partir de --part-du-voile. */
 [data-recit] {
   --part-du-voile: 12%;
+}
+/* Un champ ou un bouton du fil qui prend le focus au clavier s'arrête sous l'en-tête collant (WCAG 2.4.11). */
+.fil :is(input, textarea, select, button) {
+  scroll-margin-top: calc(var(--entete, 92px) + 12px);
 }
 [data-tete] {
   border-radius: 0.75rem;

@@ -100,6 +100,7 @@ export const parcours = [
       const attendus = [
         ['le calendrier', 'Événement de début minuterie. '],
         ['un message', 'Événement de début message. '],
+        ['une condition', 'Événement de début conditionnel. '],
         ['un événement', 'Événement de début. '],
       ];
       for (const [choix, symbole] of attendus) {
@@ -110,7 +111,7 @@ export const parcours = [
       }
       await onglet.keyboard.press('ArrowLeft');
       await p.attendre(200);
-      p.verifier(await declenchePar.getByRole('radio', { name: 'un message' }).isChecked(), 'La flèche gauche devait revenir sur « un message ».');
+      p.verifier(await declenchePar.getByRole('radio', { name: 'une condition' }).isChecked(), 'La flèche gauche devait revenir sur « une condition ».');
 
       // 5. De nouveau sur le calendrier : la minuterie de début ouvre la légende, et le BPMN la porte.
       await declenchePar.getByText('le calendrier').click();

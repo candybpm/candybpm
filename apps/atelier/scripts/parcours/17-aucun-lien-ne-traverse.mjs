@@ -69,6 +69,18 @@ const mesurerLeSchema = (onglet) =>
     return { boites, liens };
   });
 
+/** Les couples de liens qui se coupent ; deux liens qui se touchent à un bout ne se coupent pas. */
+const croisements = (liens) => {
+  const troncons = liens.flatMap(({ pts }, lien) => pts.slice(1).map((q, i) => ({ lien, p: pts[i], q })));
+  const entre = (v, a, b) => v > Math.min(a, b) + 1 && v < Math.max(a, b) - 1;
+  return troncons.flatMap((h) =>
+    h.p[1] !== h.q[1] ? [] : troncons.filter((v) => v.lien !== h.lien && v.p[0] === v.q[0] && entre(v.p[0], h.p[0], h.q[0]) && entre(h.p[1], v.p[1], v.q[1])).map((v) => `${Math.round(v.p[0])},${Math.round(h.p[1])}`),
+  );
+};
+
+/** Une facture payée par un acteur, ou renvoyée par un autre : le chemin du paiement remonte au résultat. */
+const FACTURE = {"format": "atelier-de-processus/processus", "version": 1, "processus": {"id": "proc-d6d8122c", "nom": "Payer une facture fournisseur", "service": "Comptabilité", "declencheur": "Facture reçue", "resultat": "Facture payée", "beneficiaire": "Le fournisseur", "etapes": [{"id": "act-3277cf89", "type": "activite", "libelle": "Vérifier la facture", "acteur": "Comptable", "executant": "personne"}, {"id": "dec-de033a8c", "type": "decision", "libelle": "Facture conforme ?", "acteur": "Comptable", "chemins": [{"id": "ch-547add43", "reponse": "Oui", "etapes": [{"id": "act-73852941", "type": "activite", "libelle": "Valider le paiement", "acteur": "Responsable", "executant": "personne"}], "fin": null}, {"id": "ch-9341a492", "reponse": "Non", "etapes": [{"id": "act-522a0762", "type": "activite", "libelle": "Renvoyer au fournisseur", "acteur": "Comptable", "executant": "personne"}], "fin": {"libelle": "Facture renvoyée"}}]}], "rejeux": [], "modification": {"par": "", "le": "2026-12-16T02:59"}}, "appeles": []};
+
 const EXEMPLES = ['Payer un fournisseur', 'Commander auprès d’un fournisseur', 'Accueillir un nouveau collaborateur', 'Clôturer le mois'];
 
 export const parcours = [
@@ -179,6 +191,23 @@ export const parcours = [
           p.verifier(l.y0 >= bande.y0 && l.y1 <= bande.y1, `Le libellé de ${lu.noms[id]} (y ${l.y0} à ${l.y1}) devait tenir dans le couloir « ${c.nom} » (y ${bande.y0} à ${bande.y1}).`);
         }
       }
+    },
+  },
+  {
+    id: 'P17c',
+    titre: 'Une réponse qui s’arrête, l’autre chez un autre acteur : leurs flèches ne se croisent pas',
+    jouer: async (p) => {
+      const { onglet } = p;
+      await onglet.locator('input[type="file"]').first().setInputFiles({ name: 'facture.processus.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(FACTURE)) });
+      await p.voir('Payer une facture fournisseur', onglet.getByRole('combobox', { name: 'Processus', exact: true }));
+      await p.attendre(300);
+      const { boites, liens } = await mesurerLeSchema(onglet);
+      p.verifier(liens.length === 6, `Le schéma devait avoir six flèches ; il en a ${liens.length}.`);
+      const coupes = croisements(liens);
+      p.verifier(!coupes.length, `Aucune flèche ne devait en croiser une autre ; croisement en ${coupes.join(' et ')}.`);
+      const fautes = traversees(boites, liens);
+      p.verifier(!fautes.length, `${fautes.join(' ; ')}.`);
+      await p.capture('facture', p.schema());
     },
   },
 ];

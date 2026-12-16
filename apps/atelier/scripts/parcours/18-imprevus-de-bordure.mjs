@@ -2,7 +2,7 @@
 import { avancerJusqua } from './39-echec-de-sous-processus.mjs';
 
 /** La ligne du récit dont le champ « Fait quoi ? » porte `texte`. */
-const etapeDuRecit = async (onglet, texte) => {
+export const etapeDuRecit = async (onglet, texte) => {
   const champs = onglet.getByRole('region', { name: 'Le récit' }).getByRole('textbox', { name: 'Fait quoi ?' });
   for (let i = 0; i < (await champs.count()); i++) if ((await champs.nth(i).inputValue()) === texte) return { champ: champs.nth(i), ligne: champs.nth(i).locator('xpath=ancestor::li[1]') };
   throw new Error(`Le récit n'a pas d'étape « ${texte} ».`);
@@ -58,10 +58,11 @@ export const parcours = [
       await onglet.getByRole('button', { name: 'Déplier le récit' }).click();
       const { champ, ligne } = await etapeDuRecit(onglet, 'Émettre le virement');
       await champ.click();
-      await ligne.getByRole('button', { name: 'Et si ça prend trop de temps ?' }).click();
+      await ligne.getByRole('button', { name: 'Et si… ?' }).click();
+      await ligne.getByRole('button', { name: 'le temps passe', exact: true }).click();
       await ligne.getByRole('textbox', { name: 'Au bout de combien de temps ?' }).fill('3 jours sans débit');
       await ligne.getByRole('button', { name: '+ Que fait-on à la place ?' }).click();
-      await ligne.getByRole('button', { name: /^Quelqu’un fait quelque chose/ }).click();
+      await ligne.getByRole('button', { name: /^On fait quelque chose/ }).click();
       const delai = ligne.getByRole('listitem').filter({ hasText: 'Si ça prend trop de temps :' });
       await delai.getByRole('textbox', { name: 'Fait quoi ?' }).last().fill('Appeler la banque');
       await p.attendre(250);

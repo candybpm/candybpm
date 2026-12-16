@@ -1,6 +1,6 @@
 /** Les refus et les constats du domaine, dits en phrases pour l'utilisateur. */
 
-import { trouverEtape, type Atelier, type Constat, type Processus, type Refus } from '@atelier/domaine';
+import { trouverEtape, type Atelier, type CibleDeConseil, type Constat, type Processus, type Refus } from '@atelier/domaine';
 import type { Remarque } from '@atelier/projections';
 import type { Textes } from './fr';
 
@@ -77,6 +77,10 @@ const direElement = (t: Textes, element: string): string => {
 
 /** Une ligne du rapport d'import ; le processus n'est nommé que si le fichier en avait plusieurs. */
 export const direRemarque = (t: Textes, remarque: Remarque, plusieurs: boolean): string => {
+  if (remarque.code === 'reglages') {
+    const noms = [...new Set(remarque.elements.filter(Boolean))].slice(0, 3);
+    return t.importBpmn.reglages(remarque.outil, noms.map(t.cite), remarque.elements.length - noms.length);
+  }
   const processus = t.cite(remarque.processus.trim() || t.sansNom);
   switch (remarque.code) {
     case 'approche':
@@ -91,4 +95,11 @@ export const direRemarque = (t: Textes, remarque: Remarque, plusieurs: boolean):
     case 'appel-circulaire':
       return t.importBpmn.appelCirculaire(processus, t.cite(remarque.nom));
   }
+};
+
+/** Où portait un conseil écarté : « sur « Payer la facture » », « sur « Tout commence quand » », « sur tout le processus ». */
+export const direCible = (t: Textes, processus: Processus, cible: CibleDeConseil): string => {
+  if (cible.sorte === 'processus') return t.coach.surLeProcessus;
+  if (cible.sorte === 'etape') return t.coach.surLEtape(libelleDe(t, processus, cible.etapeId));
+  return t.coach.surLeCadre(cible.champ === 'nom' ? t.cadre.nom : (t.cadre[cible.champ][0] ?? ''));
 };

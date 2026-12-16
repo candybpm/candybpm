@@ -112,9 +112,35 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await auditer(onglet, `${theme} · à propos et version`);
   await onglet.keyboard.press('Escape');
 
+  // Donner un avis : la fenêtre avec sa capture, puis le mail préparé. Le lien du mail est retenu, aucune messagerie ne s'ouvre.
+  await onglet.evaluate(() => document.addEventListener('click', (e) => e.target.closest?.('a[href^="mailto:"]') && e.preventDefault(), true));
+  await onglet.locator('header summary', { hasText: /^v\d/ }).click();
+  await onglet.getByRole('button', { name: /^(Donner un avis|Give feedback)$/ }).click();
+  const avis = onglet.getByRole('dialog');
+  await avis.getByRole('textbox').fill(nom('Une flèche traverse une étape', 'An arrow crosses a step'));
+  await avis.getByRole('checkbox').check();
+  await avis.locator('canvas').waitFor();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · donner un avis`);
+  await avis.getByRole('button', { name: /^(Préparer le mail|Prepare the email)$/ }).click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · avis, le mail préparé`);
+  await onglet.keyboard.press('Escape');
+
   await onglet.getByRole('button', { name: /^(Supprimer|Delete)$/ }).click();
   await onglet.waitForTimeout(200);
   await auditer(onglet, `${theme} · confirmation`);
+  await onglet.keyboard.press('Escape');
+
+  // Renommer partout, une fois un nom choisi et les conséquences affichées.
+  await onglet.getByRole('combobox', { name: /^(Processus|Process)$/ }).click();
+  await onglet.getByRole('button', { name: /^(Renommer partout|Rename everywhere)/ }).click();
+  const fenetre = onglet.getByRole('dialog');
+  await fenetre.locator('select').selectOption('Manager');
+  await fenetre.locator('input[list]').fill(nom('Chargé RH', 'HR officer'));
+  await fenetre.getByRole('checkbox').first().check();
+  await onglet.waitForTimeout(200);
+  await auditer(onglet, `${theme} · renommer partout`);
   await onglet.keyboard.press('Escape');
 
   // L'import d'un schéma BPMN d'un autre outil, et son rapport déplié.
@@ -123,6 +149,37 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await onglet.waitForTimeout(200);
   await auditer(onglet, `${theme} · rapport d'import BPMN`);
   await onglet.getByRole('button', { name: /^(Compris|Got it)$/ }).click();
+
+  // Écarter un conseil : la question du motif, puis la liste des conseils écartés, dépliée.
+  await onglet.getByRole('button', { name: /^(Nouveau|New)$/ }).click();
+  await onglet.waitForTimeout(300);
+  const recit = onglet.locator('[data-recit]');
+  await recit.getByRole('button', { name: /Raconter la première étape|\+ Et ensuite|Tell the first step|\+ What next/ }).last().click();
+  // La recherche avec ses mots, et ses propositions ; puis la planche de tous les symboles, une règle dépliée.
+  await recit.getByRole('textbox', { name: /^(Ou dites-le avec vos mots|Or say it in your own words)$/ }).fill(nom('on attend la réponse, 8 jours au plus', 'we wait for the answer, 8 days at most'));
+  await onglet.waitForTimeout(200);
+  await auditer(onglet, `${theme} · chercher avec ses mots`);
+  await recit.getByRole('textbox', { name: /^(Ou dites-le avec vos mots|Or say it in your own words)$/ }).fill('xylophone');
+  await recit.getByRole('button', { name: /^(Voir tous les symboles|See all the symbols)$/ }).click();
+  await onglet.locator('[data-planche] [data-symbole] button').first().click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · planche des symboles`);
+  await onglet.keyboard.press('Escape');
+  await onglet.getByRole('button', { name: /On fait quelque chose|We do something/ }).first().click();
+  // « Changer en… » ouvert : les six gestes, dont celui de l'étape, grisé.
+  await onglet.getByRole('button', { name: /^(Changer en…|Change into…)$/ }).first().click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · changer une étape en autre chose`);
+  await onglet.keyboard.press('Escape');
+  const conseil = onglet.locator('li[data-etape] [data-conseil]').first();
+  await conseil.getByRole('button', { name: /^(Écarter|Dismiss)…/ }).click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · motif d'un conseil écarté`);
+  await conseil.getByRole('textbox').fill(nom('C’est le mot de notre métier', 'It is the word of our trade'));
+  await onglet.keyboard.press('Enter');
+  await onglet.locator('[data-conseils-ecartes] summary').click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · conseils écartés`);
 
   // 8.7 : changer de langue change celle de la page.
   await onglet.getByRole('button', { name: fr ? /English/i : /français/i }).first().click();

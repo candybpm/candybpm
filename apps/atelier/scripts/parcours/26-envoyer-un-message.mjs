@@ -134,7 +134,7 @@ export const parcours = [
 
       // 3. Un envoi ajouté sans objet : le coach le demande ; rempli, l'enveloppe pleine apparaît dans le couloir de l'acteur.
       const finDuRecit = recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last();
-      await ajouter(p, finDuRecit, /^On envoie un message/);
+      await ajouter(p, finDuRecit, /^On prévient/);
       const nouvel = etape(p, 'envoie le message :');
       await p.voir('Conseil : Quel message envoie-t-on ?', nouvel);
       const qui = await nouvel.getByRole('combobox', { name: /^(Qui \?|Quel logiciel \?)$/ }).inputValue();
@@ -147,7 +147,7 @@ export const parcours = [
       p.verifier(avis.y > couloir.y && avis.y < couloir.y + couloir.h, `L’envoi « Avis de paiement » devait être dans le couloir de « ${qui} », celui qui l’envoie.`);
 
       // 5. Une attente sans objet : le coach demande « Qu’attend-on ? », et plus « Que attend-on ? ».
-      await ajouter(p, recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last(), /^On attend(?! le premier)/);
+      await ajouter(p, recit(p).getByRole('button', { name: '+ Et ensuite ?' }).last(), /^On attend/);
       await p.voir('Conseil : Qu’attend-on ?');
       await p.nePasVoir('Que attend-on');
     },

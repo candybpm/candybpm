@@ -57,7 +57,9 @@ describe('coach : les intitulés d’activité', () => {
     ['Gérer les congés', ['activite-verbe-vague']],
     ['Vérifie le dossier', ['activite-pas-infinitif']],
     ['', ['activite-sans-intitule']],
-    ['Vérifier que la pièce jointe correspond bien au formulaire signé', ['activite-trop-longue']],
+    // Neuf mots courts tiennent dans la boîte, mais c'est déjà une phrase ; plus long, le schéma le couperait : on le dit.
+    ['Dire au client où en est le dossier ce soir', ['activite-trop-longue']],
+    ['Vérifier que la pièce jointe correspond bien au formulaire signé', ['intitule-coupe']],
   ] as const)('« %s »', (libelle, attendu) => {
     expect(avecActivite(libelle)).toEqual(attendu);
   });

@@ -1,7 +1,7 @@
-import { couper, ligneDuLibelle, placeDuLibelleDuBord, SIGNES_DU_MESSAGE, lire, type Disposition, type GrapheDeFlux, type Noeud, type Point } from '@atelier/projections';
+import { bordsSerres, couper, estUneBoiteMarquee, ligneDuLibelle, placeDuLibelleDuBord, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point } from '@atelier/projections';
 import { Fragment } from 'react';
 import { useTextes } from '../textes/langue';
-import { Crochet, Feuille, Symbole } from './Symbole';
+import { Barres, Crochet, Cylindre, Feuille, Symbole } from './Symbole';
 import { teinteDe, type Teintes } from './teintes';
 
 interface Props {
@@ -227,7 +227,8 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         cercle de début.
       */}
       {disposition.cadres.map((cadre) => {
-        const nom = graphe.sousProcessus.find((sp) => sp.id === cadre.id)?.libelle.trim() ?? '';
+        const sp = graphe.sousProcessus.find((s) => s.id === cadre.id);
+        const nom = sp?.libelle.trim() ?? '';
         const debut = graphe.noeuds.find((n) => n.genre === 'debut-du-sous-processus' && n.dans === cadre.id);
         if (!debut) return null;
         const estChoisi = choisi === debut.id;
@@ -256,6 +257,9 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
             <text x={cadre.x + 12} y={cadre.y + 17} fontSize={11.5} fontWeight={600} fill="var(--encre, #000)">
               {couper(nom || t.schema.aDecrire, Math.max(8, Math.floor((cadre.largeur - 24) / 6.5)), 1)[0]}
             </text>
+            {sp?.repetition && cadre.barres && (
+              <Barres mode={sp.repetition.mode} x={cadre.barres[0]} y={cadre.barres[1]} c={5} trait={estChoisi ? 'var(--accent, #000)' : 'var(--sym-trait, #000)'} />
+            )}
           </g>
         );
       })}
@@ -263,6 +267,13 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
       {disposition.arcs.map((trace) => (
         <path key={trace.id} d={tracer(trace.points)} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.5} markerEnd="url(#pointe)" />
       ))}
+      {/* Le flux par défaut : un petit trait en travers de la flèche. Décoratif ici, la lecture du losange le dit. */}
+      {disposition.arcs.map(
+        ({ id, barre }) =>
+          barre && (
+            <path key={`defaut-${id}`} data-par-defaut={id} aria-hidden="true" d={`M ${barre[0].join(' ')} L ${barre[1].join(' ')}`} fill="none" stroke="var(--encre, #000)" strokeWidth={1.8} strokeLinecap="round" />
+          ),
+      )}
       {disposition.flux.map((flux) => (
         <path
           key={flux.id}
@@ -276,20 +287,21 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
           markerEnd="url(#pointe-du-message)"
         />
       ))}
-      {/* Les documents : décoratifs ici, la lecture de leur activité les dit en entier. */}
+      {/* Les documents et les bases : décoratifs ici, la lecture de leur activité les dit en entier. */}
       {disposition.documents.map((place) => {
         const doc = graphe.documents.find((d) => d.id === place.id);
         const nom = doc?.nom.trim() ?? '';
+        const base = doc?.nature === 'base';
         const choisie = doc !== undefined && choisi === doc.activite;
         return (
           <g key={place.id} data-document={place.id} aria-hidden="true">
             <path d={tracer(place.association)} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.3} strokeDasharray="2 3" markerEnd="url(#pointe-du-document)" />
             <g transform={`translate(${place.x} ${place.y})`}>
-              <Feuille l={place.demiLargeur} h={place.demiHauteur} choisi={choisie} />
+              {base ? <Cylindre l={place.demiLargeur} h={place.demiHauteur} choisi={choisie} /> : <Feuille l={place.demiLargeur} h={place.demiHauteur} choisi={choisie} />}
             </g>
             {place.largeurDuNom >= 24 && (
               <text x={place.x + place.demiLargeur + 4} y={place.y + 4} fontSize={10.5} fill={nom ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'} fontStyle={nom ? undefined : 'italic'}>
-                {rogner(nom || t.schema.documentANommer, Math.floor(place.largeurDuNom / 5.6))}
+                {rogner(nom || (base ? t.schema.baseANommer : t.schema.documentANommer), Math.floor(place.largeurDuNom / 5.6))}
               </text>
             )}
           </g>
@@ -347,7 +359,9 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         const estChoisi = choisi === noeud.id;
         const estDesigne = !estChoisi && (designes?.has(noeud.id) ?? false);
         const lecture = lire(noeud, graphe, nomsAppeles.get(noeud.id) ?? null, t.langue === 'en' ? 'en' : 'fr');
-        const dansLaBoite = noeud.genre === 'activite' || noeud.genre === 'activite-logicielle' || noeud.genre === 'appel' || noeud.genre === 'sous-processus';
+        // La marque d'une tâche (personnage, main, engrenage, table) occupe le coin gauche : le texte se resserre et se décale à droite.
+        const marque = estUneBoiteMarquee(noeud.genre);
+        const dansLaBoite = noeud.genre === 'activite' || marque || noeud.genre === 'appel' || noeud.genre === 'sous-processus';
         // Le début et la fin d'un sous-processus déplié sont muets : son nom est écrit sur le cadre.
         const muet = noeud.genre === 'debut-du-sous-processus' || noeud.genre === 'fin-du-sous-processus';
         // La question d'une décision se pose du côté où aucun chemin ne part.
@@ -355,17 +369,18 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         const question = noeud.genre === 'aiguillage' || noeud.genre === 'ouverture-inclusive' || noeud.genre === 'controle-reprise';
         const auDessus = question && !versLeHaut;
         const texte = titre(noeud);
-        // L'engrenage d'une tâche de service occupe le coin gauche : le texte se resserre et se décale à droite.
-        const engrenage = noeud.genre === 'activite-logicielle';
+        // Cinq événements sur le bord d'un sous-processus replié : son « + » passe au-dessus d'eux, et son nom se serre.
+        const serre = bordsSerres(graphe, noeud);
+        const avecPlus = noeud.genre === 'appel' || noeud.genre === 'sous-processus';
         // Le nom d'un imprévu s'écrit sous le bord de l'activité, contre la verticale de son chemin de secours.
         const bord = noeud.accroche !== undefined;
-        const surLeBord = bord ? placeDuLibelleDuBord(graphe, noeud, place, disposition.arcs) : undefined;
+        const surLeBord = bord ? placeDuLibelleDuBord(graphe, noeud, place, disposition) : undefined;
         const aGauche = surLeBord?.aGauche ?? false;
         // Une enveloppe reliée à un partenaire écrit son nom à droite : le flux de message descend sous elle.
         const relie = noeud.partenaire !== undefined && disposition.flux.some((f) => f.noeud === noeud.id);
         const cadre = noeud.genre === 'debut-du-sous-processus' ? disposition.cadres.find((c) => c.id === noeud.dans) : undefined;
         const nomDuCadre = cadre ? graphe.sousProcessus.find((sp) => sp.id === cadre.id)?.libelle.trim() || t.schema.aDecrire : '';
-        const lignes = muet ? [] : dansLaBoite ? couper(texte, engrenage ? 16 : 19, 3) : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : couper(texte, question ? 24 : 20, 2);
+        const lignes = muet ? [] : dansLaBoite ? texteDansLaBoite(graphe, noeud, texte).lignes : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : couper(texte, question ? 24 : 20, 2);
         const lAppui = {
           role: 'button',
           tabIndex: 0,
@@ -432,12 +447,14 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
               strokeWidth={1}
               strokeDasharray={estChoisi ? undefined : '3 3'}
             />
-            <Symbole genre={noeud.genre} l={place.demiLargeur} h={place.demiHauteur} choisi={estChoisi} repetition={noeud.repetition?.mode} />
+            <Symbole genre={noeud.genre} l={place.demiLargeur} h={place.demiHauteur} choisi={estChoisi} repetition={noeud.repetition?.mode} releve={serre ? 13 : 0} />
             {dansLaBoite ? (
               <Lignes
                 lignes={lignes.length ? lignes : [t.schema.aDecrire]}
-                x={engrenage ? 9 : 0}
-                y={-(Math.max(1, lignes.length) - 1) * 7.5 + 4 - (noeud.repetition ? 7 : noeud.genre === 'appel' || noeud.genre === 'sous-processus' ? 5 : 0)}
+                x={marque ? 9 : 0}
+                // Trois lignes au-dessus d'un « + » se serrent un peu, pour ne pas le toucher.
+                y={serre || (avecPlus && lignes.length > 2) ? (lignes.length > 1 ? -19 : -13) : -(Math.max(1, lignes.length) - 1) * 7.5 + 4 - (noeud.repetition ? 7 : avecPlus ? 5 : 0)}
+                pas={serre || (avecPlus && lignes.length > 2) ? 13 : 15}
                 fontSize={12.5}
                 fill={lignes.length ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'}
                 fontStyle={lignes.length ? 'normal' : 'italic'}

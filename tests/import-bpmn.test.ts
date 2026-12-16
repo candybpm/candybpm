@@ -7,10 +7,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { ajouterDesProcessus, ajouterProcessus, atelierVide, PROFONDEUR_MAX_DU_RECIT, profondeurDuRecit, reconnaitreAtelier, verifierBonneFormation, type Atelier, type Processus } from '@atelier/domaine';
+import { ajouterDesProcessus, ajouterProcessus, atelierVide, creerCheminDeDecision, creerDecision, creerReprise, PROFONDEUR_MAX_DU_RECIT, profondeurDuRecit, reconnaitreAtelier, verifierBonneFormation, type Atelier, type Processus } from '@atelier/domaine';
 import { descendants, enfantsNommes, exporterEnBpmn, importerBpmn, lireXml, type ElementXml } from '@atelier/projections';
 import { recitsAuHasard } from './appui/hasard';
-import { atelierExemple, compteur } from './appui/recits';
+import { sansIdentifiants } from './appui/bpmn';
+import { atelierExemple, compteur, processusAvec } from './appui/recits';
 
 /** Range tous les processus relus dans un atelier vide. */
 const ranger = (processus: readonly Processus[]): Atelier => {
@@ -69,7 +70,7 @@ const sens = (xml: string): string[] => {
         .map((e) => e.attributs.id),
     );
     const traverser = (id: string | undefined): string | undefined => (neDitRien.has(id) ? traverser(flux.find((f) => f.attributs.sourceRef === id)?.attributs.targetRef) : id);
-    for (const f of flux) if (!neDitRien.has(f.attributs.sourceRef)) lignes.push(`${tete}${decrire(f.attributs.sourceRef)} → ${decrire(traverser(f.attributs.targetRef))} : ${f.attributs.name ?? ''}`);
+    for (const f of flux) if (!neDitRien.has(f.attributs.sourceRef)) lignes.push(`${tete}${decrire(f.attributs.sourceRef)} → ${decrire(traverser(f.attributs.targetRef))} : ${f.attributs.name ?? ''}${parId.get(f.attributs.sourceRef ?? '')?.attributs.default === f.attributs.id ? ' (par défaut)' : ''}`);
     for (const [id, e] of parId) if (e.nom !== 'sequenceFlow' && e.nom !== 'flowNodeRef' && !neDitRien.has(id)) lignes.push(`${tete}${decrire(id)}`);
   }
   return lignes.sort();
@@ -104,7 +105,7 @@ describe('import BPMN : aller-retour', () => {
     const { atelier, accueil } = atelierExemple();
     const { avant, apres, remarques } = allerRetour(atelier, accueil.id);
     expect(remarques).toEqual([]);
-    expect(apres).toBe(avant);
+    expect(sansIdentifiants(apres)).toBe(sansIdentifiants(avant));
   });
 
   it('tout récit tiré au hasard se relit sans remarque, dit la même chose, et se relit ensuite à l’identique', () => {
@@ -120,11 +121,24 @@ describe('import BPMN : aller-retour', () => {
         expect(sens(premier.apres)).toEqual(sens(premier.avant));
         const second = allerRetour(premier.atelier, premier.principal);
         expect(second.remarques).toEqual([]);
-        expect(second.apres).toBe(second.avant);
+        expect(sansIdentifiants(second.apres)).toBe(sansIdentifiants(second.avant));
       }),
       { seed: 20261214, numRuns: 300 },
     );
   }, 60_000);
+});
+
+describe('import BPMN : boucles emboîtées', () => {
+  it('une décision du corps qui s’arrête n’est pas prise pour le contrôle, quand celui-ci ramène à une boucle plus large', () => {
+    const gen = compteur();
+    const arret = { ...creerDecision(gen, 'A', 'On continue ?'), chemins: [creerCheminDeDecision(gen, 'Oui'), creerCheminDeDecision(gen, 'Non', [], { libelle: 'Abandon', arreteTout: true })] };
+    const interieure = creerReprise(gen, 'A', 'Corrigé ?', [arret]);
+    const large = creerReprise(gen, 'A', 'Complet ?');
+    const p = processusAvec(gen, [{ ...large, chemins: large.chemins.map((c, i) => (i === 1 ? { ...c, etapes: [interieure] } : c)) as unknown as typeof large.chemins }]);
+    const { avant, apres, remarques } = allerRetour(ranger([p]), p.id);
+    expect(remarques).toEqual([]);
+    expect(sens(apres)).toEqual(sens(avant));
+  });
 });
 
 describe('import BPMN : fichiers d’autres outils', () => {
@@ -169,8 +183,8 @@ describe('import BPMN : fichiers d’autres outils', () => {
     const [negocier, feuVert] = r.processus[0]?.etapes ?? [];
     expect(negocier).toMatchObject({ type: 'activite', libelle: 'Négocier' });
     expect(negocier?.notes?.[0]?.texte).toContain('À revoir');
-    expect(feuVert).toMatchObject({ type: 'attente', nature: 'echeance', libelle: 'Feu vert' });
-    expect(r.remarques.map((m) => m.code)).toEqual(['approche', 'approche', 'approche']);
+    expect(feuVert).toMatchObject({ type: 'attente', nature: 'condition', libelle: 'Feu vert' });
+    expect(r.remarques.map((m) => m.code)).toEqual(['approche', 'approche']);
   });
 
   it('un appel vers un processus du fichier est relié ; le principal est celui que personne n’appelle', () => {
@@ -232,7 +246,7 @@ describe('import BPMN : fichiers d’autres outils', () => {
     const r = importerBpmn(avant, compteur(), 'en');
     if (!r.ok) throw new Error(r.pourquoi);
     expect(r.remarques).toEqual([]);
-    expect(exporterEnBpmn(ranger(r.processus), r.principal, 'en')).toBe(avant);
+    expect(sansIdentifiants(exporterEnBpmn(ranger(r.processus), r.principal, 'en') as string)).toBe(sansIdentifiants(avant));
   });
 });
 

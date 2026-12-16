@@ -4,8 +4,9 @@
  * vérifiée champ par champ, sinon la donnée est rejetée en entier.
  */
 
-import type { Atelier, Chemin, CheminDeCourse, CheminInclusif, DocumentDEtape, Etape, Fin, NoteDEtape, Imprevu, Processus, Rejeu } from '../recit/recit';
-import { interrompt } from '../recit/recit';
+import { EXECUTANTS } from '../recit/recit';
+import type { Atelier, Chemin, CheminDeCourse, CheminInclusif, CibleDeConseil, ConseilEcarte, DocumentDEtape, NatureDAttente, Etape, Executant, Fin, NoteDEtape, Imprevu, Processus, Rejeu, Repetition } from '../recit/recit';
+import { arreteOuPas, interrompt } from '../recit/recit';
 
 type Champs = Record<string, unknown>;
 
@@ -52,27 +53,41 @@ const fin = (v: unknown): Fin | null => {
   return { libelle: v.libelle, ...(v.arreteTout ? { arreteTout: true as const } : {}), ...(v.echec ? { echec: true as const } : {}) };
 };
 
+/** Le chemin par défaut se dit `true`, ou ne se dit pas : toute autre valeur est un fichier mal formé. */
+const parDefaut = (v: unknown): { parDefaut?: true } | null => (v === undefined ? {} : v === true ? { parDefaut: true } : null);
+
+/** On ne suit par défaut qu'un chemin : deux désignés, et le récit ne dit plus lequel. */
+const unSeulDefaut = (chemins: readonly { readonly parDefaut?: true }[]): boolean => chemins.filter((c) => c.parDefaut).length <= 1;
+
 const chemin = (decision: boolean) => (v: unknown): Chemin | null => {
   if (!objet(v) || !texte(v.id)) return null;
   const etapes = liste(v.etapes, etape);
   if (!etapes) return null;
   if (!decision) return { id: v.id, etapes };
-  if (!texte(v.reponse)) return null;
-  if (v.fin === null) return { id: v.id, reponse: v.reponse, etapes, fin: null };
+  const defaut = parDefaut(v.parDefaut);
+  if (!texte(v.reponse) || !defaut) return null;
+  if (v.fin === null) return { id: v.id, reponse: v.reponse, etapes, fin: null, ...defaut };
   const issue = fin(v.fin);
-  return issue ? { id: v.id, reponse: v.reponse, etapes, fin: issue } : null;
+  return issue ? { id: v.id, reponse: v.reponse, etapes, fin: issue, ...defaut } : null;
+};
+
+/** Ce sur quoi une étape est refaite ; absente, la clé l'est aussi : un fichier d'avant se relit à l'identique. */
+const repetition = (r: unknown): { repetition?: Repetition } | null => {
+  if (r === undefined) return {};
+  if (!objet(r) || !texte(r.quoi) || (r.mode !== 'a-la-suite' && r.mode !== 'en-meme-temps')) return null;
+  return { repetition: { quoi: r.quoi, mode: r.mode } };
 };
 
 const imprevu = (v: unknown): Imprevu | null => {
-  if (!objet(v) || !textes(v, 'id', 'libelle') || (v.nature !== 'delai' && v.nature !== 'echec' && v.nature !== 'relance' && v.nature !== 'escalade' && v.nature !== 'message'))
+  if (!objet(v) || !textes(v, 'id', 'libelle') || (v.nature !== 'delai' && v.nature !== 'echec' && v.nature !== 'relance' && v.nature !== 'escalade' && v.nature !== 'message' && v.nature !== 'condition'))
     return null;
   const etapes = liste(v.etapes, etape);
   if (!etapes) return null;
   const nature: Imprevu['nature'] = v.nature;
   // Seule une relance se répète, et cela se dit par `true` : toute autre valeur est un fichier mal formé.
   if (v.repete !== undefined && (v.repete !== true || nature !== 'relance')) return null;
-  // Seul un message se traite à côté, ou nomme qui l'envoie.
-  if (v.sansInterrompre !== undefined && (v.sansInterrompre !== true || nature !== 'message')) return null;
+  // Seuls un message et une condition se traitent à côté ; seul un message nomme qui l'envoie.
+  if (v.sansInterrompre !== undefined && (v.sansInterrompre !== true || !arreteOuPas(nature))) return null;
   const avec = nature === 'message' ? partenaire(v.partenaire) : v.partenaire === undefined ? {} : null;
   if (!avec) return null;
   const base = {
@@ -92,19 +107,25 @@ const imprevu = (v: unknown): Imprevu | null => {
 };
 
 const documentDEtape = (v: unknown): DocumentDEtape | null =>
-  objet(v) && textes(v, 'id', 'nom') && (v.sens === 'lu' || v.sens === 'produit') ? { id: v.id as string, nom: v.nom as string, sens: v.sens } : null;
+  objet(v) && textes(v, 'id', 'nom') && (v.sens === 'lu' || v.sens === 'produit') && (v.nature === undefined || v.nature === 'base')
+    ? { id: v.id as string, nom: v.nom as string, sens: v.sens, ...(v.nature === 'base' ? { nature: 'base' as const } : {}) }
+    : null;
 
 const cheminInclusif = (v: unknown): CheminInclusif | null => {
   if (!objet(v) || !textes(v, 'id', 'condition')) return null;
   const etapes = liste(v.etapes, etape);
-  return etapes ? { id: v.id as string, condition: v.condition as string, etapes } : null;
+  const defaut = parDefaut(v.parDefaut);
+  return etapes && defaut ? { id: v.id as string, condition: v.condition as string, etapes, ...defaut } : null;
 };
 
+const estUnExecutant = (v: unknown): v is Executant => (EXECUTANTS as readonly unknown[]).includes(v);
+const natureDAttente = (v: unknown): v is NatureDAttente => v === 'echeance' || v === 'message' || v === 'condition';
+
 const cheminDeCourse = (v: unknown): CheminDeCourse | null => {
-  if (!objet(v) || !textes(v, 'id', 'libelle') || (v.nature !== 'echeance' && v.nature !== 'message')) return null;
+  if (!objet(v) || !textes(v, 'id', 'libelle') || !natureDAttente(v.nature)) return null;
   const etapes = liste(v.etapes, etape);
   if (!etapes) return null;
-  const nature: CheminDeCourse['nature'] = v.nature === 'message' ? 'message' : 'echeance';
+  const nature = v.nature;
   const avec = partenaire(v.partenaire);
   if (!avec) return null;
   const base = { id: v.id as string, nature, libelle: v.libelle as string, etapes, ...avec };
@@ -129,7 +150,7 @@ const etapeSansNotes = (v: unknown): Etape | null => {
   switch (v.type) {
     case 'activite':
       // Un fichier d'avant la distinction n'a pas d'exécutant : ses activités sont faites par des personnes.
-      if (v.executant !== undefined && v.executant !== 'personne' && v.executant !== 'logiciel') return null;
+      if (v.executant !== undefined && !estUnExecutant(v.executant)) return null;
       if (!textes(v, 'libelle', 'acteur')) return null;
       {
         const activite = { id, type: 'activite', libelle: v.libelle as string, acteur: v.acteur as string, executant: v.executant ?? 'personne' } as const;
@@ -137,8 +158,8 @@ const etapeSansNotes = (v: unknown): Etape | null => {
         const imprevus = v.imprevus === undefined ? [] : liste(v.imprevus, imprevu);
         // Une activité ne rattrape pas d'escalade : seul un sous-processus le fait.
         if (!imprevus || imprevus.some((i) => i.nature === 'escalade')) return null;
-        const r = v.repetition;
-        if (r !== undefined && !(objet(r) && texte(r.quoi) && (r.mode === 'a-la-suite' || r.mode === 'en-meme-temps'))) return null;
+        const refaite = repetition(v.repetition);
+        if (!refaite) return null;
         // Sans document, la clé est absente : une liste vide est un fichier mal formé.
         const documents = v.documents === undefined ? [] : liste(v.documents, documentDEtape);
         if (!documents || (v.documents !== undefined && !documents.length)) return null;
@@ -146,12 +167,12 @@ const etapeSansNotes = (v: unknown): Etape | null => {
           ...activite,
           ...(imprevus.length ? { imprevus } : {}),
           ...(documents.length ? { documents } : {}),
-          ...(objet(r) ? { repetition: { quoi: r.quoi as string, mode: r.mode === 'a-la-suite' ? 'a-la-suite' : 'en-meme-temps' } as const } : {}),
+          ...refaite,
         };
       }
     case 'attente': {
       const avec = partenaire(v.partenaire);
-      return avec && textes(v, 'libelle', 'acteur') && (v.nature === 'echeance' || v.nature === 'message')
+      return avec && textes(v, 'libelle', 'acteur') && natureDAttente(v.nature)
         ? { id, type: 'attente', nature: v.nature, libelle: v.libelle as string, acteur: v.acteur as string, ...avec }
         : null;
     }
@@ -161,13 +182,18 @@ const etapeSansNotes = (v: unknown): Etape | null => {
     }
     case 'escalade':
       return textes(v, 'libelle', 'acteur') ? { id, type: 'escalade', libelle: v.libelle as string, acteur: v.acteur as string } : null;
-    case 'appel':
-      return texte(v.acteur) && (v.processusId === null || texte(v.processusId))
-        ? { id, type: 'appel', processusId: v.processusId, acteur: v.acteur }
+    case 'appel': {
+      const refait = repetition(v.repetition);
+      // Son bord prévoit l'échec du processus appelé, son délai, une relance, un message, au plus un de chaque ; sans rien, la clé est absente.
+      const imprevus = v.imprevus === undefined ? [] : liste(v.imprevus, imprevu);
+      if (!imprevus || new Set(imprevus.map((i) => i.nature)).size < imprevus.length || imprevus.some((i) => i.nature === 'escalade' || i.nature === 'condition')) return null;
+      return refait && texte(v.acteur) && (v.processusId === null || texte(v.processusId))
+        ? { id, type: 'appel', processusId: v.processusId, acteur: v.acteur, ...refait, ...(imprevus.length ? { imprevus } : {}) }
         : null;
+    }
     case 'decision': {
       const chemins = liste(v.chemins, chemin(true));
-      return chemins && textes(v, 'libelle', 'acteur')
+      return chemins && unSeulDefaut(chemins as never) && textes(v, 'libelle', 'acteur')
         ? { id, type: 'decision', libelle: v.libelle as string, acteur: v.acteur as string, chemins: chemins as never }
         : null;
     }
@@ -181,7 +207,7 @@ const etapeSansNotes = (v: unknown): Etape | null => {
     }
     case 'inclusive': {
       const chemins = liste(v.chemins, cheminInclusif);
-      return chemins && textes(v, 'libelle', 'acteur') ? { id, type: 'inclusive', libelle: v.libelle as string, acteur: v.acteur as string, chemins } : null;
+      return chemins && unSeulDefaut(chemins) && textes(v, 'libelle', 'acteur') ? { id, type: 'inclusive', libelle: v.libelle as string, acteur: v.acteur as string, chemins } : null;
     }
     case 'reprise': {
       const chemins = liste(v.chemins, chemin(false));
@@ -193,10 +219,11 @@ const etapeSansNotes = (v: unknown): Etape | null => {
       const chemins = liste(v.chemins, chemin(false));
       // Replié se dit par `true` ; déplié, la clé est absente. Toute autre valeur est un fichier mal formé.
       if (v.replie !== undefined && v.replie !== true) return null;
-      // Son bord rattrape une escalade, son échec, au plus un de chaque ; sans rien, la clé est absente.
+      // Son bord porte une escalade, une relance, un message, une condition, un délai, son échec, au plus un de chaque ; sans rien, la clé est absente.
       const imprevus = v.imprevus === undefined ? [] : liste(v.imprevus, imprevu);
-      if (!imprevus || !imprevus.every((i) => i.nature === 'escalade' || i.nature === 'echec') || new Set(imprevus.map((i) => i.nature)).size < imprevus.length) return null;
-      return chemins && chemins.length === 1 && textes(v, 'libelle', 'acteur')
+      if (!imprevus || new Set(imprevus.map((i) => i.nature)).size < imprevus.length) return null;
+      const refait = repetition(v.repetition);
+      return refait && chemins && chemins.length === 1 && textes(v, 'libelle', 'acteur')
         ? {
             id,
             type: 'sous-processus',
@@ -204,6 +231,7 @@ const etapeSansNotes = (v: unknown): Etape | null => {
             acteur: v.acteur as string,
             chemins,
             ...(v.replie === true ? { replie: true as const } : {}),
+            ...refait,
             ...(imprevus.length ? { imprevus } : {}),
           }
         : null;
@@ -222,6 +250,24 @@ const rejeu = (v: unknown): Rejeu | null => {
   return { id: id as string, cas: cas as string, date: date as string, parcours, verdict: v.verdict, remarque: remarque as string, empreinte: empreinte as string };
 };
 
+const CHAMPS_DU_CADRE = ['nom', 'service', 'declencheur', 'resultat', 'beneficiaire'] as const;
+
+const cibleDeConseil = (v: unknown): CibleDeConseil | null => {
+  if (!objet(v)) return null;
+  if (v.sorte === 'processus') return { sorte: 'processus' };
+  if (v.sorte === 'etape') return texte(v.etapeId) ? { sorte: 'etape', etapeId: v.etapeId } : null;
+  const champ = v.sorte === 'cadre' ? CHAMPS_DU_CADRE.find((c) => c === v.champ) : undefined;
+  return champ ? { sorte: 'cadre', champ } : null;
+};
+
+/** Un écart sans motif n'apprend rien à personne : il est mal formé. Une règle inconnue, elle, est gardée telle quelle. */
+const conseilEcarte = (v: unknown): ConseilEcarte | null => {
+  if (!objet(v) || !textes(v, 'regle', 'objet', 'motif', 'date', 'empreinte')) return null;
+  const cible = cibleDeConseil(v.cible);
+  const { regle, objet: releve, motif, date, empreinte } = v as Record<string, string>;
+  return cible && motif?.trim() ? { regle: regle as string, objet: releve as string, cible, motif, date: date as string, empreinte: empreinte as string } : null;
+};
+
 /** Rend le processus si la donnée en a exactement la forme, `null` sinon. Un processus d'avant les rejeux n'en a aucun. */
 export const reconnaitreProcessus = (v: unknown): Processus | null => {
   if (tropProfonde(v)) return null;
@@ -232,13 +278,14 @@ const processus = (v: unknown): Processus | null => {
   if (!objet(v) || !textes(v, 'id', 'nom', 'service', 'declencheur', 'resultat', 'beneficiaire')) return null;
   const etapes = liste(v.etapes, etape);
   const rejeux = v.rejeux === undefined ? [] : liste(v.rejeux, rejeu);
-  if (!etapes || !rejeux) return null;
+  const ecartes = v.conseilsEcartes === undefined ? [] : liste(v.conseilsEcartes, conseilEcarte);
+  if (!etapes || !rejeux || !ecartes) return null;
   const a = v.avancement;
   if (a !== undefined && a !== 'a-relire' && a !== 'valide') return null;
   const m = v.modification;
   if (m !== undefined && !(objet(m) && textes(m, 'par', 'le'))) return null;
   const nature = v.natureDuDeclencheur;
-  if (nature !== undefined && nature !== 'echeance' && nature !== 'message') return null;
+  if (nature !== undefined && nature !== 'echeance' && nature !== 'message' && nature !== 'condition') return null;
   const auBout = v.natureDuResultat;
   if (auBout !== undefined && auBout !== 'message' && auBout !== 'arret') return null;
   const deQui = partenaire(v.partenaireDuDeclencheur, 'partenaireDuDeclencheur');
@@ -246,7 +293,7 @@ const processus = (v: unknown): Processus | null => {
   if (!deQui || !versQui) return null;
   const { id, nom, service, declencheur, resultat, beneficiaire } = v as Record<string, string>;
   return { id: id as string, nom: nom as string, service: service as string, declencheur: declencheur as string, resultat: resultat as string, beneficiaire: beneficiaire as string, etapes, rejeux,
-    ...(nature ? { natureDuDeclencheur: nature } : {}), ...(auBout ? { natureDuResultat: auBout } : {}), ...deQui, ...versQui, ...(a ? { avancement: a } : {}), ...(objet(m) ? { modification: { par: m.par as string, le: m.le as string } } : {}) };
+    ...(nature ? { natureDuDeclencheur: nature } : {}), ...(auBout ? { natureDuResultat: auBout } : {}), ...deQui, ...versQui, ...(ecartes.length ? { conseilsEcartes: ecartes } : {}), ...(a ? { avancement: a } : {}), ...(objet(m) ? { modification: { par: m.par as string, le: m.le as string } } : {}) };
 };
 
 /** Rend l'atelier si la donnée en a exactement la forme, `null` sinon. */

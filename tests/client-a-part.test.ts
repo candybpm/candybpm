@@ -186,15 +186,15 @@ describe('« Un client à part », le partenaire d’un message et sa piscine', 
   it('sort en participant fermé, relié par des flux de message, dessinés comme dans l’atelier', () => {
     const { p } = exemple();
     const xml = exporterEnBpmn({ processus: { [p.id]: p } }, p.id)!;
-    expect(xml).toMatch(/<bpmn:participant id="P1_Partenaire_1" name="Le client" \/>/);
+    expect(xml).toMatch(/<bpmn:participant id="Partenaire_proc-\d+_1" name="Le client" \/>/);
     expect(xml.match(/<bpmn:messageFlow /g)).toHaveLength(4);
     // Le message émis part de l'enveloppe ; le message reçu part de la piscine.
-    expect(xml).toMatch(/<bpmn:messageFlow id="P1_Message_\d" sourceRef="P1_Element_\d+" targetRef="P1_Partenaire_1" \/>/);
-    expect(xml).toMatch(/<bpmn:messageFlow id="P1_Message_\d" sourceRef="P1_Partenaire_1" targetRef="P1_Element_\d+" \/>/);
+    expect(xml).toMatch(/<bpmn:messageFlow id="Element_[\w.-]+_Message" sourceRef="Element_[\w.-]+" targetRef="Partenaire_proc-\d+_1" \/>/);
+    expect(xml).toMatch(/<bpmn:messageFlow id="Element_[\w.-]+_Message" sourceRef="Partenaire_proc-\d+_1" targetRef="Element_[\w.-]+" \/>/);
     // Tous les participants avant le premier flux, comme le veut le schéma XML.
     expect(xml.lastIndexOf('<bpmn:participant ')).toBeLessThan(xml.indexOf('<bpmn:messageFlow '));
-    expect(xml).toMatch(/<bpmndi:BPMNShape id="P1_Partenaire_1_di" bpmnElement="P1_Partenaire_1" isHorizontal="true">/);
-    expect(xml.match(/<bpmndi:BPMNEdge id="P1_Message_\d_di"/g)).toHaveLength(4);
+    expect(xml).toMatch(/<bpmndi:BPMNShape id="Partenaire_proc-\d+_1_di" bpmnElement="Partenaire_proc-\d+_1" isHorizontal="true">/);
+    expect(xml.match(/<bpmndi:BPMNEdge id="Element_[\w.-]+_Message_di"/g)).toHaveLength(4);
     // Sans partenaire, le fichier n'en dit rien.
     const seul = processusAvec(compteur(), [creerEnvoi(compteur(), 'A', 'Devis')]);
     expect(exporterEnBpmn({ processus: { [seul.id]: seul } }, seul.id)).not.toMatch(/messageFlow|Partenaire/);

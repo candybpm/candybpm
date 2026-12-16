@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
@@ -12,7 +13,7 @@ import {
   type Etape,
   type Processus,
 } from '@atelier/domaine';
-import { disposer, libellesDuSchema, lire, MESURES, projeterEnGrapheDeFlux, segmentDansBoite, traitLeLong, type Boite, type NotePlace, type Disposition, type GrapheDeFlux } from '@atelier/projections';
+import { croisements, disposer, libellesDuSchema, lire, MESURES, projeterEnGrapheDeFlux, segmentDansBoite, traitLeLong, type Boite, type NotePlace, type Disposition, type GrapheDeFlux } from '@atelier/projections';
 import { atelierExemple, compteur, processusAvec } from '../../../tests/appui/recits';
 import { recitsAuHasard } from '../../../tests/appui/hasard';
 
@@ -120,6 +121,36 @@ describe('géométrie du schéma', () => {
     const y = (id: string): number => d.noeuds.find((n) => n.id === id)?.y ?? -1;
     expect(y(suite.id)).toBe(y('debut'));
     expect(y(`${decision.chemins[0]?.id}:fin`)).toBeGreaterThan(y('debut'));
+  });
+
+  it('remonte vers le résultat après la fin d’un chemin arrêté, sans croiser sa flèche', () => {
+    const gen = compteur();
+    const decision: Etape = {
+      ...creerDecision(gen, 'Comptable', 'Facture conforme ?'),
+      chemins: [
+        creerCheminDeDecision(gen, 'Oui', [creerActivite(gen, 'Responsable', 'Valider le paiement')]),
+        creerCheminDeDecision(gen, 'Non', [creerActivite(gen, 'Comptable', 'Renvoyer au fournisseur')], { libelle: 'Facture renvoyée' }),
+      ],
+    };
+    const g = projeterEnGrapheDeFlux(processusAvec(gen, [creerActivite(gen, 'Comptable', 'Vérifier la facture'), decision]));
+
+    const d = disposer(g);
+
+    const place = (id: string) => d.noeuds.find((n) => n.id === id);
+    const resultat = g.noeuds.find((n) => n.origine.sorte === 'resultat');
+    expect(croisements(d.arcs)).toBe(0);
+    expect(traversees(g, d)).toEqual([]);
+    expect(place(resultat?.id ?? '')?.x).toBeGreaterThan(place(`${decision.chemins[1]?.id}:fin`)?.x ?? Infinity);
+    expect(place(resultat?.id ?? '')?.y).toBe(place('debut')?.y);
+  });
+
+  it('compte les liens qui se coupent, pas ceux qui se touchent', () => {
+    const lien = (id: string, ...points: [number, number][]) => ({ id, points });
+    const ligne = lien('a', [0, 50], [100, 50]);
+
+    expect(croisements([ligne, lien('b', [50, 0], [50, 100])])).toBe(1);
+    expect(croisements([ligne, lien('b', [50, 50], [50, 100])])).toBe(0);
+    expect(croisements([ligne, lien('b', [100, 0], [100, 100])])).toBe(0);
   });
 
   it('fait filer tout droit une réponse qui ne fait rien, et descendre le travail de l’autre', () => {
@@ -230,6 +261,12 @@ describe('géométrie du schéma', () => {
     );
   });
 
+  it('sur un grand schéma, le flux d’un message de bordure va chercher son passage au-delà des cinq colonnes voisines', () => {
+    const recit = JSON.parse(readFileSync(new URL('../../../tests/appui/recits-difficiles/message-a-six-colonnes.json', import.meta.url), 'utf8')) as Processus;
+
+    expect(fluxQuiTraversent(disposer(projeterEnGrapheDeFlux(recit)))).toEqual([]);
+  });
+
   it('propriété : le libellé d’une branche ne recouvre aucun symbole', () => {
     fc.assert(
       fc.property(recitsAuHasard, (processus) => {
@@ -243,6 +280,31 @@ describe('géométrie du schéma', () => {
             d.noeuds
               .filter((n) => l.boite.gauche < n.x + n.demiLargeur && n.x - n.demiLargeur < l.boite.droite && l.boite.haut < n.y + n.demiHauteur && n.y - n.demiHauteur < l.boite.bas)
               .map((n) => `${l.de} recouvre ${n.id}`),
+          );
+        expect(pb).toEqual([]);
+      }),
+      { seed: 20261212, numRuns: 400 },
+    );
+  });
+
+  // Ceux qui remontent vers un couloir plus haut filent encore juste sous les cercles : ils ne sont pas jugés ici.
+  it('propriété : sous une boîte, aucun chemin qui descend d’un bord ne barre le libellé d’un bord voisin', () => {
+    fc.assert(
+      fc.property(recitsAuHasard, (processus) => {
+        fc.pre(ecrivable(processus));
+        const g = projeterEnGrapheDeFlux(processus);
+        const d = disposer(g);
+        const boites = new Set(g.noeuds.map((n) => n.id));
+        const bords = new Map(g.noeuds.flatMap((n) => (n.accroche !== undefined && boites.has(n.accroche) ? [[n.id, n.accroche] as const] : [])));
+        const departDe = new Map(g.arcs.map((x) => [x.id, x.de]));
+        const pb = libellesDuSchema(g, d)
+          .filter((l) => bords.has(l.de))
+          .flatMap((l) =>
+            d.arcs
+              .filter((t) => departDe.get(t.id) !== l.de && bords.get(departDe.get(t.id) ?? '') === bords.get(l.de))
+              .filter((t) => (t.points.at(-2)?.[1] ?? 0) > (t.points[0]?.[1] ?? 0) + 60)
+              .filter((t) => t.points.slice(1).some((q, i) => segmentDansBoite(t.points[i]!, q, { ...l.boite, haut: l.boite.haut + 3, bas: l.boite.bas - 3 })))
+              .map((t) => `${t.id} barre ${l.de}`),
           );
         expect(pb).toEqual([]);
       }),

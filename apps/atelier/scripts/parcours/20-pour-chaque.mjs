@@ -82,7 +82,7 @@ export const parcours = [
 
       // 3. Une nouvelle activité au bout du fil : « Vérifier le stock ».
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
-      await recit.getByRole('button', { name: /^Quelqu’un fait quelque chose/ }).click();
+      await recit.getByRole('button', { name: /^On fait quelque chose/ }).click();
       await p.attendre(200);
       const vide = await etapeDuChamp(onglet, 'Fait quoi ?', '');
       await vide.getByRole('textbox', { name: 'Fait quoi ?' }).fill('Vérifier le stock');
@@ -90,7 +90,7 @@ export const parcours = [
       await etape.getByRole('textbox', { name: 'Fait quoi ?' }).click();
 
       // 4. « Pour chaque… » : le coach demande « Pour chaque quoi ? » tant que l'élément n'est pas nommé.
-      const lien = etape.getByRole('button', { name: 'Et si on le fait pour chaque élément d’une liste ?' });
+      const lien = etape.getByRole('button', { name: 'Pour chaque… ?' });
       await lien.click();
       await p.attendre(200);
       await p.voir('Pour chaque quoi ?', etape);
@@ -111,7 +111,7 @@ export const parcours = [
       const simple = /^Activité\. Acheteur fait ce travail : « Vérifier le stock »/;
       p.verifier((await barresDe(p, simple)) === null, '« Ne le faire qu’une fois » devait retirer les barres de « Vérifier le stock ».');
       await etape.getByRole('textbox', { name: 'Fait quoi ?' }).click();
-      p.verifier(await lien.isVisible(), 'La question « Et si on le fait pour chaque élément d’une liste ? » devait revenir sous l’étape.');
+      p.verifier(await lien.isVisible(), 'La question « Pour chaque… ? » devait revenir sous l’étape.');
 
       // 6. La légende : l'entrée de l'activité multi-instance, et sa règle.
       await p.rienChoisir();

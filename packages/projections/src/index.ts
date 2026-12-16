@@ -3,6 +3,7 @@ export * from './jetons';
 export * from './geometrie';
 export * from './lecture';
 export * from './coach';
+export * from './recherche';
 export * from './diffusion-bpmn';
 export * from './procedure';
 export * from './voisinage';

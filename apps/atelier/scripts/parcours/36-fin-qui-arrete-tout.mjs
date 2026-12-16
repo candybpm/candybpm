@@ -54,7 +54,7 @@ export const parcours = [
       const r = recit(p);
       // Dans l'accueil, branche « D'un côté » : une question, et « Oui » termine le processus.
       const branche = (await champ(p, 'Fait quoi ?', 'Préparer le plan d’intégration')).locator('xpath=ancestor::li[3]');
-      await ajouterEtape(p, branche.getByRole('button', { name: '+ Et ensuite ?' }).first(), 'Une question se pose');
+      await ajouterEtape(p, branche.getByRole('button', { name: '+ Et ensuite ?' }).first(), 'Les chemins se séparent');
       await ecrire(p, await champVide(p, 'Quelle question ?'), 'Le poste est-il maintenu ?');
       const decision = (await champ(p, 'Quelle question ?', 'Le poste est-il maintenu ?')).locator('xpath=ancestor::li[1]');
       const reponses = decision.getByRole('textbox', { name: 'Réponse' });

@@ -19,9 +19,19 @@ export type Refus =
   | { readonly motif: 'pas-une-activite'; readonly etapeId: Id }
   /** Seul un sous-processus rattrape une escalade, et il ne prévoit rien d'autre sur son bord. */
   | { readonly motif: 'pas-un-sous-processus'; readonly etapeId: Id }
-  | { readonly motif: 'imprevu-deja-prevu'; readonly etapeId: Id; readonly nature: 'delai' | 'echec' | 'relance' | 'escalade' | 'message' }
+  | { readonly motif: 'imprevu-deja-prevu'; readonly etapeId: Id; readonly nature: 'delai' | 'echec' | 'relance' | 'escalade' | 'message' | 'condition' }
+  /** Dire l'étape avec ce mot ferait perdre du texte, des étapes ou une issue. */
+  | { readonly motif: 'mot-qui-perdrait'; readonly etapeId: Id }
+  | { readonly motif: 'deja-ce-geste'; readonly etapeId: Id }
+  /** Mise dans un sous-processus ou une boucle, l'étape rendrait le récit mal formé. */
+  | { readonly motif: 'bloc-impossible'; readonly etapeId: Id }
   | { readonly motif: 'document-introuvable'; readonly documentId: Id }
   | { readonly motif: 'note-introuvable'; readonly noteId: Id }
+  | { readonly motif: 'nom-vide' }
+  | { readonly motif: 'nom-inchange' }
+  | { readonly motif: 'nom-introuvable'; readonly nom: string }
+  | { readonly motif: 'ecart-sans-motif' }
+  | { readonly motif: 'ecart-introuvable' }
   | { readonly motif: 'cas-sans-nom' }
   | { readonly motif: 'ecart-sans-remarque' }
   | { readonly motif: 'rejeu-introuvable'; readonly rejeuId: Id }

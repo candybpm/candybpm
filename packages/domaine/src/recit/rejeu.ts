@@ -6,6 +6,7 @@
  * Couche domaine : la date est donnée par l'appelant, jamais lue ici (règle 4).
  */
 
+import { hacher } from '../partage/hachage';
 import type { Id } from '../partage/identite';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import type { Processus, Rejeu } from './recit';
@@ -15,19 +16,14 @@ export type RejeuAGarder = Omit<Rejeu, 'empreinte'>;
 
 /**
  * L'empreinte du récit : déclencheur, résultat et étapes, sans les identifiants, pour
- * qu'une copie renumérotée garde ses rejeux. FNV-1a sur 32 bits, en hexadécimal.
+ * qu'une copie renumérotée garde ses rejeux.
  */
 export const empreinte = (processus: Processus): string => {
   const texte = JSON.stringify(
     { declencheur: processus.declencheur, resultat: processus.resultat, etapes: processus.etapes },
     (cle, valeur: unknown) => (cle === 'id' ? undefined : valeur),
   );
-  let h = 0x811c9dc5;
-  for (let i = 0; i < texte.length; i++) {
-    h ^= texte.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, '0');
+  return hacher(texte);
 };
 
 /** Vrai si le rejeu a été fait sur le récit tel qu'il est maintenant. */

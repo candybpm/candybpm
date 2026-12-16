@@ -99,7 +99,8 @@ export const parcours = [
 
       // « On produit un document » : une feuille sans nom, et le coach demande laquelle.
       let ligne = await choisirEtape(p, 'Fait quoi ?', 'Consulter les fournisseurs référencés');
-      await ligne.getByRole('button', { name: 'On produit un document' }).click();
+      await ligne.getByRole('button', { name: 'Avec quoi ?' }).click();
+      await ligne.getByRole('button', { name: 'un document qu’on produit', exact: true }).click();
       await p.attendre(200);
       await p.voir('Quel document ?', r);
       const anonyme = await feuille(p, 'document ?');
@@ -123,7 +124,8 @@ export const parcours = [
 
       // « Émettre le bon de commande », plus loin, s'appuie sur le devis : chacune des deux lectures le dit.
       ligne = await choisirEtape(p, 'Fait quoi ?', 'Émettre le bon de commande');
-      await ligne.getByRole('button', { name: 'On s’appuie sur un document' }).click();
+      await ligne.getByRole('button', { name: 'Avec quoi ?' }).click();
+      await ligne.getByRole('button', { name: 'un document qu’on lit', exact: true }).click();
       await p.attendre(200);
       await ligne.getByRole('combobox', { name: 'Quel document ?' }).last().fill('Devis');
       await p.attendre(200);
@@ -135,7 +137,8 @@ export const parcours = [
 
       // « Répondre au fournisseur » produit aussi un « Devis » : le coach demande si c'est une ressaisie.
       ligne = await choisirEtape(p, 'Fait quoi ?', 'Répondre au fournisseur');
-      await ligne.getByRole('button', { name: 'On produit un document' }).click();
+      await ligne.getByRole('button', { name: 'Avec quoi ?' }).click();
+      await ligne.getByRole('button', { name: 'un document qu’on produit', exact: true }).click();
       await p.attendre(200);
       await ligne.getByRole('combobox', { name: 'Quel document ?' }).first().fill('Devis');
       await p.attendre(200);
@@ -154,7 +157,8 @@ export const parcours = [
 
       // Une feuille sur la rangée du bas : « Lancer un appel d'offres », couloir « Responsable achats ».
       ligne = await choisirEtape(p, 'Fait quoi ?', 'Lancer un appel d’offres');
-      await ligne.getByRole('button', { name: 'On produit un document' }).click();
+      await ligne.getByRole('button', { name: 'Avec quoi ?' }).click();
+      await ligne.getByRole('button', { name: 'un document qu’on produit', exact: true }).click();
       await p.attendre(200);
       await ligne.getByRole('combobox', { name: 'Quel document ?' }).first().fill('Cahier des charges');
       await p.attendre(200);

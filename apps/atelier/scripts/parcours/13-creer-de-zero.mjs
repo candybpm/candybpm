@@ -50,7 +50,7 @@ export const parcours = [
 
       // La première étape : le coach demande qui, et quoi ; le schéma pose une activité à décrire.
       await recit.getByRole('button', { name: '+ Raconter la première étape' }).click();
-      await recit.getByRole('button', { name: /^Quelqu’un fait quelque chose/ }).click();
+      await recit.getByRole('button', { name: /^On fait quelque chose/ }).click();
       p.verifier(await p.symbole(/^Activité\. Quelqu’un \(acteur à préciser\) fait ce travail : à décrire\./).isVisible(), 'Une activité « à décrire », acteur à préciser, devait apparaître dans le schéma.');
       await p.voir('Conseil : Qui fait cette étape ?', recit);
       await p.voir('Par exemple : Un rôle, pas une personne : « Manager », « Comptabilité ».', recit);
@@ -65,7 +65,7 @@ export const parcours = [
 
       // « + Et ensuite ? » : une seconde étape, chez un autre acteur ; le schéma suit, avec un second couloir.
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
-      await recit.getByRole('button', { name: /^Quelqu’un fait quelque chose/ }).click();
+      await recit.getByRole('button', { name: /^On fait quelque chose/ }).click();
       await recit.getByRole('combobox', { name: 'Qui ?' }).last().fill('Manager');
       await recit.getByRole('textbox', { name: 'Fait quoi ?' }).last().fill('Valider la note de frais');
       await p.attendre(200);

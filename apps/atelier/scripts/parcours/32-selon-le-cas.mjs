@@ -255,7 +255,9 @@ export const parcours = [
       const { onglet } = p;
       const r = recit(p);
       // Le « + Et ensuite ? » du bout du récit, juste avant « C'est réussi quand ».
-      await ajouterEtape(p, r.getByRole('button', { name: '+ Et ensuite ?' }).last(), 'Selon le cas, on fait l’un, l’autre ou les deux');
+      await ajouterEtape(p, r.getByRole('button', { name: '+ Et ensuite ?' }).last(), 'Les chemins se séparent');
+      await onglet.locator('[data-mot]').getByText('un ou plusieurs', { exact: true }).click();
+      await p.attendre(250);
       await p.voir('Chaque chemin dont la condition est vraie est suivi, en même temps que les autres');
       await ecrire(p, await champVide(p, 'Que regarde-t-on pour savoir quels chemins suivre ?'), 'Quel matériel faut-il ?');
       await ecrire(p, await champVide(p, 'Condition de ce chemin'), 'Un ordinateur portable');
@@ -288,7 +290,7 @@ export const parcours = [
       await onglet.getByRole('button', { name: 'Nouveau' }).click();
       await p.attendre(300);
       const r = recit(p);
-      await ajouterEtape(p, r.getByRole('button', { name: /Raconter la première étape|\+ Et ensuite \?/ }).last(), 'Une question se pose');
+      await ajouterEtape(p, r.getByRole('button', { name: /Raconter la première étape|\+ Et ensuite \?/ }).last(), 'Les chemins se séparent');
       await ecrire(p, await champVide(p, 'Quelle question ?'), 'Le contrat est-il signé ?');
       // « Non » finit sur « Contrat rompu ».
       const reponses = onglet.getByRole('textbox', { name: 'Réponse' });
@@ -298,14 +300,16 @@ export const parcours = [
       await non.getByRole('radio', { name: 'le processus se termine sur' }).check({ force: true });
       await ecrire(p, await champVide(p, 'Nom de cette issue'), 'Contrat rompu');
       // Puis « Selon le cas », deux conditions, une activité sur chaque chemin.
-      await ajouterEtape(p, r.getByRole('button', { name: '+ Et ensuite ?' }).last(), 'Selon le cas, on fait l’un, l’autre ou les deux');
+      await ajouterEtape(p, r.getByRole('button', { name: '+ Et ensuite ?' }).last(), 'Les chemins se séparent');
+      await onglet.locator('[data-mot]').getByText('un ou plusieurs', { exact: true }).click();
+      await p.attendre(250);
       await ecrire(p, await champVide(p, 'Que regarde-t-on pour savoir quels chemins suivre ?'), 'Quelle couleur a le dossier ?');
       await ecrire(p, await champVide(p, 'Condition de ce chemin'), 'dossier blanc');
       await ecrire(p, await champVide(p, 'Condition de ce chemin'), 'Dossier rouge');
       const inclusive = onglet.locator('li[data-etape]').filter({ has: onglet.getByText('regarde ce qui s’applique :') }).last();
       for (const [rang, activite] of [[0, 'valide'], [1, 'Envoi au SI']]) {
         void rang;
-        await ajouterEtape(p, inclusive.getByRole('button', { name: '+ Que se passe-t-il sur ce chemin ?' }).first(), 'Quelqu’un fait quelque chose');
+        await ajouterEtape(p, inclusive.getByRole('button', { name: '+ Que se passe-t-il sur ce chemin ?' }).first(), 'On fait quelque chose');
         await ecrire(p, await champVide(p, 'Fait quoi ?'), activite);
       }
       await p.rienChoisir();

@@ -130,7 +130,7 @@ describe('Les notes d’une étape', () => {
     expect(xml.match(/<bpmn:textAnnotation /g)).toHaveLength(2);
     expect(xml.match(/<bpmn:association [^>]*associationDirection="None"/g)).toHaveLength(2);
     expect(xml).toContain('<bpmn:text>Paiement à 30 jours fin de mois\nDouble signature au-delà de 5 000 €</bpmn:text>');
-    expect(xml.match(/_Note_\d+_di"/g)).toHaveLength(2);
-    expect(xml.match(/_Note_\d+_Association_di"/g)).toHaveLength(2);
+    expect(xml.match(/<bpmndi:BPMNShape id="Note_[\w.-]+_di"/g)).toHaveLength(2);
+    expect(xml.match(/<bpmndi:BPMNEdge id="Note_[\w.-]+_Association_di"/g)).toHaveLength(2);
   });
 });

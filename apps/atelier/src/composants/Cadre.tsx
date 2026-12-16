@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import type { Cadre as CadreDuProcessus, Processus } from '@atelier/domaine';
-import type { Conseil as ConseilDuCoach } from '@atelier/projections';
+import type { ConseilADire } from '@atelier/projections';
 import { useTextes } from '../textes/langue';
-import { Conseil } from './Conseil';
+import { Conseil, type SurEcarter } from './Conseil';
 import { Blanc, Texte } from './Recit';
 
 /** Le déclencheur et le résultat ouvrent et ferment le récit : ils vivent sur son fil, pas ici. */
@@ -16,11 +16,13 @@ export const Cadre = ({
   processus,
   surChange,
   conseils,
+  surEcarter,
   children,
 }: {
   processus: Processus;
   surChange: (cadre: CadreDuProcessus) => void;
-  conseils: readonly ConseilDuCoach[];
+  conseils: readonly ConseilADire[];
+  surEcarter: SurEcarter;
   /** Ce qui complète la carte d'identité du processus, sous ses lignes. */
   children?: ReactNode;
 }) => {
@@ -53,7 +55,7 @@ export const Cadre = ({
       {conseils.length > 0 && (
         <div className="mt-3 border-t border-trait pt-2" aria-label={t.coach.zone}>
           {conseils.map((c) => (
-            <Conseil key={c.regle} conseil={c} deplie />
+            <Conseil key={c.regle} conseil={c} deplie surEcarter={surEcarter} />
           ))}
         </div>
       )}

@@ -159,7 +159,7 @@ describe('« Et si on relance en attendant ? », une relance qui n’interrompt 
     expect(intitulerLePas(g, finDeRelance, 'en')).toBe('Finish the follow-up');
     const apres = franchir(m, finDeRelance);
     expect(plat(raconterLePas(g, finDeRelance, apres))).toBe(
-      'La relance est faite : sa fin consomme son jeton. Le travail qu’elle accompagnait, lui, continue. D’autres chemins sont encore en cours.',
+      'La relance est faite : sa fin consomme son jeton. Ce qu’elle accompagnait continue. D’autres chemins sont encore en cours.',
     );
     expect(raconterLePas(g, finDeRelance, apres, 'en')).toMatch(/^The follow-up is done/);
     expect(situer(g, apres).termine).toBe(false);

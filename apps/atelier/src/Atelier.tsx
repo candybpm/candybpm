@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   acteurs,
+  renommer,
+  type EndroitDuNom,
   partenaires,
+  nomsDeBases,
   nomsDeDocuments,
+  creerBase,
   creerDocument,
   creerNote,
   ajouterNote,
@@ -15,19 +19,11 @@ import {
   ajouterChemin,
   ajouterProcessus,
   choisirProcessusAppele,
-  creerActivite,
+  changerDeGeste,
+  changerDeMot,
+  creerParGeste,
   creerImprevu,
   ajouterImprevu,
-  creerAppel,
-  creerCourse,
-  creerAttente,
-  creerEnvoi,
-  creerDecision,
-  creerParallele,
-  creerInclusive,
-  creerReprise,
-  creerSousProcessus,
-  creerEscalade,
   creerProcessus,
   definirCadre,
   definirNatureDuDeclencheur,
@@ -39,6 +35,8 @@ import {
   retirerChemin,
   retirerEtape,
   retirerRejeu,
+  ecarterConseil,
+  retablirConseil,
   empreinte,
   garderRejeu,
   reussite,
@@ -66,6 +64,7 @@ import {
   type Processus,
 } from '@atelier/domaine';
 import {
+  appelPorteur,
   coacher,
   commencer,
   disposer,
@@ -75,8 +74,11 @@ import {
   raconterLePas,
   situer,
   voisinage,
+  trierLesConseils,
   type Conseil as ConseilDuCoach,
+  type ConseilADire,
   porteLaCle,
+  legende,
   type CleDeLegende,
   type Marquage,
   jetonsSurLesFleches,
@@ -95,16 +97,21 @@ import { Exporter, nomDeFichier, type Telecharger } from './composants/Exporter'
 import { Version } from './composants/Version';
 import { Cadre } from './composants/Cadre';
 import { Lecture } from './composants/Lecture';
-import { Recit, type Gestes, type SorteDEtape } from './composants/Recit';
+import { Recit, type Gestes } from './composants/Recit';
 import { Schema } from './composants/Schema';
 import { Voisinage } from './composants/Voisinage';
+import { ConseilsEcartes } from './composants/ConseilsEcartes';
 import { Rejeux } from './composants/Rejeux';
 import { Confirmer } from './composants/Confirmer';
+import { Planche } from './composants/Planche';
+import { Renommer } from './composants/Renommer';
 import { Suivi } from './composants/Suivi';
 import { Icone } from './composants/Icone';
 import { ChoixDuProcessus } from './composants/ChoixDuProcessus';
 import { atelierDExemple, traduireLExemple } from './exemple';
+import { schemaEnSvg } from './composants/schemaEnSvg';
 import { teintesDuProcessus } from './composants/teintes';
+import type { MoyensDeLAvis } from './adaptateurs/avis';
 import type { PleinEcran } from './adaptateurs/plein-ecran';
 import type { AccesAuxDossiers, DossierPartage, DossierRetenu } from './adaptateurs/dossier-partage';
 import { etatInitial, reduire, surLAtelier, surLeProcessusOuvert } from './etat/etat';
@@ -121,6 +128,20 @@ export interface Apparence {
 const CASES: ReadonlySet<string> = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color', 'range', 'hidden']);
 /** Le déclencheur et le résultat ouvrent et ferment le fil du récit : leurs conseils s'y disent. */
 const BORNES: ReadonlySet<string> = new Set(['declencheur', 'resultat']);
+
+/**
+ * Choisir une étape au clavier la déplie et replie la précédente : le champ qui vient de prendre le focus peut glisser
+ * hors de la vue. On l'y ramène aussitôt, sans animation, que la touche suivante interromprait. Rend vrai s'il l'a fallu.
+ */
+const ramenerLeFocus = (): boolean => {
+  const focus = document.activeElement;
+  if (!(focus instanceof HTMLElement) || !focus.closest('.fil')) return false;
+  const { top, bottom } = focus.getBoundingClientRect();
+  const entete = document.querySelector('.entete-collante')?.getBoundingClientRect().bottom ?? 0;
+  if (top >= entete && bottom <= window.innerHeight) return false;
+  focus.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  return true;
+};
 
 /** Montre un élément s'il est caché par le défilement, sans bouger s'il est déjà visible. */
 const montrer = (selecteur: string): void => {
@@ -147,6 +168,8 @@ interface Props {
   readonly garderSignataire?: (nom: string) => void;
   /** Le plein écran du navigateur ; sans lui, le bouton n'est pas proposé. */
   readonly pleinEcran?: PleinEcran;
+  /** De quoi préparer un avis par mail ; sans lui, l'entrée n'est pas proposée. */
+  readonly moyensDeLAvis?: MoyensDeLAvis;
   /** Le dossier partagé où enregistrer les processus ; sans lui, enregistrer télécharge un fichier. */
   readonly dossiers?: AccesAuxDossiers | null;
 }
@@ -182,36 +205,6 @@ const relireTexte = (texte: string): FichierDeProcessus | null => {
   }
 };
 
-const creer = (sorte: SorteDEtape, gen: GenerateurId, acteur: string): Etape => {
-  switch (sorte) {
-    case 'activite':
-      return creerActivite(gen, acteur);
-    case 'logiciel':
-      // Le couloir d'un logiciel porte son nom : on ne reprend pas la personne d'avant.
-      return creerActivite(gen, '', '', 'logiciel');
-    case 'decision':
-      return creerDecision(gen, acteur);
-    case 'parallele':
-      return creerParallele(gen);
-    case 'inclusive':
-      return creerInclusive(gen, acteur);
-    case 'reprise':
-      return creerReprise(gen, acteur);
-    case 'sous-processus':
-      return creerSousProcessus(gen, acteur);
-    case 'escalade':
-      return creerEscalade(gen, acteur);
-    case 'attente':
-      return creerAttente(gen, acteur);
-    case 'envoi':
-      return creerEnvoi(gen, acteur);
-    case 'appel':
-      return creerAppel(gen, acteur);
-    case 'course':
-      return creerCourse(gen, acteur);
-  }
-};
-
 /** L'étape du récit qu'un nœud du schéma représente. */
 const etapeDuNoeud = (noeud: Noeud | undefined): Id | null =>
   noeud && (noeud.origine.sorte === 'etape' || noeud.origine.sorte === 'chemin') ? noeud.origine.etapeId : null;
@@ -226,7 +219,7 @@ const Bouton = ({ children, ...reste }: React.ButtonHTMLAttributes<HTMLButtonEle
   </button>
 );
 
-export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, dossiers = null }: Props) => {
+export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null }: Props) => {
   const [apparence, changerApparence] = useState(apparenceDeDepart);
   const t = TEXTES[apparence.langue];
   const basculer = (change: Partial<Apparence>) => changerApparence((a) => ({ ...a, ...change }));
@@ -308,16 +301,22 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       : null;
   const disposition = useMemo(() => (graphe ? disposer(graphe) : null), [graphe]);
   const constats = useMemo(() => (processus ? verifierBonneFormation(processus).map((c) => direConstat(t, c, processus)) : []), [processus, t]);
-  const conseils = useMemo(() => (processus && graphe ? coacher(processus, graphe, apparence.langue) : []), [processus, graphe, apparence.langue]);
+  const { aDire: conseils, ecartes: conseilsEcartes } = useMemo(
+    () => (processus && graphe ? trierLesConseils(processus, coacher(processus, graphe, apparence.langue)) : { aDire: [], ecartes: [] }),
+    [processus, graphe, apparence.langue],
+  );
   const conseilsParEtape = useMemo(() => {
-    const par = new Map<Id, ConseilDuCoach[]>();
+    const par = new Map<Id, ConseilADire[]>();
     for (const c of conseils) if (c.cible.sorte === 'etape') par.set(c.cible.etapeId, [...(par.get(c.cible.etapeId) ?? []), c]);
     return par;
   }, [conseils]);
   const nomsAppeles = useMemo(() => {
     const noms = new Map<string, string>();
-    for (const n of graphe?.noeuds ?? [])
-      if (n.genre === 'appel' && n.processusId) noms.set(n.id, etat.atelier.processus[n.processusId]?.nom.trim() || t.sansNom);
+    for (const n of graphe?.noeuds ?? []) {
+      // L'erreur posée sur le bord d'un appel dit, elle aussi, le nom du processus appelé.
+      const appel = n.genre === 'appel' ? n : graphe ? appelPorteur(graphe, n) : undefined;
+      if (appel?.processusId) noms.set(n.id, etat.atelier.processus[appel.processusId]?.nom.trim() || t.sansNom);
+    }
     return noms;
   }, [graphe, etat.atelier, t]);
 
@@ -325,11 +324,28 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     envoyer({ type: 'geste', geste: surLeProcessusOuvert(change), ...(cle ? { cle } : {}) });
 
   const gestes: Gestes = {
-    inserer: (conteneur, rang, sorte, acteur) => {
-      const etape = creer(sorte, gen, acteur);
+    inserer: (conteneur, rang, geste, acteur, dedans, mot) => {
+      const etape = creerParGeste(geste, gen, acteur, dedans, mot);
       surProcessus((p) => insererEtape(p, conteneur, rang, etape));
       marquerNouvelle(etape.id);
       choisir(etape.id);
+    },
+    changerDeGeste: (id, geste, acteur, dedans) => {
+      if (!processus) return;
+      const neuve = creerParGeste(geste, gen, acteur, dedans);
+      const change = changerDeGeste(processus, id, neuve);
+      if (!change.ok) return;
+      surProcessus((p) => {
+        const r = changerDeGeste(p, id, neuve);
+        return r.ok ? reussite(r.valeur.processus) : r;
+      });
+      marquerNouvelle(change.valeur.etapeId);
+      choisir(change.valeur.etapeId);
+    },
+    changerDeMot: (id, mot, acteur) => {
+      surProcessus((p) => changerDeMot(p, id, mot, gen, acteur));
+      // L'étape n'est plus neuve : redessinée, elle ne doit pas prendre le focus à qui choisit encore au clavier.
+      marquerNouvelle(null);
     },
     retirer: (id) => {
       surProcessus((p) => retirerEtape(p, id));
@@ -346,6 +362,11 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       const doc = creerDocument(gen, sens);
       surProcessus((p) => ajouterDocument(p, etapeId, doc));
       marquerNouvelle(doc.id);
+    },
+    ajouterBase: (etapeId, sens) => {
+      const base = creerBase(gen, sens);
+      surProcessus((p) => ajouterDocument(p, etapeId, base));
+      marquerNouvelle(base.id);
     },
     reformulerDocument: (id, mots) => surProcessus((p) => reformulerDocument(p, id, mots), 'nom' in mots ? `document:${id}:nom` : undefined),
     retirerDocument: (id) => surProcessus((p) => retirerDocument(p, id)),
@@ -396,6 +417,28 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     });
     choisir(null);
     donnerAvis(t.exemples.ajoutes(Object.keys(exemples.processus).length, marques));
+  };
+
+  // Renommer partout : la fenêtre montre chaque endroit, la personne coche et valide ; le tout s'annule d'un coup.
+  const [aRenommer, ouvrirLeRenommage] = useState<string | null>(null);
+  const [plancheOuverte, montrerLaPlanche] = useState(false);
+  const ouvrirLaPlanche = useCallback(() => montrerLaPlanche(true), []);
+  const fermerLaPlanche = useCallback(() => montrerLaPlanche(false), []);
+  const fermerLeRenommage = useCallback(() => ouvrirLeRenommage(null), []);
+  const renommerPartout = (ancien: string, nouveau: string, endroits: readonly EndroitDuNom[]) => {
+    envoyer({
+      type: 'geste',
+      geste: surLAtelier((atelier, o) => {
+        const r = renommer(atelier, ancien, nouveau, endroits);
+        return r.ok ? reussite({ atelier: r.valeur, ouvert: o }) : r;
+      }),
+    });
+    fermerLeRenommage();
+    montrerActeur(null);
+    const touches = [...new Set(endroits.map((e) => e.processusId))];
+    const fait = t.renommer.fait(t.cite(ancien), t.cite(nouveau), touches.map((id) => t.cite(etat.atelier.processus[id]?.nom.trim() || t.sansNom)).join(', '));
+    // « Enregistrer » n'écrit que le processus ouvert : les autres ne doivent pas s'oublier.
+    donnerAvis(touches.length > 1 && (telecharger || branche || retenu) ? `${fait} ${t.renommer.aEnregistrer}` : fait);
   };
 
   const nouveauProcessus = () => {
@@ -471,7 +514,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const importerLeBpmn = (texte: string, nomDuFichier: string) => {
     const r = importerBpmn(texte, gen, apparence.langue);
     const fichier = t.cite(nomDuFichier);
-    const plusieurs = new Set(r.remarques.map((m) => m.processus)).size > 1;
+    const plusieurs = new Set(r.remarques.flatMap((m) => (m.code === 'reglages' ? [] : [m.processus]))).size > 1;
     const lignes = r.remarques.map((m) => direRemarque(t, m, plusieurs));
     const refuses = r.remarques.some((m) => m.code === 'refuse');
     if (!r.ok) {
@@ -482,7 +525,9 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     if (!range.ok) return donnerAvis(direRefus(t, range.refus, etat.atelier));
     envoyer({ type: 'geste', geste: () => reussite({ atelier: range.valeur, ouvert: r.principal }) });
     choisir(null);
-    montrerLeRapport({ titre: t.importBpmn.importes(r.processus.length, fichier), lignes, ouvert: refuses });
+    // Des réglages d'exécution perdus se disent d'emblée, sans un clic de plus : c'est le travail d'un autre.
+    const reglages = r.remarques.some((m) => m.code === 'reglages');
+    montrerLeRapport({ titre: t.importBpmn.importes(r.processus.length, fichier), lignes, ouvert: refuses || reglages });
   };
   const ouvrirLeFichier = async (choisi: File) => {
     trancher(null);
@@ -764,7 +809,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
         : null;
   useEffect(() => {
     if (blocChoisi && depuisLeSchema.current) document.querySelector(blocChoisi)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
-    else if (blocChoisi) montrer(blocChoisi);
+    else if (blocChoisi && !ramenerLeFocus()) montrer(blocChoisi);
     depuisLeSchema.current = false;
   }, [blocChoisi]);
   const parService = Object.values(etat.atelier.processus).reduce<Record<string, { id: Id; nom: string; note?: string }[]>>((acc, p) => {
@@ -818,6 +863,12 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     if (pour.length === 1) faireLePas(pour[0] as Pas);
   };
 
+  // Écarter un conseil : un geste comme un autre, qui s'annule, avec la raison que la personne en donne.
+  const ecarterLeConseil = (conseil: ConseilDuCoach, motif: string) => {
+    surProcessus((p) => ecarterConseil(p, conseil, motif, aujourdhui()));
+    donnerAvis(t.coach.ecarteAvis);
+  };
+
   const recit = (
     <section id="le-recit" tabIndex={-1} aria-label={t.zones.recit} className="relative min-h-0 min-w-0 outline-none overflow-y-auto overflow-x-hidden px-5 pb-[45vh]" onClick={() => choisir(null)}>
       {processus && (
@@ -825,6 +876,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
           <Cadre
             processus={processus}
             conseils={conseils.filter((c) => c.cible.sorte === 'cadre' && !BORNES.has(c.cible.champ))}
+            surEcarter={ecarterLeConseil}
             surChange={(cadre) => surProcessus((p) => definirCadre(p, cadre), `cadre:${Object.keys(cadre).join()}`)}
           >
             <Suivi
@@ -850,24 +902,29 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             acteursConnus={[...new Set(Object.values(etat.atelier.processus).flatMap(acteurs))]}
             partenairesConnus={[...new Set(Object.values(etat.atelier.processus).flatMap(partenaires))]}
             documentsConnus={[...new Set(Object.values(etat.atelier.processus).flatMap(nomsDeDocuments))]}
+            basesConnues={[...new Set(Object.values(etat.atelier.processus).flatMap(nomsDeBases))]}
             surPartenaire={(borne, partenaire) => surProcessus((p) => definirPartenaire(p, borne, partenaire), `partenaire:${borne}`)}
             conseils={conseilsParEtape}
+            surEcarter={ecarterLeConseil}
             surCadre={(cadre) => surProcessus((p) => definirCadre(p, cadre), `cadre:${Object.keys(cadre).join()}`)}
             surNatureDuDeclencheur={(nature) => surProcessus((p) => definirNatureDuDeclencheur(p, nature))}
             surNatureDuResultat={(nature) => surProcessus((p) => definirNatureDuResultat(p, nature))}
             conseilsDesBornes={conseils.filter((c) => c.cible.sorte === 'cadre' && BORNES.has(c.cible.champ))}
             acteurMontre={acteurMontre}
             surMontrerActeur={montrerActeur}
+            surRenommer={ouvrirLeRenommage}
+            surPlanche={ouvrirLaPlanche}
           />
           {conseils.some((c) => c.cible.sorte === 'processus') && (
             <div className="mt-6 rounded-2xl border border-trait bg-feuille px-4 py-3" aria-label={t.coach.zone}>
               {conseils
                 .filter((c) => c.cible.sorte === 'processus')
                 .map((c) => (
-                  <Conseil key={c.regle} conseil={c} deplie />
+                  <Conseil key={c.regle} conseil={c} deplie surEcarter={ecarterLeConseil} />
                 ))}
             </div>
           )}
+          <ConseilsEcartes processus={processus} ecartes={conseilsEcartes} surRetablir={(c) => surProcessus((p) => retablirConseil(p, c))} surMontrer={choisir} />
         </>
       )}
     </section>
@@ -898,14 +955,17 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             t.titre
           )}
         </h1>
-        <Version langue={apparence.langue} />
+        <Version langue={apparence.langue} avis={moyensDeLAvis} />
         <span className="h-5 w-px bg-trait" aria-hidden="true" />
         <span className="flex items-center gap-2 text-[13px] text-encre-douce">
           <span aria-hidden="true" className="hidden xl:inline">{t.barre.processus}</span>
           <ChoixDuProcessus
             etiquette={t.barre.processus}
             ouvert={etat.ouvert}
-            action={{ libelle: t.exemples.ajouter, aide: t.exemples.aide, surClic: ajouterLesExemples }}
+            actions={[
+              { libelle: t.renommer.ouvrir, aide: t.renommer.ouvrirAide, signe: 'pencil', surClic: () => ouvrirLeRenommage('') },
+              { libelle: t.exemples.ajouter, aide: t.exemples.aide, signe: 'plus', surClic: ajouterLesExemples },
+            ]}
             surChoix={ouvrir}
             groupes={Object.entries(parService)
               .sort(([a], [b]) => a.localeCompare(b, 'fr'))
@@ -991,6 +1051,11 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             processusId={processus.id}
             nom={processus.nom}
             langue={apparence.langue}
+            dessiner={() =>
+              graphe && disposition
+                ? schemaEnSvg({ graphe, disposition, nomsAppeles, teintes: teintesDuProcessus(processus), titre: processus.nom.trim() || t.sansNom, langue: apparence.langue })
+                : null
+            }
             telecharger={telecharger}
           />
         )}
@@ -1095,6 +1160,10 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
           surConfirmer={supprimerLeProcessus}
           surAnnuler={() => demanderSuppression(false)}
         />
+      )}
+      {plancheOuverte && <Planche presents={new Set(graphe ? legende(graphe).map((e) => e.cle) : [])} surFermer={fermerLaPlanche} />}
+      {aRenommer !== null && (
+        <Renommer atelier={etat.atelier} nomDeDepart={aRenommer} surValider={renommerPartout} surFermer={fermerLeRenommage} />
       )}
       {avis && (
         <div role="status" className="apparait flex items-start gap-3 border-b border-trait bg-accent-doux px-5 py-2.5 text-[13.5px] text-encre">
@@ -1251,6 +1320,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
                   if (!epinglee) montrerGenre(null);
                 }}
                 surDerouler={() => lancerLeDeroulement()}
+                surPlanche={ouvrirLaPlanche}
               />
             )}
           </section>

@@ -105,7 +105,6 @@ describe('« Le sous-processus échoue », l’erreur qui sort de son cadre', ()
     // L'escalade passe devant : le bord se lit dans le même ordre que le récit.
     expect(deux.ok && (deux.valeur.etapes[0] as SousProcessus).imprevus).toEqual([escalade, echec]);
     expect(ajouterImprevu(pose.valeur, sp.id, creerImprevu(gen, 'echec'))).toMatchObject({ ok: false, refus: { motif: 'imprevu-deja-prevu', nature: 'echec' } });
-    expect(ajouterImprevu(p, sp.id, creerImprevu(gen, 'delai'))).toMatchObject({ ok: false, refus: { motif: 'pas-une-activite' } });
   });
 
   it('se relit à l’identique dans un fichier ; un échec qui serait aussi un arrêt de tout est refusé', () => {

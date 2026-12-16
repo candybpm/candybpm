@@ -20,7 +20,8 @@ export const nomDeFichier = (nom: string, extension: string): string => {
 
 /**
  * L'export de diffusion (ADR « export BPMN de diffusion ») : le schéma en BPMN 2.0 pour les
- * outils de modélisation, la procédure rédigée pour tous les autres. À sens unique (D1) : rien
+ * outils de modélisation, son image pour un README ou un document, la procédure rédigée pour tous
+ * les autres. La procédure montre l'image : les deux fichiers sortent ensemble. À sens unique (D1) : rien
  * de ce qui sort n'est relu, l'atelier reste la source.
  */
 export const Exporter = ({
@@ -28,12 +29,15 @@ export const Exporter = ({
   processusId,
   nom,
   langue,
+  dessiner,
   telecharger,
 }: {
   atelier: Atelier;
   processusId: Id;
   nom: string;
   langue: Langue;
+  /** Le schéma en image ; `null` tant qu'il n'y a rien à dessiner. */
+  dessiner: () => string | null;
   telecharger: Telecharger;
 }) => {
   const t = useTextes();
@@ -63,10 +67,20 @@ export const Exporter = ({
       agir: () => sortir(exporterEnBpmn(atelier, processusId, langue), 'bpmn', 'application/xml'),
     },
     {
+      cle: 'image',
+      titre: t.exporter.image,
+      aide: t.exporter.imageAide,
+      agir: () => sortir(dessiner(), 'svg', 'image/svg+xml'),
+    },
+    {
       cle: 'procedure',
       titre: t.exporter.procedure,
       aide: t.exporter.procedureAide,
-      agir: () => sortir(exporterEnProcedure(atelier, processusId, langue), 'md', 'text/markdown'),
+      agir: () => {
+        const image = dessiner();
+        sortir(exporterEnProcedure(atelier, processusId, langue, image === null ? null : nomDeFichier(nom, 'svg')), 'md', 'text/markdown');
+        sortir(image, 'svg', 'image/svg+xml');
+      },
     },
   ];
   return (

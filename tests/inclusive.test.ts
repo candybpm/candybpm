@@ -199,7 +199,7 @@ describe('« Selon le cas », la passerelle inclusive', () => {
     const regles = (p: Processus) => coacher(p, projeterEnGrapheDeFlux(p)).map((c) => c.regle);
     const vide = creerInclusive(gen, 'A', '');
     expect(regles(processusAvec(gen, [vide]))).toEqual(expect.arrayContaining(['decision-sans-question', 'inclusive-condition-absente', 'inclusive-chemin-vide']));
-    expect(regles(exemple().p).filter((x) => x.startsWith('inclusive') || x === 'decision-sans-question')).toEqual([]);
+    expect(regles(exemple().p).filter((x) => x.startsWith('inclusive') || x === 'decision-sans-question')).toEqual(['inclusive-sans-defaut']);
   });
 
   it('s’écrit dans la procédure, et s’exporte en BPMN : une passerelle inclusive qui diverge, une qui converge', () => {

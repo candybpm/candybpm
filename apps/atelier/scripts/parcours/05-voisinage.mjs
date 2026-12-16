@@ -41,7 +41,9 @@ export const parcours = [
       await onglet.getByRole('button', { name: 'Nouveau', exact: true }).click();
       await onglet.getByRole('textbox', { name: 'Nom du processus' }).fill('Ouvrir un site');
       await onglet.getByRole('button', { name: /Raconter la première étape|Et ensuite/ }).first().click();
-      await onglet.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /^On fait appel à un autre processus/ }).click();
+      await onglet.getByRole('list', { name: 'Que se passe-t-il ensuite ?' }).getByRole('button', { name: /^On regroupe, on réutilise/ }).click();
+      await onglet.locator('[data-mot]').getByText('un processus décrit ailleurs', { exact: true }).click();
+      await p.attendre(250);
       await onglet.getByRole('combobox', { name: 'Processus appelé' }).last().selectOption({ label: 'Accueillir un nouveau collaborateur (Ressources humaines)' });
       p.verifier(JSON.stringify(await rubriques(p)) === JSON.stringify(['Lance à son tour']), `Le nouveau processus devait afficher « Lance à son tour » seul ; on lit : ${(await rubriques(p)).join(', ')}.`);
       await p.choisirProcessus(/Commander auprès d’un fournisseur/);

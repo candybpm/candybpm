@@ -2,9 +2,18 @@
  * Lire un document XML, sans dépendance : le cœur n'en a aucune (directive, règle 6), et l'analyseur du navigateur
  * n'existe pas sous Node, où tournent les tests. On ne garde que ce qu'il faut pour relire un fichier BPMN : les
  * éléments, leurs attributs et leur texte. Les préfixes d'espace de noms sont retirés (`bpmn:task`, `bpmn2:task` et
- * `task` sont un même élément) : chaque outil écrit les siens, et un fichier BPMN ne mêle pas deux vocabulaires sous
- * un même nom local.
+ * `task` sont un même élément) : chaque outil écrit les siens. Un attribut d'un autre vocabulaire que
+ * son élément (`camunda:class`) n'est pas lu comme un attribut de l'élément : on retient seulement de quel vocabulaire il vient.
  */
+
+/** L'espace de noms de BPMN 2.0. */
+export const ESPACE_BPMN = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
+
+/** Le vocabulaire d'où vient une balise ou un attribut : le préfixe écrit, et l'adresse qu'il désigne (vide s'il n'est pas déclaré). */
+export interface Vocabulaire {
+  readonly prefixe: string;
+  readonly espace: string;
+}
 
 export interface ElementXml {
   /** Le nom local, sans préfixe : `task`, `sequenceFlow`. */
@@ -13,6 +22,9 @@ export interface ElementXml {
   readonly enfants: readonly ElementXml[];
   /** Le texte qu'il contient directement, entités décodées, CDATA compris. */
   readonly texte: string;
+  readonly vocabulaire: Vocabulaire;
+  /** Les vocabulaires de ses attributs qui ne sont pas du sien, un par attribut. */
+  readonly etrangers: readonly Vocabulaire[];
 }
 
 const ENTITES: Readonly<Record<string, string>> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
@@ -37,6 +49,10 @@ const decoder = (texte: string): string =>
 export const PROFONDEUR_MAX = 200;
 
 const local = (nom: string): string => nom.slice(nom.indexOf(':') + 1);
+const prefixeDe = (nom: string): string => nom.slice(0, Math.max(0, nom.indexOf(':')));
+
+/** Les préfixes d'XML lui-même : ils ne disent rien d'un outil. */
+const PREFIXES_D_XML = new Set(['xml', 'xsi']);
 
 /** Une balise ouvrante, lue là où l'on est : son nom, puis ses attributs, entre guillemets simples ou doubles. */
 const BALISE = /<([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
@@ -46,6 +62,10 @@ interface EnCours {
   attributs: Record<string, string>;
   enfants: ElementXml[];
   texte: string;
+  vocabulaire: Vocabulaire;
+  etrangers: Vocabulaire[];
+  /** Ce que désigne chaque préfixe ici ; le préfixe vide est l'espace par défaut. */
+  portee: ReadonlyMap<string, string>;
 }
 
 /** L'élément racine du document, ou `null` si ce n'est pas du XML bien formé. */
@@ -55,7 +75,7 @@ export const lireXml = (source: string): ElementXml | null => {
   let i = 0;
   const fermer = (): void => {
     const fini = pile.pop() as EnCours;
-    const element: ElementXml = { nom: fini.nom, attributs: fini.attributs, enfants: fini.enfants, texte: fini.texte };
+    const element: ElementXml = { nom: fini.nom, attributs: fini.attributs, enfants: fini.enfants, texte: fini.texte, vocabulaire: fini.vocabulaire, etrangers: fini.etrangers };
     const parent = pile.at(-1);
     if (parent) parent.enfants.push(element);
     else racine = element;
@@ -94,10 +114,25 @@ export const lireXml = (source: string): ElementXml | null => {
       BALISE.lastIndex = debut;
       const balise = BALISE.exec(source);
       if (!balise) return null;
+      const ecrits = [...(balise[2] ?? '').matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((a) => ({ nom: a[1] as string, valeur: decoder(a[2] ?? a[3] ?? '') }));
+      // Un élément peut déclarer des préfixes, pour lui et ce qu'il contient ; sinon, il garde ceux de son parent.
+      const declares = ecrits.filter((a) => a.nom === 'xmlns' || a.nom.startsWith('xmlns:')).map((a) => [a.nom === 'xmlns' ? '' : local(a.nom), a.valeur] as const);
+      const heritee = pile.at(-1)?.portee ?? new Map<string, string>();
+      const portee = declares.length ? new Map([...heritee, ...declares]) : heritee;
+      const vocabulaireDe = (nom: string): Vocabulaire => ({ prefixe: prefixeDe(nom), espace: portee.get(prefixeDe(nom)) ?? '' });
+      const lui = vocabulaireDe(balise[1] as string);
+      // Un préfixe jamais déclaré ne désigne aucun autre vocabulaire : l'attribut est lu comme celui de l'élément.
+      const leSien = (v: Vocabulaire): boolean => !v.prefixe || !v.espace || v.espace === lui.espace;
       const attributs: Record<string, string> = {};
-      for (const a of (balise[2] ?? '').matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attributs[local(a[1] as string)] = decoder(a[2] ?? a[3] ?? '');
+      const etrangers: Vocabulaire[] = [];
+      for (const { nom, valeur } of ecrits) {
+        if (nom.startsWith('xmlns:')) continue;
+        const vocabulaire = vocabulaireDe(nom);
+        if (leSien(vocabulaire)) attributs[local(nom)] = valeur;
+        else if (!PREFIXES_D_XML.has(vocabulaire.prefixe)) etrangers.push(vocabulaire);
+      }
       if ((racine && !pile.length) || pile.length >= PROFONDEUR_MAX) return null;
-      pile.push({ nom: local(balise[1] as string), attributs, enfants: [], texte: '' });
+      pile.push({ nom: local(balise[1] as string), attributs, enfants: [], texte: '', vocabulaire: lui, etrangers, portee });
       if (balise[3]) fermer();
       i = debut + balise[0].length;
     }
@@ -109,12 +144,12 @@ export const lireXml = (source: string): ElementXml | null => {
 export const enfantsNommes = (element: ElementXml, nom: string): ElementXml[] => element.enfants.filter((e) => e.nom === nom);
 
 /** Tous les descendants qui portent ce nom local, dans l'ordre où le fichier les écrit. */
-export const descendants = (element: ElementXml, nom: string): ElementXml[] => {
+export const descendants = (element: ElementXml, ...noms: readonly string[]): ElementXml[] => {
   const trouves: ElementXml[] = [];
   const pile = [...element.enfants].reverse();
   while (pile.length) {
     const e = pile.pop() as ElementXml;
-    if (e.nom === nom) trouves.push(e);
+    if (noms.includes(e.nom)) trouves.push(e);
     for (let i = e.enfants.length - 1; i >= 0; i--) pile.push(e.enfants[i] as ElementXml);
   }
   return trouves;

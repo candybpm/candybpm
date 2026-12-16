@@ -91,11 +91,17 @@ export const parcours = [
       await onglet.getByRole('button', { name: 'Nouveau' }).click();
       await p.attendre(300);
 
-      // À la racine, « On fait remonter un problème » n'est pas proposé.
+      // À la racine, « On prévient » ne propose pas le responsable : rien ne rattraperait le problème.
       await recit(p).getByRole('button', { name: '+ Raconter la première étape' }).click();
       await menu(p).waitFor();
-      p.verifier(!(await menu(p).getByRole('button', { name: /^On fait remonter un problème/ }).count()), 'À la racine, « On fait remonter un problème » ne devait pas être proposé.');
-      await menu(p).getByRole('button', { name: /^On regroupe des étapes sous un nom/ }).click();
+      await menu(p).getByRole('button', { name: /^On prévient/ }).click();
+      await p.attendre(250);
+      p.verifier(!(await onglet.locator('[data-mot]').count()), 'À la racine, prévenir le responsable d’un problème ne devait pas être proposé.');
+      await onglet.getByRole('button', { name: 'Annuler' }).first().click();
+      await p.attendre(250);
+      await recit(p).getByRole('button', { name: '+ Raconter la première étape' }).click();
+      await menu(p).waitFor();
+      await menu(p).getByRole('button', { name: /^On regroupe, on réutilise/ }).click();
       await p.attendre(250);
       const sp = recit(p).getByRole('listitem').filter({ hasText: 'mène le sous-processus :' }).last();
       await sp.getByRole('textbox', { name: 'Quel sous-processus ?' }).fill('Traiter la demande');
@@ -103,17 +109,20 @@ export const parcours = [
       // Dans le sous-processus, il l'est.
       await sp.getByRole('button', { name: '+ Quelle est la première étape du sous-processus ?' }).click();
       await menu(p).waitFor();
-      const remonter = menu(p).getByRole('button', { name: /^On fait remonter un problème/ });
-      p.verifier(await remonter.count(), 'Dans le sous-processus, « On fait remonter un problème » devait être proposé.');
+      await menu(p).getByRole('button', { name: /^On prévient/ }).click();
+      await p.attendre(250);
+      const remonter = onglet.locator('[data-mot]').getByText('le responsable, d’un problème', { exact: true });
+      p.verifier(await remonter.count(), 'Dans le sous-processus, prévenir le responsable d’un problème devait être proposé.');
       await remonter.click();
       await p.attendre(250);
 
-      // « Et si un problème remonte ? » : l'escalade rattrapée apparaît sur le bord du cadre.
+      // « Et si… ? », un problème remonte : l'escalade rattrapée apparaît sur le bord du cadre.
       // On choisit le sous-processus en cliquant le bord de son cadre, dans le schéma ; son étape montre alors ses imprévus.
       const avantBord = await cadre(p);
       await onglet.locator('g[data-cadre] rect').click({ position: { x: 1, y: avantBord.h / 2 } });
       await p.attendre(250);
-      await sp.getByRole('button', { name: 'Et si un problème remonte ?' }).click();
+      await sp.getByRole('button', { name: 'Et si… ?' }).click();
+      await sp.getByRole('button', { name: 'un problème remonte', exact: true }).click();
       await p.attendre(250);
       const c = await cadre(p);
       const bord = await leNoeud(p, /^Escalade de bordure non interruptive\./, 'l’escalade rattrapée');
@@ -121,7 +130,7 @@ export const parcours = [
 
       // Une étape sur le chemin du bord : elle a son propre « Qui ? ».
       const chemin = sp.getByRole('listitem').filter({ hasText: 'Quand un problème remonte :' }).last();
-      await ajouter(p, chemin.getByRole('button', { name: '+ Qui le traite, et que fait-on ?' }), /^Quelqu’un fait quelque chose/);
+      await ajouter(p, chemin.getByRole('button', { name: '+ Qui le traite, et que fait-on ?' }), /^On fait quelque chose/);
       p.verifier(await chemin.getByRole('combobox', { name: 'Qui ?' }).count(), 'L’étape du chemin du bord devait avoir son propre « Qui ? ».');
 
       // Retirer l'étape qui fait remonter : le récit signale le chemin du bord, jamais suivi.

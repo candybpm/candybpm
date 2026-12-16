@@ -62,30 +62,30 @@ export const parcours = [
 
       // 3. Une nouvelle attente au bout du fil : le coach demande « Qu’attend-on ? », apostrophe typographique.
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
-      await recit.getByRole('button', { name: /^On attend le premier qui arrive/ }).click();
+      await recit.getByRole('button', { name: /^On attend/ }).click();
+      await onglet.locator('[data-mot]').getByText('l’un ou l’autre, au premier arrivé', { exact: true }).click();
+      await p.attendre(250);
       await p.attendre(250);
       const neuve = recit.locator('li[data-etape]').filter({ hasText: 'attend le premier de ces événements :' }).last();
       await p.voir('Conseil : Qu’attend-on ?', neuve);
       const chemins = neuve.getByRole('textbox', { name: 'Qu’attend-on ?' });
-      const natures = neuve.getByRole('button', { name: 'Une réponse, ou une date, un délai' });
-      const nature = async (i) => ((await natures.nth(i).getAttribute('title')).startsWith('On attend une réponse') ? 'enveloppe' : 'horloge');
+      const natures = neuve.getByRole('combobox', { name: 'Une réponse, une date ou une condition' });
+      const nature = async (i) => ({ message: 'enveloppe', echeance: 'horloge', condition: 'feuille' })[await natures.nth(i).inputValue()];
       p.verifier((await nature(0)) === 'enveloppe' && (await nature(1)) === 'horloge', 'Une nouvelle attente devait proposer une enveloppe, puis une horloge.');
       // Un délai borne l'attente : pas de « Et si rien n'arrive ? ».
       await p.nePasVoir('Et si rien n’arrive ?', neuve);
 
       // 4. Le second chemin passe sur l'enveloppe : plus aucun délai, le coach demande « Et si rien n'arrive ? ».
-      // On choisit d'abord l'étape (clic dans son premier champ) : sur une étape non choisie, le premier clic
-      // sur l'enveloppe se perd, ce que P22b garde en vue.
       await chemins.nth(0).click();
       await p.attendre(150);
-      await natures.nth(1).click();
+      await natures.nth(1).selectOption('message');
       await p.attendre(200);
-      p.verifier((await nature(1)) === 'enveloppe', 'Cliqué, le second chemin devait passer sur l’enveloppe.');
+      p.verifier((await nature(1)) === 'enveloppe', 'Choisie, l’enveloppe : le second chemin devait passer sur l’enveloppe.');
       await p.voir('Et si rien n’arrive ?', neuve);
       // Le premier passe sur l'horloge : un délai borne de nouveau l'attente.
-      await natures.nth(0).click();
+      await natures.nth(0).selectOption('echeance');
       await p.attendre(200);
-      p.verifier((await nature(0)) === 'horloge', 'Cliqué, le premier chemin devait passer sur l’horloge.');
+      p.verifier((await nature(0)) === 'horloge', 'Choisie, l’horloge : le premier chemin devait passer sur l’horloge.');
       await p.nePasVoir('Et si rien n’arrive ?', neuve);
       await chemins.nth(0).fill('3 jours sans nouvelles');
       await chemins.nth(1).fill('Réponse du transporteur');
@@ -134,30 +134,30 @@ export const parcours = [
   },
   {
     id: 'P22b',
-    titre: 'On attend le premier qui arrive : un seul clic change l’horloge en enveloppe, même sur une étape non choisie',
+    titre: 'On attend le premier qui arrive : la liste des trois attentes ne bouge pas sous le pointeur, même sur une étape non choisie',
     jouer: async (p) => {
       const { onglet } = p;
       await p.choisirProcessus(/Commander auprès d’un fournisseur/);
       const recit = onglet.getByRole('region', { name: 'Le récit' });
       await recit.getByRole('button', { name: '+ Et ensuite ?' }).last().click();
-      await recit.getByRole('button', { name: /^On attend le premier qui arrive/ }).click();
-      await p.attendre(250);
+      await recit.getByRole('button', { name: /^On attend/ }).click();
+      await onglet.locator('[data-mot]').getByText('l’un ou l’autre, au premier arrivé', { exact: true }).click();
+      await p.attendre(500);
       const neuve = recit.locator('li[data-etape]').filter({ hasText: 'attend le premier de ces événements :' }).last();
-      const second = neuve.getByRole('button', { name: 'Une réponse, ou une date, un délai' }).nth(1);
-      p.verifier((await second.getAttribute('title')).startsWith('On attend une date'), 'Le second chemin d’une nouvelle attente devait commencer sur l’horloge.');
-      // Le geste tel qu'une personne le fait : un clic, à la souris, sur l'horloge du second chemin.
-      // (Constaté le 14-12 : au moment du clic, l'étape devient choisie, son conseil se déplie au-dessus,
-      // l'horloge descend de 32 px sous le pointeur, et le clic se perd.)
+      const second = neuve.getByRole('combobox', { name: 'Une réponse, une date ou une condition' }).nth(1);
+      p.verifier((await second.inputValue()) === 'echeance', 'Le second chemin d’une nouvelle attente devait commencer sur l’horloge.');
+      // Constaté le 14-12 : l'étape devient choisie au moment du clic, son conseil se déplie au-dessus, et la cible
+      // descendait de 32 px sous le pointeur. Prendre le focus choisit l'étape comme le ferait un clic.
       await second.scrollIntoViewIfNeeded();
       const avant = await second.boundingBox();
-      await second.click();
+      await second.focus();
       await p.attendre(250);
       const apres = await second.boundingBox();
-      await p.capture('apres-un-clic');
-      p.verifier(
-        (await second.getAttribute('title')).startsWith('On attend une réponse'),
-        `Un clic sur l’horloge du second chemin devait la changer en enveloppe ; elle reste une horloge (le bouton est passé de y = ${Math.round(avant.y)} à y = ${Math.round(apres.y)} pendant le clic).`,
-      );
+      p.verifier(Math.abs(apres.y - avant.y) < 4, `La liste ne devait pas bouger sous le pointeur ; elle est passée de y = ${Math.round(avant.y)} à y = ${Math.round(apres.y)}.`);
+      await second.selectOption('message');
+      await p.attendre(250);
+      await p.capture('apres-le-choix');
+      p.verifier((await second.inputValue()) === 'message', 'Le second chemin devait attendre une réponse.');
     },
   },
 ];

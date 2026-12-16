@@ -10,7 +10,7 @@
  * C'est la propriété que la bonne formation du récit doit garantir.
  */
 
-import { choixInclusifs, dansLeCadre, estUnDebut, partACote, rattrapageDe, type GrapheDeFlux } from './graphe-de-flux';
+import { cadreGuette, choixInclusifs, estUnBordACote, estUnDebut, interieurDuCadre, partACote, rattrapageDe, type GrapheDeFlux } from './graphe-de-flux';
 
 export type Defaut =
   | { readonly sorte: 'blocage'; readonly arcsEnAttente: readonly string[] }
@@ -63,17 +63,32 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
   const places = graphe.arcs.length + relancee.size + prisDuBrin.size;
   // L'échec d'un sous-processus : les places de son cadre, qu'il vide, et le chemin de son bord, où il pose le jeton.
   const echecs = new Map<number, { readonly videes: readonly number[]; readonly secours: readonly number[] }>();
-  graphe.noeuds.forEach((noeud, n) => {
-    if (noeud.genre !== 'fin-erreur' || noeud.dans === undefined) return;
-    const cadre = noeud.dans;
-    const dedans = new Set(graphe.noeuds.filter((m) => dansLeCadre(graphe, m, cadre)).map((m) => m.id));
-    // Les flèches du dedans, ce qu'y retenaient les ouvertures inclusives, et les relances parties de ses activités.
+  // Les flèches du dedans, ce qu'y retenaient les ouvertures inclusives, et les relances parties de ses activités.
+  const placesDuCadre = (cadre: string): readonly number[] => {
+    const { dedans } = interieurDuCadre(graphe, cadre);
     const videes = [
       ...graphe.arcs.flatMap((arc, a) => (dedans.has(arc.de) && dedans.has(arc.vers) ? [a, ...(arc.brin === undefined ? [] : [prisDuBrin.get(arc.brin) as number])] : [])),
       ...graphe.noeuds.flatMap((m, k) => (dedans.has(m.id) && relancee.has(k) ? [relancee.get(k) as number] : [])),
     ];
+    return [...new Set(videes)];
+  };
+  graphe.noeuds.forEach((noeud, n) => {
+    if (noeud.genre !== 'fin-erreur' || noeud.dans === undefined) return;
     const bord = rattrapageDe(graphe, noeud);
-    echecs.set(n, { videes: [...new Set(videes)], secours: bord ? (sortants[rangDuNoeud.get(bord.id) ?? -1] ?? []) : [] });
+    echecs.set(n, { videes: placesDuCadre(noeud.dans), secours: bord ? (sortants[rangDuNoeud.get(bord.id) ?? -1] ?? []) : [] });
+  });
+
+  // Une minuterie, un message ou une condition posé sur le cadre d'un sous-processus déplié : il peut survenir tant qu'un jeton y est en cours.
+  // Ce qui interrompt vide le cadre, comme un échec ; ce qui part à côté n'y touche pas, et lance seulement son chemin.
+  const placeDe = (id: string): number | undefined => {
+    const arc = graphe.arcs.findIndex((a) => a.id === id);
+    return arc >= 0 ? arc : relancee.get(rangDuNoeud.get(id) ?? -1);
+  };
+  const guetteurs = graphe.noeuds.flatMap((noeud, n) => {
+    const cadre = cadreGuette(graphe, noeud);
+    if (cadre === undefined) return [];
+    const guettees = [...interieurDuCadre(graphe, cadre).enCours].flatMap((id) => placeDe(id) ?? []);
+    return [{ n, guettees, videes: placesDuCadre(cadre), aCote: estUnBordACote(noeud.genre) }];
   });
 
   const deplacer = (m: Marquage, pris: readonly number[], poses: readonly number[]): Marquage => {
@@ -98,6 +113,8 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
     const tirs: Tir[] = [];
     graphe.noeuds.forEach((noeud, n) => {
       const s = sortants[n] ?? [];
+      // Ce qui est posé sur un cadre ne guette pas une flèche, mais tout ce qui y est en cours : voir `explorer`.
+      if (cadreGuette(graphe, noeud) !== undefined) return;
       // Une relance part à côté : le jeton reste devant l'activité, sur la place qui dit « déjà relancé ».
       const place = relancee.get(n);
       if (place !== undefined) {
@@ -126,9 +143,9 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
         if ((m[a] ?? 0) === 0) continue;
         // Après une passerelle basée sur les événements, un seul chemin est suivi : celui du premier arrivé.
         if (noeud.genre === 'aiguillage' || noeud.genre === 'controle-reprise' || noeud.genre === 'ouverture-evenements') for (const choix of s) tirs.push({ noeud: n, suivant: deplacer(m, [a], [choix]) });
-        // Une ouverture inclusive prend un chemin, plusieurs ou tous, et retient lesquels pour sa jonction.
+        // Une ouverture inclusive prend un chemin, plusieurs ou tous, ou son seul chemin par défaut, et retient lesquels pour sa jonction.
         else if (noeud.genre === 'ouverture-inclusive')
-          for (const choix of choixInclusifs(s)) {
+          for (const choix of choixInclusifs(s, (c) => graphe.arcs[c]?.parDefaut === true)) {
             const marques = choix.flatMap((c) => {
               const o = graphe.arcs[c]?.origine;
               const marque = o?.sorte === 'chemin' ? prisDuBrin.get(o.cheminId) : undefined;
@@ -182,6 +199,18 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
       if (!tirs.length && m.some((jetons) => jetons > 0)) {
         const arcsEnAttente = graphe.arcs.filter((_, a) => (m[a] ?? 0) > 0).map((arc) => arc.id);
         defauts.set(`blocage:${arcsEnAttente.join(',')}`, { sorte: 'blocage', arcsEnAttente });
+      }
+      // Ce que guettent les cadres, après le bilan du blocage : un cadre bloqué reste un défaut, même si le temps ou un message l'en sort.
+      for (const { n, guettees, videes, aCote } of guetteurs) {
+        if (!guettees.some((p) => (m[p] ?? 0) > 0)) continue;
+        atteints.add(n);
+        if (aCote) {
+          if (!relancesParties.includes(n)) relancesParties.push(n);
+          continue;
+        }
+        const suivant = [...m];
+        for (const p of videes) suivant[p] = 0;
+        aFaire.push(deplacer(suivant, [], sortants[n] ?? []));
       }
       for (const tir of tirs) {
         atteints.add(tir.noeud);

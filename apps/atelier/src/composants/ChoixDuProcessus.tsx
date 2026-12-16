@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Id } from '@atelier/domaine';
 import { Icone } from './Icone';
+import type { NomDIcone } from './icones-lucide';
 
 export interface Groupe {
   readonly service: string;
@@ -15,6 +16,7 @@ export interface Groupe {
 export interface ActionDeLaListe {
   readonly libelle: string;
   readonly aide: string;
+  readonly signe: NomDIcone;
   readonly surClic: () => void;
 }
 
@@ -23,18 +25,19 @@ export const ChoixDuProcessus = ({
   groupes,
   ouvert,
   surChoix,
-  action,
+  actions = [],
 }: {
   etiquette: string;
   groupes: readonly Groupe[];
   ouvert: Id | null;
   surChoix: (id: Id) => void;
-  action?: ActionDeLaListe;
+  actions?: readonly ActionDeLaListe[];
 }) => {
   const [deplie, deplier] = useState(false);
   const tous = groupes.flatMap((g) => g.processus);
   const [actif, activer] = useState(0);
   const racine = useRef<HTMLDivElement>(null);
+  const bouton = useRef<HTMLButtonElement>(null);
   const idListe = useId();
   const nomOuvert = tous.find((p) => p.id === ouvert)?.nom ?? '';
 
@@ -62,6 +65,7 @@ export const ChoixDuProcessus = ({
   return (
     <div ref={racine} className="relative">
       <button
+        ref={bouton}
         type="button"
         role="combobox"
         aria-label={etiquette}
@@ -120,20 +124,25 @@ export const ChoixDuProcessus = ({
             </li>
           ))}
         </ul>
-        {action && (
+        {actions.length > 0 && (
           <div className="border-t border-trait p-1.5">
-            <button
-              type="button"
-              title={action.aide}
-              onClick={() => {
-                deplier(false);
-                action.surClic();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-accent transition-colors hover:bg-accent-doux"
-            >
-              <Icone nom="plus" taille={14} />
-              {action.libelle}
-            </button>
+            {actions.map((action) => (
+              <button
+                key={action.libelle}
+                type="button"
+                title={action.aide}
+                onClick={() => {
+                  deplier(false);
+                  // Ce bouton disparaît avec la liste : le focus reste sur elle, et y revient après une fenêtre.
+                  bouton.current?.focus();
+                  action.surClic();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-medium text-accent transition-colors hover:bg-accent-doux"
+              >
+                <Icone nom={action.signe} taille={14} />
+                {action.libelle}
+              </button>
+            ))}
           </div>
         )}
         </div>
