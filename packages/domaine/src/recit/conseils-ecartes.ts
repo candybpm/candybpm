@@ -9,6 +9,7 @@ import { hacher } from '../partage/hachage';
 import { ranger } from '../partage/ranger';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import { trouverEtape } from './edition';
+import { toutesLesEtapes } from './recit';
 import type { CibleDeConseil, ConseilEcarte, Processus } from './recit';
 
 /** Ce qui désigne un conseil : sa règle, ce qu'elle relevait, et où. */
@@ -34,7 +35,7 @@ export const empreinteDeLaCible = (processus: Processus, cible: CibleDeConseil):
       return hacher(JSON.stringify([processus[champ], ...autour]));
     }
     case 'etape': {
-      const etape = trouverEtape(processus.etapes, cible.etapeId);
+      const etape = trouverEtape(toutesLesEtapes(processus), cible.etapeId);
       if (!etape) return null;
       // Les clés rangées : la même étape, relue d'un fichier ou construite geste par geste, a la même empreinte.
       return hacher(

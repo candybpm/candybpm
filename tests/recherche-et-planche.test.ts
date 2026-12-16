@@ -3,7 +3,7 @@
  * la garantie que rien de ce que l'atelier sait dessiner n'est oublié.
  */
 import { describe, expect, it } from 'vitest';
-import { creerParGeste, GESTES, motDe, MOTS_DU_GESTE } from '@atelier/domaine';
+import { creerParGeste, GESTES, motDe, MOTS_DU_GESTE, instantOuTravail } from '@atelier/domaine';
 import { chercherUnGeste, ORDRE_DE_LECTURE, planche, PROPOSITIONS, type Langue, type Proposition } from '@atelier/projections';
 import { compteur } from './appui/recits';
 
@@ -65,7 +65,7 @@ describe('Chercher un geste avec ses mots', () => {
 
   it('connaît tous les mots de tous les gestes : un symbole nouveau doit pouvoir se chercher', () => {
     const connus = PROPOSITIONS.flatMap((p) => (p.sorte === 'etape' ? [`${p.geste}:${p.mot}`] : []));
-    expect([...connus].sort()).toEqual(GESTES.flatMap((g) => MOTS_DU_GESTE[g].map((m) => `${g}:${m}`)).sort());
+    expect([...connus].sort()).toEqual(GESTES.flatMap((g) => [...new Set(MOTS_DU_GESTE[g].flatMap((m) => [m, ...instantOuTravail(m)]))].map((m) => `${g}:${m}`)).sort());
   });
 });
 

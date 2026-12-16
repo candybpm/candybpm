@@ -21,8 +21,7 @@ const mailOuvert = async (p) => {
 };
 
 const ouvrir = async (p, nom = 'Donner un avis') => {
-  await p.onglet.locator('header summary', { hasText: /^v\d/ }).click();
-  await p.onglet.getByRole('button', { name: nom, exact: true }).click();
+  await p.onglet.locator('header').getByRole('button', { name: nom, exact: true }).click();
   return p.onglet.getByRole('dialog', { name: nom });
 };
 
@@ -44,7 +43,7 @@ const MASQUE = '17,24,39';
 export const parcours = [
   {
     id: 'P67',
-    titre: 'Donner un avis sans capture : rien n’est photographié, le mail est prêt, rien de confidentiel ne s’y glisse',
+    titre: 'Donner un avis, depuis l’en-tête, sans capture : rien n’est photographié, le mail est prêt, rien de confidentiel ne s’y glisse',
     jouer: async (p) => {
       const { onglet } = p;
       await guetterLeMail(onglet);

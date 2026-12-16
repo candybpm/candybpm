@@ -20,7 +20,8 @@ export const parcours = [
       await choix.selectOption({ index: 1 });
       const nom = (await choix.locator('option:checked').innerText()).replace(/ \(.*\)$/, '');
 
-      await appel.getByRole('button', { name: 'Pour chaque… ?' }).click();
+      await appel.getByRole('button', { name: 'Plusieurs fois ?' }).click();
+      await appel.getByRole('button', { name: 'pour chaque élément d’une liste' }).click();
       await p.voir('Pour chaque quoi ?', appel);
       await appel.getByRole('textbox', { name: 'Pour chaque quoi ?' }).fill('établissement');
       await appel.getByRole('combobox', { name: 'Dans quel ordre ?' }).selectOption({ label: 'l’un après l’autre' });

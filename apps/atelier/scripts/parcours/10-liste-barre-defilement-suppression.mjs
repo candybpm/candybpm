@@ -240,23 +240,31 @@ export const parcours = [
   },
   {
     id: 'P10f',
-    titre: 'Sous 1280 px de large, Annuler, Rétablir et Supprimer deviennent des icônes nommées',
+    titre: 'Jusqu’à 1760 px de large, Annuler, Rétablir et Supprimer sont des icônes nommées, « Donner un avis » garde ses mots, et la barre tient sur une ligne à 1600',
     ecran: { width: 1250, height: 760 },
     jouer: async (p) => {
       const { onglet } = p;
       const barre = onglet.locator('header');
-      for (const nom of ['Annuler', 'Rétablir', 'Supprimer']) {
-        const bouton = barre.getByRole('button', { name: nom, exact: true });
-        p.verifier((await bouton.count()) === 1, `Le bouton « ${nom} » devait garder son nom pour les lecteurs d’écran.`);
-        const texte = (await bouton.innerText()).trim();
-        p.verifier(texte === '', `En 1250 px, « ${nom} » devait n’être qu’une icône ; il affiche « ${texte} ».`);
+      for (const largeur of [1250, 1600]) {
+        await onglet.setViewportSize({ width: largeur, height: 1000 });
+        await p.attendre(200);
+        for (const nom of ['Annuler', 'Rétablir', 'Supprimer']) {
+          const bouton = barre.getByRole('button', { name: nom, exact: true });
+          p.verifier((await bouton.count()) === 1, `Le bouton « ${nom} » devait garder son nom pour les lecteurs d’écran.`);
+          const texte = (await bouton.innerText()).trim();
+          p.verifier(texte === '', `En ${largeur} px, « ${nom} » devait n’être qu’une icône ; il affiche « ${texte} ».`);
+        }
+        const avis = (await barre.getByRole('button', { name: 'Donner un avis', exact: true }).innerText()).trim();
+        p.verifier(avis === 'Donner un avis', `En ${largeur} px, « Donner un avis » devait rester écrit ; on lit « ${avis} ».`);
       }
-      // Au-delà de 1280 px, les mots reviennent.
-      await onglet.setViewportSize({ width: 1600, height: 1000 });
+      const hauteur = (await barre.boundingBox()).height;
+      p.verifier(hauteur < 60, `En 1600 px, la barre devait tenir sur une ligne ; elle fait ${hauteur} px de haut.`);
+      // Au-delà de 1760 px, les mots reviennent.
+      await onglet.setViewportSize({ width: 1800, height: 1000 });
       await p.attendre(200);
       for (const nom of ['Annuler', 'Rétablir', 'Supprimer']) {
         const texte = (await barre.getByRole('button', { name: nom, exact: true }).innerText()).trim();
-        p.verifier(texte === nom, `En 1600 px, le bouton devait afficher « ${nom} » ; il affiche « ${texte} ».`);
+        p.verifier(texte === nom, `En 1800 px, le bouton devait afficher « ${nom} » ; il affiche « ${texte} ».`);
       }
     },
   },

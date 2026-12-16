@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import {
   accepteLImprevu,
+  acteurs,
   aDesBords,
   arreteOuPas,
+  escaladeArrete,
   atteint,
   changerDeGeste,
   creerParGeste,
@@ -11,8 +13,12 @@ import {
   interrompt,
   motDe,
   MOTS_DU_GESTE,
+  motDeLaListe,
+  instantOuTravail,
+  estUnEchange,
   peutSeDire,
   type Atelier,
+  type ATOutMoment,
   type Cadre as CadreDuProcessus,
   type Chemin,
   type CheminDeCourse,
@@ -36,8 +42,9 @@ import {
   type DocumentDEtape,
   type NoteDEtape,
   type SensDuDocument,
+  type ModeDeRepetition,
 } from '@atelier/domaine';
-import { chercherUnGeste, genreDuBord, GENRE_DE_L_ACTIVITE, type ConseilADire, type GenreDeNoeud, type SousLEtape } from '@atelier/projections';
+import { chercherUnGeste, genreDeLEscalade, genreDuBord, genreDuMoment, GENRE_DE_L_ACTIVITE, type ConseilADire, type GenreDeNoeud, type SousLEtape } from '@atelier/projections';
 import { Conseil, type SurEcarter } from './Conseil';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
@@ -57,7 +64,7 @@ export interface Gestes {
   readonly deplacer: (etapeId: Id, sens: -1 | 1) => void;
   readonly reformuler: (
     etapeId: Id,
-    mots: { libelle?: string; acteur?: string; nature?: NatureDAttente; executant?: Executant; sortie?: string; retour?: string; partenaire?: string; replie?: boolean },
+    mots: { libelle?: string; acteur?: string; nature?: NatureDAttente; executant?: Executant; sortie?: string; retour?: string; partenaire?: string; replie?: boolean; sansInterrompre?: boolean },
   ) => void;
   readonly ajouterChemin: (etapeId: Id) => void;
   readonly retirerChemin: (cheminId: Id) => void;
@@ -67,6 +74,8 @@ export interface Gestes {
   ) => void;
   /** Prévoit ce qu'on fait si une activité prend trop de temps ou échoue. */
   readonly ajouterImprevu: (etapeId: Id, nature: NatureDImprevu) => void;
+  /** Prévoit ce qu'on fait si un événement arrive, où qu'en soit le processus. */
+  readonly ajouterATOutMoment: (acteur: string) => void;
   /** L'activité est refaite pour chaque élément d'une liste ; `null` : elle n'est faite qu'une fois. */
   readonly repeter: (etapeId: Id, repetition: Repetition | null) => void;
   /** Un document que l'activité lit ou laisse : une feuille au coin plié, au-dessus d'elle dans le schéma. */
@@ -125,6 +134,10 @@ interface Contexte extends Proprietes {
   readonly teintes: Teintes;
   /** Dans un sous-processus : l'acteur qui le mène, et donc chacune de ses étapes (un seul couloir). */
   readonly chez?: string;
+  /** Dans un sous-processus qu'un problème qui remonte arrête : l'étape qui le fait remonter y est la dernière de son chemin. */
+  readonly escaladeFinit?: boolean;
+  /** Dans ce qui peut arriver à tout moment : aucun bord n'y rattrape une escalade ni un échec. */
+  readonly aToutMoment?: true;
   /**
    * Dans une branche menée en même temps que d'autres (« en même temps », « selon le cas ») : une fin n'y est possible
    * que si elle arrête tout, sans quoi la jonction attendrait une branche qui n'arrive jamais.
@@ -267,8 +280,11 @@ const GENRE_DU_MOT: Readonly<Record<Mot, GenreDeNoeud>> = {
   message: 'attente-message',
   condition: 'attente-condition',
   premier: 'ouverture-evenements',
+  envoyer: 'activite-envoi',
+  recevoir: 'activite-reception',
   envoi: 'envoi-message',
   escalade: 'escalade',
+  jalon: 'jalon',
   'un-seul': 'aiguillage',
   tous: 'ouverture-parallele',
   plusieurs: 'ouverture-inclusive',
@@ -419,7 +435,8 @@ const Outil = ({ nom, signe, surClic, inactif = false, ouvert }: { nom: string; 
 
 const acteurDe = (etape: Etape | undefined): string => (etape && etape.type !== 'parallele' ? etape.acteur : '');
 
-const genreDe = (etape: Etape): GenreDeNoeud => {
+const genreDe = (etape: Etape, escaladeFinit = false): GenreDeNoeud => {
+  if (etape.type === 'escalade') return genreDeLEscalade(escaladeFinit);
   if (etape.type === 'decision') return 'aiguillage';
   if (etape.type === 'course') return 'ouverture-evenements';
   if (etape.type === 'parallele') return 'ouverture-parallele';
@@ -488,6 +505,7 @@ const Phrase = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
             className={ACTION}
             surChange={(libelle) => gestes.reformuler(etape.id, { libelle })}
           />
+          {estUnEchange(etape) && <LePartenaire emis={etape.executant === 'envoi'} valeur={etape.partenaire} surChange={(partenaire) => gestes.reformuler(etape.id, { partenaire })} t={t} />}
         </>
       );
     case 'decision':
@@ -567,12 +585,30 @@ const Phrase = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
           <LePartenaire emis valeur={etape.partenaire} t={t} surChange={(partenaire) => gestes.reformuler(etape.id, { partenaire })} />
         </>
       );
+    case 'jalon':
+      return (
+        <>
+          <Chapeau>
+            <span>{t.recit.chezQui}</span>
+            <Qui etape={etape} ctx={ctx} />
+            <span>{t.recit.auFranchir}</span>
+          </Chapeau>
+          <Texte
+            valeur={etape.libelle}
+            etiquette={t.recit.jalonEtiquette}
+            exemple={t.recit.jalonExemple}
+            focus={focus}
+            className={ACTION}
+            surChange={(libelle) => gestes.reformuler(etape.id, { libelle })}
+          />
+        </>
+      );
     case 'escalade':
       return (
         <>
           <Chapeau>
             <Qui etape={etape} ctx={ctx} />
-            <span>{t.recit.faitRemonter}</span>
+            <span>{ctx.escaladeFinit ? t.recit.faitRemonterEtArrete : t.recit.faitRemonter}</span>
           </Chapeau>
           <Texte
             valeur={etape.libelle}
@@ -726,7 +762,7 @@ const LeSousProcessus = ({ etape, ctx }: { etape: Extract<Etape, { type: 'sous-p
         <Liste
           etapes={contenu.etapes}
           conteneur={contenu.id}
-          ctx={{ ...ctx, chez: etape.acteur }}
+          ctx={{ ...ctx, chez: etape.acteur, escaladeFinit: escaladeArrete(etape) }}
           invite={contenu.etapes.length ? t.recit.ensuite : t.recit.queContient}
           heritage=""
         />
@@ -859,7 +895,7 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
   // Dans un sous-processus, une fin ordinaire n'arrêterait que lui (BPMN) : on ne la propose pas, on laisse défaire celle qui y serait.
   // On y propose à la place l'échec : le sous-processus s'arrête, et son cadre le rattrape au-dehors.
   const finPossible = !dedans || (termine && fin?.echec !== true);
-  const echecPossible = dedans || fin?.echec === true;
+  const echecPossible = (dedans && !ctx.aToutMoment) || fin?.echec === true;
   const echoue = fin?.echec === true;
   // Dans une branche menée en même temps que d'autres, une fin arrête tout d'office : la jonction n'attend plus personne.
   const nouvelle: Fin = ctx.enMemeTemps ? { libelle: '', arreteTout: true } : { libelle: '' };
@@ -958,7 +994,7 @@ const motsDeLAppel = (nature: NatureDImprevu, t: Textes): Partial<ReturnType<typ
  * Un imprévu se raconte sous l'activité qu'il interrompt : ce qui arrive, ce qu'on fait à la place,
  * puis si l'on reprend la suite ou si le processus s'arrête là. Une relance n'interrompt rien :
  * on y dit ce qu'on fait en attendant, et elle s'achève d'elle-même, sans choix d'issue.
- * L'escalade d'un sous-processus non plus : on y dit qui traite le problème qui remonte, hors du cadre.
+ * L'escalade d'un sous-processus dit qui traite le problème qui remonte, hors du cadre, et si le sous-processus s'arrête ou continue.
  * Un message qui arrive pendant le travail dit qui l'envoie, et s'il arrête le travail ou se traite à côté ; une condition
  * qui devient vraie aussi, sans personne pour l'envoyer.
  */
@@ -986,7 +1022,7 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: EtapeABords; imprevu: Imprev
             className="text-encre"
             surChange={(libelle) => gestes.reformulerChemin(imprevu.id, { libelle })}
           />
-          <span>{!aCote || !arreteOuPas(imprevu.nature) ? mots.alors : imprevu.nature === 'condition' ? (duCadre ? t.recit.onSEnOccupeACoteDuCadre : t.recit.onSEnOccupeACote) : duCadre ? t.recit.onTraiteACoteDuCadre : deLAppel ? t.recit.onTraiteACoteDeLAppel : t.recit.onTraiteACote}</span>
+          <span>{imprevu.nature === 'escalade' && !aCote ? t.recit.onArretePourLEscalade : !aCote || !arreteOuPas(imprevu.nature) ? mots.alors : imprevu.nature === 'condition' ? (duCadre ? t.recit.onSEnOccupeACoteDuCadre : t.recit.onSEnOccupeACote) : duCadre ? t.recit.onTraiteACoteDuCadre : deLAppel ? t.recit.onTraiteACoteDeLAppel : t.recit.onTraiteACote}</span>
         </div>
         <Outil nom={mots.retirer} signe="x" surClic={() => gestes.retirerChemin(imprevu.id)} />
       </div>
@@ -1012,7 +1048,7 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: EtapeABords; imprevu: Imprev
           />
         </div>
       )}
-      {arreteOuPas(imprevu.nature) && (
+      {(arreteOuPas(imprevu.nature) || imprevu.nature === 'escalade') && (
         <div className="px-1.5">
           {imprevu.nature === 'message' && <LePartenaire emis={false} valeur={imprevu.partenaire} t={t} surChange={(partenaire) => gestes.reformulerChemin(imprevu.id, { partenaire })} />}
           <ChoixDeBorne
@@ -1047,26 +1083,29 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: EtapeABords; imprevu: Imprev
 
 /**
  * « Pour chaque ligne de la commande, tous en même temps, puis on poursuit. » La phrase dit ce que
- * les trois barres du rectangle diront : sur quoi le travail est refait, et dans quel ordre.
+ * les trois barres du rectangle diront : sur quoi le travail est refait, et dans quel ordre. « On recommence tant que le
+ * client n'a pas validé, puis on poursuit » : c'est alors une flèche en boucle.
  */
 const PourChaque = ({ etape, repetition, ctx }: { etape: Extract<Etape, { type: 'activite' | 'sous-processus' | 'appel' }>; repetition: Repetition; ctx: Contexte }) => {
   const { gestes, t } = ctx;
   // Sur un sous-processus, la phrase précède ses étapes : ce sont elles toutes qu'on refait.
   const duCadre = etape.type === 'sous-processus';
+  const tantQue = repetition.mode === 'tant-que';
   return (
     <div data-pour-chaque className={`${SOUS} mt-2 flex min-w-0 items-start gap-1.5 rounded-2xl bg-accent-doux/70 px-3 py-2 text-[13px] text-encre-douce`}>
       <Vignette genre={etape.type === 'activite' ? 'activite' : genreDe(etape)} repetition={repetition.mode} taille={22} />
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
-        <span>{t.recit.pourChaque}</span>
+        <span>{tantQue ? (duCadre ? t.recit.tantQueDuCadre : t.recit.tantQue) : t.recit.pourChaque}</span>
         <Blanc
           valeur={repetition.quoi}
-          etiquette={t.recit.pourChaqueEtiquette}
-          exemple={etape.type === 'activite' ? t.recit.pourChaqueExemple : t.recit.pourChaqueExempleDuCadre}
+          etiquette={tantQue ? t.recit.tantQueEtiquette : t.recit.pourChaqueEtiquette}
+          exemple={tantQue ? t.recit.tantQueExemple : etape.type === 'activite' ? t.recit.pourChaqueExemple : t.recit.pourChaqueExempleDuCadre}
           focus={ctx.nouvelle === `${etape.id}:pour-chaque`}
           fort
           className="text-encre"
           surChange={(quoi) => gestes.repeter(etape.id, { ...repetition, quoi })}
         />
+        {!tantQue && (
         <select
           aria-label={t.recit.modeDeRepetition}
           value={repetition.mode}
@@ -1076,7 +1115,8 @@ const PourChaque = ({ etape, repetition, ctx }: { etape: Extract<Etape, { type: 
           <option value="en-meme-temps">{t.recit.enMemeTempsTous}</option>
           <option value="a-la-suite">{t.recit.lUnApresLAutre}</option>
         </select>
-        <span>{duCadre ? t.recit.onRefaitLeCadre : t.recit.onPoursuitQuandTous}</span>
+        )}
+        <span>{duCadre && !tantQue ? t.recit.onRefaitLeCadre : t.recit.onPoursuitQuandTous}</span>
       </div>
       <Outil nom={t.recit.retirerRepetition} signe="x" surClic={() => gestes.repeter(etape.id, null)} />
     </div>
@@ -1207,9 +1247,15 @@ const questionsDe = (etape: Etape, ctx: Contexte): Question[] => {
   }
   if ((etape.type === 'activite' || duCadre || etape.type === 'appel') && !etape.repetition) {
     const aide = duCadre ? t.recit.pourChaqueAideDuCadre : etape.type === 'appel' ? t.recit.pourChaqueAideDeLAppel : t.recit.pourChaqueAide;
-    const symbole = <Vignette genre={etape.type === 'activite' ? 'activite' : genreDe(etape)} repetition="en-meme-temps" taille={18} />;
-    const poser = () => gestes.repeter(etape.id, { quoi: '', mode: 'en-meme-temps' });
-    questions.push({ cle: 'pour-chaque', texte: t.recit.pourChaqueQuestion, aide, teinte: 'accent', symbole, mots: [{ cle: 'liste', texte: t.recit.pourChaqueQuestion, aide, symbole, poser }] });
+    const mot = (cle: 'liste' | 'tant-que', mode: ModeDeRepetition, texte: string, aide: string): MotDeQuestion => ({
+      cle,
+      texte,
+      aide,
+      symbole: <Vignette genre={etape.type === 'activite' ? 'activite' : genreDe(etape)} repetition={mode} taille={18} />,
+      poser: () => gestes.repeter(etape.id, { quoi: '', mode }),
+    });
+    const mots = [mot('liste', 'en-meme-temps', t.recit.pourChaqueElement, aide), mot('tant-que', 'tant-que', t.recit.tantQuePasFini, t.recit.tantQueAide)];
+    questions.push({ cle: 'pour-chaque', texte: t.recit.plusieursFois, aide: t.recit.plusieursFoisAide, teinte: 'accent', symbole: mots[0]!.symbole, invite: t.recit.plusieursFoisInvite, mots });
   }
   // Une étape peut porter plusieurs documents et plusieurs notes : cette question reste toujours posée.
   const note: MotDeQuestion = { cle: 'note', texte: t.recit.unePrecision, aide: t.recit.noteAide, symbole: <VignetteDeNote taille={18} />, poser: () => gestes.ajouterNote(etape.id) };
@@ -1239,14 +1285,15 @@ const questionsDe = (etape: Etape, ctx: Contexte): Question[] => {
 };
 
 /** Une chose à dire sous une étape : sa question, et le mot qui la dit. */
-const SOUS_L_ETAPE: Readonly<Record<SousLEtape, { question: Question['cle']; mot: keyof Pick<Textes['recit'], 'leTempsPasse' | 'caEchoue' | 'unMessageArrive' | 'uneConditionDevientVraie' | 'unProblemeRemonte' | 'unDocumentLu' | 'unDocumentProduit' | 'uneBase' | 'unePrecision'> | null; cle: string }>> = {
+const SOUS_L_ETAPE: Readonly<Record<SousLEtape, { question: Question['cle']; mot: keyof Pick<Textes['recit'], 'leTempsPasse' | 'pourChaqueElement' | 'tantQuePasFini' | 'caEchoue' | 'unMessageArrive' | 'uneConditionDevientVraie' | 'unProblemeRemonte' | 'unDocumentLu' | 'unDocumentProduit' | 'uneBase' | 'unePrecision'> | null; cle: string }>> = {
   temps: { question: 'et-si', mot: 'leTempsPasse', cle: 'delai' },
   relance: { question: 'et-si', mot: 'leTempsPasse', cle: 'relance' },
   echec: { question: 'et-si', mot: 'caEchoue', cle: 'echec' },
   message: { question: 'et-si', mot: 'unMessageArrive', cle: 'message' },
   condition: { question: 'et-si', mot: 'uneConditionDevientVraie', cle: 'condition' },
   escalade: { question: 'et-si', mot: 'unProblemeRemonte', cle: 'escalade' },
-  liste: { question: 'pour-chaque', mot: null, cle: 'liste' },
+  liste: { question: 'pour-chaque', mot: 'pourChaqueElement', cle: 'liste' },
+  'tant-que': { question: 'pour-chaque', mot: 'tantQuePasFini', cle: 'tant-que' },
   lu: { question: 'avec-quoi', mot: 'unDocumentLu', cle: 'lu' },
   produit: { question: 'avec-quoi', mot: 'unDocumentProduit', cle: 'produit' },
   base: { question: 'avec-quoi', mot: 'uneBase', cle: 'base' },
@@ -1264,19 +1311,20 @@ const trouver = (texte: string, { avant, ctx, surChoix, surPose }: { avant: Etap
   const dedans = ctx.chez !== undefined;
   return chercherUnGeste(texte, t.langue === 'en' ? 'en' : 'fr').flatMap((p): Trouvaille[] => {
     if (p.sorte === 'ailleurs') {
-      const genre = ({ debut: 'debut', calendrier: 'debut-echeance', seuil: 'debut-condition', fin: 'fin' } as const)[p.ou as 'debut'];
+      const genre = ({ debut: 'debut', calendrier: 'debut-echeance', seuil: 'debut-condition', fin: 'fin', moment: 'moment-message' } as const)[p.ou as 'debut'];
       return [{ cle: p.ou, symbole: genre ? <Vignette genre={genre} taille={28} /> : <VignetteParDefaut taille={28} />, titre: mots.ailleurs[p.ou] }];
     }
     if (p.sorte === 'etape') {
       const symbole = <Vignette genre={GENRE_DU_MOT[p.mot]} taille={28} boucle={p.mot === 'reprise'} />;
       // Seul le bord d'un sous-processus rattrape une escalade ; et l'on n'ouvre pas un sous-processus dans un autre.
+      if (p.mot === 'escalade' && ctx.aToutMoment) return [];
       if (p.mot === 'escalade' && !dedans) return [{ cle: p.mot, symbole, titre: mots.escaladeHorsDuCadre }];
       if (p.mot === 'sur-place' && dedans) return [];
       const titre = dedans && p.geste === 'regrouper' ? t.recit.gesteReutiliser[0]! : mots.geste(t.recit.gestes[p.geste][0]!, t.recit.mots[p.mot]);
       return [{ cle: p.mot, symbole, titre, poser: () => surChoix(p.geste, p.mot) }];
     }
     const { question, mot, cle } = SOUS_L_ETAPE[p.quoi];
-    const intitule = question === 'et-si' ? t.recit.etSi : question === 'pour-chaque' ? t.recit.pourChaqueQuestion : t.recit.avecQuoi;
+    const intitule = question === 'et-si' ? t.recit.etSi : question === 'pour-chaque' ? t.recit.plusieursFois : t.recit.avecQuoi;
     const dite = p.quoi === 'relance' ? mots.relance : p.quoi === 'base-mise-a-jour' ? mots.baseMiseAJour : mot ? t.recit[mot] : null;
     const titre = dite ? mots.question(intitule, dite) : intitule;
     const possible = avant && questionsDe(avant, ctx).find((q) => q.cle === question)?.mots.find((m) => m.cle === cle);
@@ -1292,7 +1340,7 @@ const trouver = (texte: string, { avant, ctx, surChoix, surPose }: { avant: Etap
       question === 'et-si' ? (
         <Vignette genre={genreDuBord({ nature: cle as NatureDImprevu })} taille={28} />
       ) : question === 'pour-chaque' ? (
-        <Vignette genre="activite" repetition="en-meme-temps" taille={28} />
+        <Vignette genre="activite" repetition={p.quoi === 'tant-que' ? 'tant-que' : 'en-meme-temps'} taille={28} />
       ) : p.quoi === 'note' ? (
         <VignetteDeNote taille={28} />
       ) : p.quoi === 'base' || p.quoi === 'base-mise-a-jour' ? (
@@ -1387,7 +1435,7 @@ const direLaPerte = (perte: Perte, t: Textes): string => {
     case 'entrees':
       return mots.entrees(perte.textes);
     case 'repetition':
-      return mots.repetition(perte.texte);
+      return mots.repetition(perte.texte, perte.mode === 'tant-que');
     case 'partenaire':
       return mots.partenaire(perte.texte);
     case 'appel':
@@ -1470,27 +1518,40 @@ const ChangerEn = ({ etape, ctx, acteurDAvant, fermer }: { etape: Etape; ctx: Co
 const LeMot = ({ etape, ctx, acteurDAvant }: { etape: Etape; ctx: Contexte; acteurDAvant: string }) => {
   const { gestes, t } = ctx;
   const geste = gesteDe(etape);
-  const actuel = motDe(etape);
+  const exact = motDe(etape);
+  const actuel = motDeLaListe(exact);
   const dedans = ctx.chez !== undefined;
   // Seul le bord d'un sous-processus rattrape une escalade ; et l'on n'ouvre pas un sous-processus dans un autre.
-  const mots = MOTS_DU_GESTE[geste].filter((mot) => mot === actuel || (mot === 'escalade' ? dedans : mot === 'sur-place' ? !dedans : true));
-  if (mots.length < 2) return null;
-  const choix = mots.map((mot) => ({ valeur: mot, genre: GENRE_DU_MOT[mot], texte: t.recit.mots[mot], empeche: !peutSeDire(etape, mot) }));
+  const mots = MOTS_DU_GESTE[geste].filter((mot) => mot === actuel || (mot === 'escalade' ? dedans && !ctx.aToutMoment : mot === 'sur-place' ? !dedans : true));
+  const choix = mots.map((mot) => ({ valeur: mot, genre: GENRE_DU_MOT[mot], texte: t.recit.mots[mot], empeche: mot !== actuel && !peutSeDire(etape, mot) }));
+  // Un message est un instant ou un vrai travail : la question ne vient que pour lui, sans allonger la liste.
+  const precisions = instantOuTravail(actuel).map((mot) => ({ valeur: mot, genre: GENRE_DU_MOT[mot], texte: t.recit.instantOuTravail[mot as 'envoi'], empeche: !peutSeDire(etape, mot) }));
+  if (mots.length < 2 && !precisions.length) return null;
+  const dire = (mot: Mot, champ: HTMLElement) => {
+    // À la souris, on écrit aussitôt la suite ; au clavier, le focus reste sur les mots, qu'on parcourt aux flèches.
+    const ligne = parLeClavier(champ) ? null : champ.closest('[data-etape]');
+    gestes.changerDeMot(etape.id, mot, acteurDAvant);
+    if (ligne) requestAnimationFrame(() => ligne.querySelector<HTMLElement>('[data-phrase] textarea, [data-phrase] select')?.focus());
+  };
   return (
-    <div data-mot={geste} className="mt-1 mb-1.5">
-      <ChoixDeBorne
-        nom={`mot-${etape.id}`}
-        legende={t.recit.motQuestion[geste]}
-        actuelle={actuel}
-        choix={choix}
-        surChoix={(mot, champ) => {
-          // À la souris, on écrit aussitôt la suite ; au clavier, le focus reste sur les mots, qu'on parcourt aux flèches.
-          const ligne = parLeClavier(champ) ? null : champ.closest('[data-etape]');
-          gestes.changerDeMot(etape.id, mot, acteurDAvant);
-          if (ligne) requestAnimationFrame(() => ligne.querySelector<HTMLElement>('[data-phrase] textarea, [data-phrase] select')?.focus());
-        }}
-      />
-      {choix.some((c) => c.empeche) && <p className="mt-1 text-[12px] text-encre-douce">{t.recit.motEmpeche}</p>}
+    <div className="mt-1 mb-1.5">
+      {mots.length > 1 && (
+        <div data-mot={geste}>
+          <ChoixDeBorne
+            nom={`mot-${etape.id}`}
+            legende={t.recit.motQuestion[geste]}
+            actuelle={actuel}
+            choix={choix}
+            surChoix={dire}
+          />
+        </div>
+      )}
+      {precisions.length > 0 && (
+        <div data-precision>
+          <ChoixDeBorne nom={`precision-${etape.id}`} legende={t.recit.instantOuTravail.question} actuelle={exact} choix={precisions} surChoix={dire} />
+        </div>
+      )}
+      {[...choix, ...precisions].some((c) => c.empeche) && <p className="mt-1 text-[12px] text-encre-douce">{t.recit.motEmpeche}</p>}
     </div>
   );
 };
@@ -1549,7 +1610,7 @@ const Ligne = ({ etape, rang, total, conteneur, ctx, acteurDAvant }: { etape: Et
         className={`${GRILLE} items-start`}
       >
         <div className="grid justify-center">
-          <Vignette genre={genreDe(etape)} taille={32} choisi={choisie} boucle={etape.type === 'reprise'} repetition={etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel' ? etape.repetition?.mode : undefined} />
+          <Vignette genre={genreDe(etape, ctx.escaladeFinit)} taille={32} choisi={choisie} boucle={etape.type === 'reprise'} repetition={etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel' ? etape.repetition?.mode : undefined} />
         </div>
         <div className="flex min-w-0 gap-1">
           <div className="min-w-0 flex-1">
@@ -1773,6 +1834,117 @@ const Borne = ({ champ, ctx }: { champ: 'declencheur' | 'resultat'; ctx: Context
   );
 };
 
+/** Les trois façons dont un événement arrive, le plus courant d'abord. */
+const NATURES_DU_MOMENT = ['message', 'echeance', 'condition'] as const satisfies readonly NatureDAttente[];
+
+/**
+ * « À tout moment, si le client annule, tout s'arrête, et : » Ce qui peut arriver où qu'en soit le processus se raconte
+ * sous le récit, hors du fil : aucune flèche n'y mène. Ce qui arrive et ce que cela arrête se précisent une fois le bloc choisi.
+ */
+const LeMoment = ({ moment, ctx }: { moment: ATOutMoment; ctx: Contexte }) => {
+  const { gestes, t } = ctx;
+  const { nature, sansInterrompre, partenaire } = moment.evenement;
+  const [contenu] = moment.chemins;
+  const choisi = ctx.choisie === moment.id;
+  const effet = sansInterrompre ? 'continue' : 'arrete';
+  if (!contenu) return null;
+  return (
+    <li
+      data-bloc
+      data-etape={moment.id}
+      data-a-tout-moment={nature}
+      data-choisi={choisi || undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        ctx.surChoix(moment.id);
+      }}
+      onFocus={(e) => {
+        e.stopPropagation();
+        if (parLeClavier(e.target)) ctx.surChoix(moment.id);
+      }}
+      className={`apparait group/ligne ${BRANCHE} ${choisi ? 'bg-feuille' : CHAUD}`}
+    >
+      <div className="flex min-w-0 items-start gap-1.5 px-1.5 text-[13px] text-encre-douce">
+        <Vignette genre={genreDuMoment(moment.evenement)} taille={28} choisi={choisi} />
+        <div data-phrase className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1">
+          <span>{t.recit.aToutMomentSi}</span>
+          <Blanc
+            valeur={moment.libelle}
+            etiquette={t.recit.evenementDuMoment}
+            exemple={t.recit.evenementsDuMoment[nature]}
+            focus={ctx.nouvelle === moment.id}
+            fort
+            className="text-encre"
+            surChange={(libelle) => gestes.reformuler(moment.id, { libelle })}
+          />
+          <span>{t.recit.alorsDuMoment[effet]}</span>
+          <Qui etape={moment} ctx={ctx} />
+        </div>
+        <Outil nom={t.recit.retirerLeMoment} signe="x" surClic={() => gestes.retirer(moment.id)} />
+      </div>
+      <div className="px-1.5">
+        {nature === 'message' && <LePartenaire emis={false} valeur={partenaire} t={t} surChange={(nom) => gestes.reformuler(moment.id, { partenaire: nom })} />}
+        {choisi && (
+          <>
+            <ChoixDeBorne
+              nom={`nature-${moment.id}`}
+              legende={t.recit.ceQuiArrive}
+              actuelle={nature}
+              choix={NATURES_DU_MOMENT.map((valeur) => ({ valeur, genre: `debut-${valeur}` as const, texte: t.recit.naturesDuMoment[valeur] }))}
+              surChoix={(valeur) => gestes.reformuler(moment.id, { nature: valeur })}
+            />
+            <ChoixDeBorne
+              nom={`effet-${moment.id}`}
+              legende={t.recit.leProcessus}
+              actuelle={effet}
+              choix={(['arrete', 'continue'] as const).map((valeur) => ({ valeur, texte: t.recit.arretDuMoment[valeur] }))}
+              surChoix={(valeur) => gestes.reformuler(moment.id, { sansInterrompre: valeur === 'continue' })}
+            />
+          </>
+        )}
+        {(ctx.conseils.get(moment.id) ?? []).map((c) => (
+          <Conseil key={`${c.regle}:${c.objet}`} conseil={c} deplie={choisi} surEcarter={ctx.surEcarter} />
+        ))}
+      </div>
+      {moment.notes && <LesNotes notes={moment.notes} ctx={ctx} />}
+      <Liste
+        etapes={contenu.etapes}
+        conteneur={contenu.id}
+        ctx={{ ...ctx, chez: moment.acteur, aToutMoment: true }}
+        invite={contenu.etapes.length ? t.recit.ensuite : t.recit.queFaitOnSiCelaArrive}
+        heritage=""
+      />
+      <p data-moment-fini className="mt-1.5 flex items-center gap-1.5 px-1.5 text-[12.5px] text-encre-douce">
+        <Vignette genre="fin" taille={15} />
+        {t.recit.momentFini[effet]}
+      </p>
+    </li>
+  );
+};
+
+/** Sous le récit : ce qui peut arriver à tout moment, et de quoi en ajouter. Discret : la plupart des récits s'en passent. */
+const CeQuiPeutArriver = ({ ctx }: { ctx: Contexte }) => {
+  const moments = ctx.processus.aToutMoment ?? [];
+  const bouton = ctx.processus.etapes.length > 0 || moments.length > 0;
+  return (
+    <>
+      {moments.length > 0 && (
+        <ul data-moments className="mt-3 grid min-w-0 gap-2">
+          {moments.map((m) => (
+            <LeMoment key={m.id} moment={m} ctx={ctx} />
+          ))}
+        </ul>
+      )}
+      {bouton && (
+        <button type="button" data-ajouter-moment title={ctx.t.recit.aToutMomentAide} onClick={() => ctx.gestes.ajouterATOutMoment(acteurs(ctx.processus)[0] ?? '')} className={`mt-3 ml-1.5 ${PASTILLE} ${TEINTES.douce}`}>
+          <Vignette genre="moment-message" taille={18} />
+          {ctx.t.recit.aToutMoment}
+        </button>
+      )}
+    </>
+  );
+};
+
 /** Qui intervient : un nom par couloir, dans sa couleur. Le survol fait ressortir ses étapes, ici et dans le schéma. */
 const Intervenants = ({ ctx }: { ctx: Contexte }) => {
   const { t } = ctx;
@@ -1880,6 +2052,7 @@ export const Recit = (props: Proprietes) => {
         avant={<Borne champ="declencheur" ctx={ctx} />}
         apres={<Borne champ="resultat" ctx={ctx} />}
       />
+      <CeQuiPeutArriver ctx={ctx} />
       {ctx.processus.etapes.length > 1 && (
         <p className="mt-3 pl-1.5 text-[12px] text-encre-douce">
           <kbd className="rounded border border-trait bg-feuille px-1 font-sans text-[11px]">{t.recit.toucheAlt}</kbd> + <kbd className="rounded border border-trait bg-feuille px-1 font-sans text-[11px]">↑</kbd>

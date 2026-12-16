@@ -5,12 +5,12 @@
 
 import { reconnaitreAtelier, type Atelier } from '@atelier/domaine';
 
-const CLE = 'atelier-de-processus:v4';
+const CLE = 'atelier-de-processus:v5';
 /**
- * Là où écrivait la 1.0. On la relit au premier lancement, sans jamais y écrire : une page 1.0 rouverte sur le même poste ne
- * reconnaît pas les mots nouveaux de la 1.1, et remplacerait tout par son exemple.
+ * Là où écrivaient la 1.1, puis la 1.0. On les relit au premier lancement, la plus récente d'abord, sans jamais y écrire :
+ * une page plus ancienne rouverte sur le même poste ne reconnaît pas les mots nouveaux, et remplacerait tout par son exemple.
  */
-const CLE_DE_LA_1_0 = 'atelier-de-processus:v3';
+const CLES_D_AVANT = ['atelier-de-processus:v4', 'atelier-de-processus:v3'] as const;
 /** Ce que cette version n'a pas su lire, écrit sans doute par une plus récente : gardé de côté avant d'être recouvert. */
 const CLE_DE_COTE = 'atelier-de-processus:illisible';
 
@@ -26,8 +26,12 @@ export const relire = (): Atelier | null => {
   try {
     const brut = localStorage.getItem(CLE);
     if (brut === null) {
-      const ancien = localStorage.getItem(CLE_DE_LA_1_0);
-      return ancien === null ? null : reconnaitre(ancien);
+      for (const cle of CLES_D_AVANT) {
+        const ancien = localStorage.getItem(cle);
+        const atelier = ancien === null ? null : reconnaitre(ancien);
+        if (atelier !== null) return atelier;
+      }
+      return null;
     }
     const atelier = reconnaitre(brut);
     if (atelier === null) localStorage.setItem(CLE_DE_COTE, brut);
@@ -44,21 +48,24 @@ export const garder = (atelier: Atelier): boolean => {
     localStorage.setItem(CLE, brut);
     return true;
   } catch {
-    return garderSansLaCopieDeLa10(brut);
+    return garderSansLesCopiesDAvant(brut);
   }
 };
 
-/** Mémoire pleine : la copie de la 1.0 cède sa place au travail en cours, et revient si cela n'a pas suffi. */
-const garderSansLaCopieDeLa10 = (brut: string): boolean => {
+/** Mémoire pleine : les copies des versions d'avant cèdent leur place au travail en cours, et reviennent si cela n'a pas suffi. */
+const garderSansLesCopiesDAvant = (brut: string): boolean => {
   try {
-    const ancien = localStorage.getItem(CLE_DE_LA_1_0);
-    if (ancien === null) return false;
-    localStorage.removeItem(CLE_DE_LA_1_0);
+    const copies = CLES_D_AVANT.flatMap((cle) => {
+      const ancien = localStorage.getItem(cle);
+      return ancien === null ? [] : [[cle, ancien] as const];
+    });
+    if (!copies.length) return false;
+    for (const [cle] of copies) localStorage.removeItem(cle);
     try {
       localStorage.setItem(CLE, brut);
       return true;
     } catch {
-      localStorage.setItem(CLE_DE_LA_1_0, ancien);
+      for (const [cle, ancien] of copies) localStorage.setItem(cle, ancien);
       return false;
     }
   } catch {

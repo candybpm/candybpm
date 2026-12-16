@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   acteurs,
   renommer,
@@ -23,6 +23,7 @@ import {
   changerDeMot,
   creerParGeste,
   creerImprevu,
+  ajouterATOutMoment,
   ajouterImprevu,
   creerProcessus,
   definirCadre,
@@ -59,6 +60,7 @@ import {
   ajouterDesProcessus,
   type Atelier as AtelierDuDomaine,
   type Etape,
+  creerATOutMoment,
   type GenerateurId,
   type Id,
   type Processus,
@@ -86,6 +88,9 @@ import {
   type Pas,
   intitulerLePas,
   importerBpmn,
+  ouvreUnCadre,
+  type ImportBpmn,
+  type Remarque,
 } from '@atelier/projections';
 
 /** Dix mégaoctets : un fichier de processus en fait quelques dizaines de kilooctets. */
@@ -93,7 +98,7 @@ const TAILLE_MAX_D_UN_FICHIER = 10 * 1024 * 1024;
 import { basculerEnBeaute } from './composants/bascules';
 import { Conseil } from './composants/Conseil';
 import { Deroulement } from './composants/Deroulement';
-import { Exporter, nomDeFichier, type Telecharger } from './composants/Exporter';
+import { Exporter, nomDeFichier, type SortiesEnPlus, type Telecharger } from './composants/Exporter';
 import { Version } from './composants/Version';
 import { Cadre } from './composants/Cadre';
 import { Lecture } from './composants/Lecture';
@@ -112,6 +117,7 @@ import { atelierDExemple, traduireLExemple } from './exemple';
 import { schemaEnSvg } from './composants/schemaEnSvg';
 import { teintesDuProcessus } from './composants/teintes';
 import type { MoyensDeLAvis } from './adaptateurs/avis';
+import { DonnerUnAvis } from './composants/DonnerUnAvis';
 import type { PleinEcran } from './adaptateurs/plein-ecran';
 import type { AccesAuxDossiers, DossierPartage, DossierRetenu } from './adaptateurs/dossier-partage';
 import { etatInitial, reduire, surLAtelier, surLeProcessusOuvert } from './etat/etat';
@@ -149,7 +155,25 @@ const montrer = (selecteur: string): void => {
   element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
 };
 
-interface Props {
+/** Un fichier BPMN qui vient d'entrer dans l'atelier. */
+export interface ImportFait {
+  readonly texte: string;
+  readonly fichier: string;
+  readonly lu: Extract<ImportBpmn, { ok: true }>;
+  readonly langue: Langue;
+}
+
+/** Ce qu'une page bâtie sur l'atelier voit de lui, et ce qu'elle peut lui demander. */
+export interface DansLAtelier {
+  readonly atelier: AtelierDuDomaine;
+  readonly langue: Langue;
+  /** Ouvre un processus à la place de celui qui l'est. */
+  readonly ouvrir: (id: Id) => void;
+  /** Renomme aux seuls endroits désignés ; le geste s'annule comme un autre. */
+  readonly renommer: (ancien: string, nouveau: string, endroits: readonly EndroitDuNom[]) => void;
+}
+
+export interface Props {
   readonly depart: AtelierDuDomaine;
   readonly ouvert: Id | null;
   readonly gen: GenerateurId;
@@ -159,6 +183,15 @@ interface Props {
   readonly garderApparence?: (apparence: Apparence) => void;
   /** Remet un fichier exporté à la personne ; sans lui, l'export n'est pas proposé. */
   readonly telecharger?: Telecharger;
+  /** Des entrées de plus dans le menu « Exporter », pour une page bâtie sur l'atelier. */
+  readonly sortiesEnPlus?: SortiesEnPlus;
+  /** Ce qu'une page bâtie sur l'atelier ajoute à côté du choix du processus ; l'atelier seul n'y met rien. */
+  readonly aCoteDuChoix?: (dans: DansLAtelier) => ReactNode;
+  /**
+   * Pour une page bâtie sur l'atelier : elle apprend ce qui entre, et dit elle-même ce que deviennent les réglages
+   * d'exécution du fichier. `null` : elle n'en fait rien, et l'atelier dit qu'il ne les garde pas.
+   */
+  readonly aLImport?: (fait: ImportFait) => readonly string[] | null;
   /** Le jour qu'il est, AAAA-MM-JJ, pour dater un cas réel rejoué ; sans lui, le rejeu n'est pas daté. */
   readonly aujourdhui?: () => string;
   /** L'instant qu'il est, AAAA-MM-JJTHH:MM ; sans lui, les enregistrements ne sont pas signés. */
@@ -219,7 +252,7 @@ const Bouton = ({ children, ...reste }: React.ButtonHTMLAttributes<HTMLButtonEle
   </button>
 );
 
-export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null }: Props) => {
+export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, sortiesEnPlus, aCoteDuChoix, aLImport, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null }: Props) => {
   const [apparence, changerApparence] = useState(apparenceDeDepart);
   const t = TEXTES[apparence.langue];
   const basculer = (change: Partial<Apparence>) => changerApparence((a) => ({ ...a, ...change }));
@@ -382,6 +415,12 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       surProcessus((p) => ajouterImprevu(p, etapeId, imprevu));
       marquerNouvelle(imprevu.id);
     },
+    ajouterATOutMoment: (acteur) => {
+      const moment = creerATOutMoment(gen, acteur);
+      surProcessus((p) => ajouterATOutMoment(p, moment));
+      marquerNouvelle(moment.id);
+      choisir(moment.id);
+    },
     repeter: (etapeId, repetition) => {
       // La frappe dans « pour chaque … » s'annule d'un coup ; ajouter, changer de mode ou retirer s'annulent chacun à part.
       surProcessus((p) => reformulerEtape(p, etapeId, { repetition }), repetition?.quoi ? `etape:${etapeId}:repetition:${repetition.mode}` : undefined);
@@ -515,18 +554,20 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     const r = importerBpmn(texte, gen, apparence.langue);
     const fichier = t.cite(nomDuFichier);
     const plusieurs = new Set(r.remarques.flatMap((m) => (m.code === 'reglages' ? [] : [m.processus]))).size > 1;
-    const lignes = r.remarques.map((m) => direRemarque(t, m, plusieurs));
+    const dire = (remarques: readonly Remarque[]): string[] => remarques.map((m) => direRemarque(t, m, plusieurs));
     const refuses = r.remarques.some((m) => m.code === 'refuse');
     if (!r.ok) {
       const titre = r.pourquoi === 'pas-du-bpmn' ? t.importBpmn.pasDuBpmn : r.pourquoi === 'trop-gros' ? t.importBpmn.tropGros : refuses ? t.importBpmn.rienImporte(fichier) : t.importBpmn.aucunProcessus;
-      return montrerLeRapport({ titre, lignes, ouvert: true });
+      return montrerLeRapport({ titre, lignes: dire(r.remarques), ouvert: true });
     }
     const range = ajouterDesProcessus(etat.atelier, r.processus);
     if (!range.ok) return donnerAvis(direRefus(t, range.refus, etat.atelier));
     envoyer({ type: 'geste', geste: () => reussite({ atelier: range.valeur, ouvert: r.principal }) });
     choisir(null);
+    const desReglages = aLImport?.({ texte, fichier: nomDuFichier, lu: r, langue: apparence.langue }) ?? null;
+    const lignes = desReglages ? [...desReglages, ...dire(r.remarques.filter((m) => m.code !== 'reglages'))] : dire(r.remarques);
     // Des réglages d'exécution perdus se disent d'emblée, sans un clic de plus : c'est le travail d'un autre.
-    const reglages = r.remarques.some((m) => m.code === 'reglages');
+    const reglages = desReglages ? desReglages.length > 0 : r.remarques.some((m) => m.code === 'reglages');
     montrerLeRapport({ titre: t.importBpmn.importes(r.processus.length, fichier), lignes, ouvert: refuses || reglages });
   };
   const ouvrirLeFichier = async (choisi: File) => {
@@ -785,7 +826,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const noeudMontre =
     noeudChoisi ??
     graphe?.noeuds.find((n) => n.id === etapeChoisie) ??
-    graphe?.noeuds.find((n) => n.genre === 'debut-du-sous-processus' && n.origine.sorte === 'etape' && n.origine.etapeId === etapeChoisie) ??
+    graphe?.noeuds.find((n) => ouvreUnCadre(n.genre) && n.origine.sorte === 'etape' && n.origine.etapeId === etapeChoisie) ??
     null;
   useEffect(() => {
     if (noeudMontre) montrer(`[data-noeud="${CSS.escape(noeudMontre.id)}"]`);
@@ -955,7 +996,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             t.titre
           )}
         </h1>
-        <Version langue={apparence.langue} avis={moyensDeLAvis} />
+        <Version langue={apparence.langue} />
         <span className="h-5 w-px bg-trait" aria-hidden="true" />
         <span className="flex items-center gap-2 text-[13px] text-encre-douce">
           <span aria-hidden="true" className="hidden xl:inline">{t.barre.processus}</span>
@@ -972,6 +1013,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               .map(([service, processus]) => ({ service, processus }))}
           />
         </span>
+        {aCoteDuChoix?.({ atelier: etat.atelier, langue: apparence.langue, ouvrir, renommer: renommerPartout })}
         <Bouton onClick={nouveauProcessus}>
           <Icone nom="plus" />
           {t.barre.nouveau}
@@ -1043,7 +1085,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
         )}
         <Bouton onClick={() => demanderSuppression(true)} disabled={!processus} title={t.barre.supprimer} aria-label={t.barre.supprimer}>
           <Icone nom="trash-2" />
-          <span className="hidden xl:inline">{t.barre.supprimer}</span>
+          <span className="hidden min-[1760px]:inline">{t.barre.supprimer}</span>
         </Bouton>
         {telecharger && processus && (
           <Exporter
@@ -1057,16 +1099,17 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
                 : null
             }
             telecharger={telecharger}
+            enPlus={sortiesEnPlus}
           />
         )}
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
           <Bouton onClick={() => envoyer({ type: 'annuler' })} disabled={!etat.passe.length} title={t.barre.annulerAide} aria-label={t.barre.annuler}>
             <Icone nom="undo-2" />
-            <span className="hidden xl:inline">{t.barre.annuler}</span>
+            <span className="hidden min-[1760px]:inline">{t.barre.annuler}</span>
           </Bouton>
           <Bouton onClick={() => envoyer({ type: 'retablir' })} disabled={!etat.futur.length} title={t.barre.retablirAide} aria-label={t.barre.retablir}>
             <Icone nom="redo-2" />
-            <span className="hidden xl:inline">{t.barre.retablir}</span>
+            <span className="hidden min-[1760px]:inline">{t.barre.retablir}</span>
           </Bouton>
           <span className="mx-1 h-5 w-px bg-trait" aria-hidden="true" />
           <Bouton
@@ -1113,6 +1156,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               {t.barre.autreLangueCourt}
             </span>
           </Bouton>
+          {moyensDeLAvis && <DonnerUnAvis moyens={moyensDeLAvis} />}
         </span>
       </header>
 

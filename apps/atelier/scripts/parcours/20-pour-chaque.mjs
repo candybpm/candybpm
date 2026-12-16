@@ -90,8 +90,9 @@ export const parcours = [
       await etape.getByRole('textbox', { name: 'Fait quoi ?' }).click();
 
       // 4. « Pour chaque… » : le coach demande « Pour chaque quoi ? » tant que l'élément n'est pas nommé.
-      const lien = etape.getByRole('button', { name: 'Pour chaque… ?' });
+      const lien = etape.getByRole('button', { name: 'Plusieurs fois ?' });
       await lien.click();
+      await etape.getByRole('button', { name: 'pour chaque élément d’une liste' }).click();
       await p.attendre(200);
       await p.voir('Pour chaque quoi ?', etape);
       const verifierLeStock = /^Activité multi-instance, en parallèle\. Acheteur fait ce travail : « Vérifier le stock »/;
@@ -111,7 +112,7 @@ export const parcours = [
       const simple = /^Activité\. Acheteur fait ce travail : « Vérifier le stock »/;
       p.verifier((await barresDe(p, simple)) === null, '« Ne le faire qu’une fois » devait retirer les barres de « Vérifier le stock ».');
       await etape.getByRole('textbox', { name: 'Fait quoi ?' }).click();
-      p.verifier(await lien.isVisible(), 'La question « Pour chaque… ? » devait revenir sous l’étape.');
+      p.verifier(await lien.isVisible(), 'La question « Plusieurs fois ? » devait revenir sous l’étape.');
 
       // 6. La légende : l'entrée de l'activité multi-instance, et sa règle.
       await p.rienChoisir();

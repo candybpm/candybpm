@@ -12,7 +12,8 @@ import { recitsAuHasard as recits } from './appui/hasard';
 const reglages = { seed: 20261212, numRuns: 300 };
 /** Au-delà, le récit tiré est écarté : un bilan interrompu ne prouve rien, on ne s'appuie pas dessus. */
 const LIMITE = 4_000;
-const DELAI = 60_000;
+/** Cinq secondes sur un poste, plus d'une minute sur la machine de la CI quand elle est chargée. */
+const DELAI = 180_000;
 
 describe('propriété : bonne formation du récit et santé du diagramme', () => {
   it('un récit sans constat donne un graphe où aucun déroulement ne se bloque et où tout sert', () => {

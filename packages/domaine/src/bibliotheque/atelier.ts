@@ -3,10 +3,11 @@
  * Toutes les opérations sont pures : elles rendent un nouvel atelier ou un refus.
  */
 
-import { reecrire, trouverChemin, trouverEtape } from '../recit/edition';
+import { avecEtapes, trouverChemin, trouverEtape } from '../recit/edition';
 import {
   appels,
   creerAppel,
+  toutesLesEtapes,
   type Appel,
   type Atelier,
   type Etape,
@@ -98,17 +99,14 @@ export const choisirProcessusAppele = (
 ): Resultat<Atelier> => {
   const processus = atelier.processus[processusId];
   if (!processus) return refuser({ motif: 'processus-introuvable', processusId });
-  const etape = trouverEtape(processus.etapes, etapeId);
+  const etape = trouverEtape(toutesLesEtapes(processus), etapeId);
   if (!etape) return refuser({ motif: 'etape-introuvable', etapeId });
   if (etape.type !== 'appel') return refuser({ motif: 'etape-pas-un-appel', etapeId });
   if (cibleId !== null) {
     if (!(cibleId in atelier.processus)) return refuser({ motif: 'processus-introuvable', processusId: cibleId });
     if (atteint(atelier, cibleId, processusId)) return refuser({ motif: 'appel-circulaire', processusId, cibleId });
   }
-  const etapes = reecrire(processus.etapes, 'racine', (liste) =>
-    liste.map((e) => (e.id === etapeId ? ({ ...e, processusId: cibleId } as Appel) : e)),
-  );
-  return reussite(avec(atelier, { ...processus, etapes }));
+  return reussite(avec(atelier, avecEtapes(processus, (liste) => liste.map((e) => (e.id === etapeId ? ({ ...e, processusId: cibleId } as Appel) : e)))));
 };
 
 export interface Extraction {
@@ -151,7 +149,7 @@ export const extraire = (
 ): Resultat<Extraction> => {
   const processus = atelier.processus[processusId];
   if (!processus) return refuser({ motif: 'processus-introuvable', processusId });
-  const liste = conteneur === 'racine' ? processus.etapes : trouverChemin(processus.etapes, conteneur)?.etapes;
+  const liste = conteneur === 'racine' ? processus.etapes : trouverChemin(toutesLesEtapes(processus), conteneur)?.etapes;
   if (!liste) return refuser({ motif: 'etape-introuvable', etapeId: conteneur });
   const place = situer(liste, etapeIds);
   if (!place.ok) return place;
@@ -171,9 +169,7 @@ export const extraire = (
   };
   if (nouveau.id in atelier.processus) return refuser({ motif: 'identifiant-deja-pris', id: nouveau.id });
   const appel = creerAppel(gen, premierActeur(sorties), nouveau.id);
-  const etapes = reecrire(processus.etapes, 'racine', (l, c) =>
-    c === conteneur ? [...l.slice(0, premier), appel, ...l.slice(premier + nombre)] : l,
-  );
-  const suivant = avec(avec(atelier, { ...processus, etapes }), nouveau);
+  const raccourci = avecEtapes(processus, (l, c) => (c === conteneur ? [...l.slice(0, premier), appel, ...l.slice(premier + nombre)] : l));
+  const suivant = avec(avec(atelier, raccourci), nouveau);
   return reussite({ atelier: suivant, nouveauProcessusId: nouveau.id, appelId: appel.id });
 };

@@ -158,7 +158,7 @@ describe('import BPMN : fichiers d’autres outils', () => {
     // La boucle : le corps (couloir le plus intérieur, avec sa note), puis la correction qui revient.
     expect(reprise).toMatchObject({ libelle: 'Le dossier est-il complet ?', sortie: 'Oui', retour: 'Non', acteur: 'Conseiller' });
     expect(reprise?.type === 'reprise' && reprise.chemins[0]?.etapes[0]).toMatchObject({ libelle: 'Enregistrer la réclamation', notes: [{ texte: 'Vérifier le numéro de contrat' }] });
-    expect(reprise?.type === 'reprise' && reprise.chemins[1]?.etapes[0]).toMatchObject({ type: 'envoi', libelle: 'Demander les pièces' });
+    expect(reprise?.type === 'reprise' && reprise.chemins[1]?.etapes[0]).toMatchObject({ type: 'activite', executant: 'envoi', libelle: 'Demander les pièces' });
     expect(parallele?.type === 'parallele' && parallele.chemins.map((c) => c.etapes[0])).toMatchObject([
       { libelle: 'Analyser le litige', documents: [{ nom: 'Contrat', sens: 'lu' }] },
       { libelle: 'Calculer le geste commercial', executant: 'logiciel' },
@@ -167,7 +167,6 @@ describe('import BPMN : fichiers d’autres outils', () => {
     expect(r.remarques.map((m) => (m.code === 'ignore' || m.code === 'approche' ? `${m.code} ${m.element} ${m.nom}` : m.code))).toEqual([
       'ignore dataStoreReference Base clients',
       'ignore group ',
-      'ignore standardLoopCharacteristics Analyser le litige',
       'ignore intermediateThrowEvent · signal Litige instruit',
     ]);
   });

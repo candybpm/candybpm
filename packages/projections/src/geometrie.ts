@@ -5,7 +5,7 @@
  * les arcs à angles droits. Pur calcul : ni écran, ni SVG.
  */
 
-import { estUnDebut, estUnGenreDeBord, estUnMessageDeBord, estUnMessageEmis, partenairesDe, type AnnotationDuGraphe, type Arc, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
+import { estUnDebut, estUnGenreDeBord, estUnMessageDeBord, estUnMessageEmis, estUnMoment, GENRES_DE_MOMENT, partenairesDe, pourChaqueMoment, type AnnotationDuGraphe, type Arc, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
 import { couper, couperSansDeborder, largeurDuTexte } from './texte';
 
 export const MESURES = { colonne: 176, rangee: 116, margeGauche: 132, marge: 28 } as const;
@@ -20,17 +20,21 @@ const TAILLES: Record<GenreDeNoeud, readonly [number, number]> = {
   'fin-message': [18, 18],
   'fin-arret': [18, 18],
   'fin-erreur': [18, 18],
+  'fin-escalade': [18, 18],
   activite: [70, 34],
   'activite-ecran': [70, 34],
   'activite-manuelle': [70, 34],
   'activite-logicielle': [70, 34],
   'activite-reglee': [70, 34],
+  'activite-envoi': [70, 34],
+  'activite-reception': [70, 34],
   appel: [70, 34],
   'attente-echeance': [18, 18],
   'attente-message': [18, 18],
   'attente-condition': [18, 18],
   'envoi-message': [18, 18],
   escalade: [18, 18],
+  jalon: [18, 18],
   aiguillage: [24, 24],
   'jonction-aiguillage': [24, 24],
   'ouverture-parallele': [24, 24],
@@ -44,6 +48,7 @@ const TAILLES: Record<GenreDeNoeud, readonly [number, number]> = {
   'bordure-erreur': [15, 15],
   'bordure-relance': [15, 15],
   'bordure-escalade': [15, 15],
+  'bordure-escalade-arret': [15, 15],
   'bordure-message': [15, 15],
   'bordure-message-a-cote': [15, 15],
   'bordure-condition': [15, 15],
@@ -51,6 +56,7 @@ const TAILLES: Record<GenreDeNoeud, readonly [number, number]> = {
   'sous-processus': [70, 34],
   'debut-du-sous-processus': [18, 18],
   'fin-du-sous-processus': [18, 18],
+  ...pourChaqueMoment((): readonly [number, number] => [18, 18]),
 };
 
 export type Point = readonly [number, number];
@@ -262,8 +268,23 @@ const PISCINE = { ecart: 40, hauteur: 64 } as const;
  */
 const DECALAGE_DU_FLUX = 14;
 
+/** Au plus près, l'écart entre le chemin d'un événement de bordure et son libellé, quand la place manque à droite. */
+const PRES_DU_CHEMIN = 4;
+
 /** Où le flux d'un message de bordure touche son cercle : en bas à gauche, à cette distance du centre sur chaque axe. */
 const FLUX_DU_BORD = 11;
+
+/** Où le flux d'un travail d'envoi ou de réception touche le flanc de sa boîte : sous l'arrivée de la flèche, au-dessus de l'arrondi. */
+const PLUS_BAS_DU_FLANC = 22;
+const PLUS_HAUT_DU_FLANC = 12;
+
+/** Deux segments droits se suivent-ils de si près, sur la même verticale ou la même horizontale, qu'on les lirait comme un seul ? */
+const seLongent = (p: Point, q: Point, a: Point, b: Point): boolean =>
+  [0, 1].some((axe) => {
+    const long = 1 - axe;
+    if (p[axe] !== q[axe] || a[axe] !== b[axe] || Math.abs(p[axe]! - a[axe]!) >= 6) return false;
+    return Math.min(Math.max(p[long]!, q[long]!), Math.max(a[long]!, b[long]!)) > Math.max(Math.min(p[long]!, q[long]!), Math.min(a[long]!, b[long]!));
+  });
 
 /** Place du nom d'une enveloppe reliée, écrit à sa droite : la dernière colonne s'élargit pour qu'il ne déborde pas. */
 const LIBELLE_DU_MESSAGE = 136;
@@ -290,6 +311,9 @@ const SOUS_UN_CHEMIN_VIDE = 40;
 
 /** Ce que descend de plus un cadre refait pour chaque élément d'une liste : la place des trois barres, sous ses étapes. */
 const PLACE_DES_BARRES = 18;
+
+/** La seconde ligne du libellé d'une fin escalade, sur la plus basse rangée d'un cadre : sans elle, le cercle du bord la couvrirait. */
+const PLACE_DE_LA_SECONDE_LIGNE = 14;
 
 /** Écart, sur le bord bas d'une activité, entre deux événements posés côte à côte. */
 const ECART_DES_BORDS = 40;
@@ -573,8 +597,14 @@ const ranger = (
   };
 
   for (const noeud of graphe.noeuds) if (estUnDebut(noeud.genre)) chaine(noeud.id, 0, 0, 0);
-  // Ce que personne n'atteint (récit mal formé) est posé à la suite, pour rester visible.
+  // Ce qui peut arriver à tout moment se pose à droite du processus, chacun après le précédent, sur la première rangée de
+  // son couloir : aucune flèche ne l'y relie, aucune n'a donc à contourner son cadre.
   let apres = Math.max(0, ...[...cases.values()].map((c) => c.colonne)) + 1;
+  for (const noeud of graphe.noeuds.filter((n) => estUnMoment(n.genre))) {
+    const rangees = [...cases].filter(([id]) => couloirDe(id) === noeud.acteur).map(([, c]) => c.piste);
+    apres = chaine(noeud.id, apres, rangees.length ? Math.min(...rangees) : 0, 0).loin + 1;
+  }
+  // Ce que personne n'atteint (récit mal formé) est posé à la suite, pour rester visible.
   for (const noeud of graphe.noeuds)
     if (!cases.has(noeud.id)) apres = chaine(noeud.id, apres, 0, 0).loin + 1;
   for (const noeud of graphe.noeuds) if (!cases.has(noeud.id)) cases.set(noeud.id, { colonne: apres++, piste: 0 });
@@ -831,13 +861,17 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
   );
   // Les trois barres d'un cadre refait pour chaque élément le font descendre un peu : la rangée d'après, ou le bas du
   // couloir, s'écarte d'autant. Un cadre emboîté ajoute sa place à celle du cadre qui l'entoure.
-  const placeDesBarres = (spId: string): number =>
+  // Une fin escalade est souvent la dernière du cadre, juste au-dessus du bord qui la rattrape : son libellé sur deux lignes le fait descendre aussi.
+  const finitParUnLongLibelle = (spId: string): boolean =>
+    graphe.noeuds.some((n) => n.genre === 'fin-escalade' && n.dans === spId && couper(n.libelle, 20, 2).length > 1 && caseDe(n.id).piste === fondDuCadre(spId));
+  const placeEnBasDuCadre = (spId: string): number =>
     (graphe.sousProcessus.find((s) => s.id === spId)?.repetition ? PLACE_DES_BARRES : 0) +
-    Math.max(0, ...graphe.sousProcessus.filter((s) => s.dans === spId).map((s) => placeDesBarres(s.id)));
+    (finitParUnLongLibelle(spId) ? PLACE_DE_LA_SECONDE_LIGNE : 0) +
+    Math.max(0, ...graphe.sousProcessus.filter((s) => s.dans === spId).map((s) => placeEnBasDuCadre(s.id)));
   const sousLesBarres = rangees.map(() => new Map<number, number>());
   const barresEnBas = new Map<number, number>();
   for (const sp of graphe.sousProcessus) {
-    const place = placeDesBarres(sp.id);
+    const place = placeEnBasDuCadre(sp.id);
     const fond = fondDuCadre(sp.id);
     if (!place || fond === undefined) continue;
     const couloir = couloirDe(sp.acteur);
@@ -915,10 +949,10 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
       const bas =
         n.accroche !== undefined
           ? TAILLES[porteur.genre][1] + TAILLES[n.genre][1] + 13 + 13 * (couper(n.libelle, 12, 3).length - 1) + 4
-          : n.partenaire !== undefined
-            ? TAILLES[n.genre][1] + 13 + 13 * (couper(n.libelle, SIGNES_DU_MESSAGE, 3).length - 1) + 4
-            : DANS_LA_BOITE.has(n.genre)
-              ? 0
+          : DANS_LA_BOITE.has(n.genre)
+            ? 0
+            : n.partenaire !== undefined
+              ? TAILLES[n.genre][1] + 13 + 13 * (couper(n.libelle, SIGNES_DU_MESSAGE, 3).length - 1) + 4
               : TAILLES[n.genre][1] + 17 + 14 * (couper(n.libelle, QUESTION(n) ? 24 : 20, 2).length - 1) + 4;
       pend = Math.max(pend, bas - MESURES.rangee / 2);
     }
@@ -1091,7 +1125,7 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
       return piste !== undefined && couloir !== undefined && dedans.has(arc.de) && dedans.has(arc.vers) ? [yDe(couloir, piste) + SOUS_UN_CHEMIN_VIDE] : [];
     });
     const bas =
-      Math.max(...membres.map(({ n, place }) => (n.accroche === undefined ? place.y + MESURES.rangee / 2 : place.y + SOUS_LE_BORD)), ...vides) - RETRAIT_DU_CADRE.bas - retrait + placeDesBarres(sp.id);
+      Math.max(...membres.map(({ n, place }) => (n.accroche === undefined ? place.y + MESURES.rangee / 2 : place.y + SOUS_LE_BORD)), ...vides) - RETRAIT_DU_CADRE.bas - retrait + placeEnBasDuCadre(sp.id);
     calcules.set(sp.id, { id: sp.id, x: gauche, y: haut, largeur: droite - gauche, hauteur: bas - haut });
     if (piles.length) cadresCharges.add(sp.id);
     if (annotationDe.has(sp.id)) {
@@ -1273,11 +1307,13 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     return piscine;
   });
   // Le flux d'une enveloppe du processus descend tout droit ; si un symbole d'un couloir plus bas barre le passage, il
-  // quitte sa rangée par le bas et descend entre deux colonnes.
+  // quitte sa rangée par le bas et descend entre deux colonnes. Un travail d'envoi ou de réception fait de même, sauf s'il
+  // porte des événements sur son bord : son flux les contourne, il se trace avec les leurs.
+  const porteDesBords = (id: string): boolean => graphe.noeuds.some((n) => n.accroche === id);
   const fluxSimples: FluxDeMessage[] = graphe.noeuds.flatMap((n) => {
     const place = places.get(n.id);
     const piscine = piscines.find((p) => p.partenaire === n.partenaire);
-    if (!place || !piscine || n.accroche !== undefined) return [];
+    if (!place || !piscine || n.accroche !== undefined || porteDesBords(n.id)) return [];
     const bas = place.y + place.demiHauteur;
     const barre = [...places.values()].some(
       (o) => o.id !== n.id && Math.abs(o.x - place.x) < o.demiLargeur + 4 && o.y + o.demiHauteur > bas && o.y - o.demiHauteur < piscine.y,
@@ -1388,7 +1424,7 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
   // rejoint par le bas gauche du cercle ; il se trace en dernier, une fois les notes posées. Il descend tout droit si rien ne barre le passage ; sinon il file vers la
   // gauche, au-dessus des libellés des bords ou sous eux, et descend entre deux colonnes, la plus proche où il ne
   // traverse ni symbole ni libellé.
-  const libellesPoses = graphe.noeuds.some((n) => n.accroche !== undefined && n.partenaire !== undefined)
+  const libellesPoses = graphe.noeuds.some((n) => n.partenaire !== undefined && (n.accroche !== undefined || porteDesBords(n.id)))
     ? libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: fluxSimples, cadres })
     : [];
   const fluxDesBords: FluxDeMessage[] = graphe.noeuds.flatMap((n) => {
@@ -1426,7 +1462,55 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     const aller = traces.find(passe) ?? traces[0] ?? [];
     return [{ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis: false, points: [...aller].reverse() }];
   });
-  const flux = [...fluxSimples, ...fluxDesBords];
+  // Le travail d'envoi ou de réception qui porte des événements sur son bord : son flux part du bas de la boîte, à gauche
+  // d'eux, ou de son flanc, et descend entre deux colonnes. Il ne longe aucun autre flux : le leur est déjà tracé.
+  const fluxDesTravaux: FluxDeMessage[] = [];
+  for (const n of graphe.noeuds) {
+    const place = places.get(n.id);
+    const piscine = piscines.find((p) => p.partenaire === n.partenaire);
+    if (!place || !piscine || n.accroche !== undefined || !porteDesBords(n.id)) continue;
+    const bas = place.y + place.demiHauteur;
+    const sousLaRangee = place.y + MESURES.rangee / 2 - 6;
+    const x = place.x - place.demiLargeur + 12;
+    // Cinq événements débordent de la boîte : en dernier recours, on part plus haut et l'on descend plus loin d'elle.
+    // Le nom d'un événement déborde parfois de la boîte : le flux passe alors de l'autre côté du milieu de l'entre-deux.
+    const departs = ([[PLUS_BAS_DU_FLANC, -DECALAGE_DU_FLUX], [PLUS_BAS_DU_FLANC, DECALAGE_DU_FLUX], [PLUS_HAUT_DU_FLANC, -DECALAGE_DU_FLUX / 2], [PLUS_HAUT_DU_FLANC, DECALAGE_DU_FLUX]] as const).flatMap(([dy, ecart]) =>
+      [-1, 1].map((cote) => ({ dy, ecart, cote })),
+    );
+    const symboles = [...places.values()].filter((o) => o.id !== n.id).map((o) => elargirBoite({ gauche: o.x - o.demiLargeur, haut: o.y - o.demiHauteur, droite: o.x + o.demiLargeur, bas: o.y + o.demiHauteur }, 3));
+    const lesNotes = notes.map((note) => elargirBoite(boiteDeNote(note), 4));
+    const autres = [...fluxSimples, ...fluxDesBords, ...fluxDesTravaux].flatMap((f) => f.points.slice(1).map((q, i) => [f.points[i] as Point, q] as const));
+    const chercher = (obstacles: readonly Boite[]): Point[] | undefined => {
+      const passe = (t: readonly Point[]): boolean =>
+        t.slice(1).every((q, i) => {
+          const p = t[i] as Point;
+          return !obstacles.some((b) => segmentDansBoite(p, q, b)) && !autres.some(([a, b]) => seLongent(p, q, a, b));
+        });
+      const droit: Point[] = [[x, bas], [x, piscine.y]];
+      if (passe(droit)) return droit;
+      const debuts = departs.map(({ dy, ecart, cote }) => {
+        const pres = place.x + cote * (MESURES.colonne / 2 + ecart);
+        return { cote, pres, debut: [[place.x + cote * place.demiLargeur, place.y + dy], [pres, place.y + dy]] as Point[] };
+      }).filter(({ debut }) => passe(debut));
+      for (const { pres, debut } of debuts) if (passe([[pres, debut[0]![1]], [pres, piscine.y]])) return [...debut, [pres, piscine.y]];
+      // Tout est barré sous la boîte : on file au bas de la rangée jusqu'à l'entre-deux libre le plus proche.
+      for (const { cote, pres, debut } of debuts) {
+        if (!passe([[pres, debut[0]![1]], [pres, sousLaRangee]])) continue;
+        for (let milieu = place.x + cote * 1.5 * MESURES.colonne; milieu > MESURES.margeGauche && milieu < largeur; milieu += cote * MESURES.colonne) {
+          // Ce qui barre le passage jusqu'ici le barre aussi plus loin.
+          if (!passe([[pres, sousLaRangee], [milieu - cote * DECALAGE_DU_FLUX, sousLaRangee]])) break;
+          for (const xv of [milieu - cote * DECALAGE_DU_FLUX, milieu + cote * DECALAGE_DU_FLUX])
+            if (passe([[pres, sousLaRangee], [xv, sousLaRangee], [xv, piscine.y]])) return [...debut, [pres, sousLaRangee], [xv, sousLaRangee], [xv, piscine.y]];
+        }
+      }
+      return undefined;
+    };
+    // Cinq événements nommés barrent tout : plutôt passer sur un nom que dans un symbole.
+    const aller: Point[] = chercher([...symboles, ...lesNotes, ...libellesPoses.map((l) => l.boite)]) ?? chercher([...symboles, ...lesNotes]) ?? chercher(symboles) ?? [[x, bas], [x, piscine.y]];
+    const emis = estUnMessageEmis(n.genre);
+    fluxDesTravaux.push({ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis, points: emis ? aller : [...aller].reverse() });
+  }
+  const flux = [...fluxSimples, ...fluxDesBords, ...fluxDesTravaux];
   // Les trois barres, au milieu du bas de leur cadre ; un événement posé là les pousse un peu à droite.
   const avecBarres = (c: CadreDeSousProcessus): CadreDeSousProcessus => {
     if (!graphe.sousProcessus.find((s) => s.id === c.id)?.repetition) return c;
@@ -1434,7 +1518,7 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     const gene = graphe.noeuds.some((n) => n.accroche === c.id && Math.abs((places.get(n.id)?.x ?? -Infinity) - milieu) < 28);
     return { ...c, barres: [gene ? milieu + 32 : milieu, c.y + c.hauteur - PLACE_DES_BARRES / 2 - 1] };
   };
-  const debord = Math.max(0, ...flux.map((f) => (places.get(f.noeud)?.x ?? 0) + 8 + LIBELLE_DU_MESSAGE - (largeur - 12)));
+  const debord = Math.max(0, ...flux.filter((f) => !DANS_LA_BOITE.has(parId.get(f.noeud)?.genre ?? 'activite')).map((f) => (places.get(f.noeud)?.x ?? 0) + 8 + LIBELLE_DU_MESSAGE - (largeur - 12)));
   return {
     noeuds: [...places.values()],
     notes,
@@ -1452,7 +1536,7 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
 export const estUnLosange = (noeud: Noeud): boolean => estLosange(noeud);
 
 const QUESTION = (n: Noeud): boolean => n.genre === 'aiguillage' || n.genre === 'ouverture-inclusive' || n.genre === 'controle-reprise';
-const DANS_LA_BOITE = new Set<GenreDeNoeud>(['activite', 'activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'appel', 'sous-processus', 'debut-du-sous-processus', 'fin-du-sous-processus']);
+const DANS_LA_BOITE = new Set<GenreDeNoeud>(['activite', 'activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'activite-envoi', 'activite-reception', 'appel', 'sous-processus', 'debut-du-sous-processus', 'fin-du-sous-processus', ...GENRES_DE_MOMENT]);
 
 /**
  * La place des libellés que le schéma écrit hors des symboles : la question d'un losange, le nom d'un événement, d'un
@@ -1499,7 +1583,8 @@ export const libellesDuSchema = (
     sortie.push({ boite: { gauche: t.avant ? t.ancre[0] - l : t.ancre[0], haut: t.ancre[1] - 11, droite: t.avant ? t.ancre[0] : t.ancre[0] + l, bas: t.ancre[1] + 4 }, de: t.id });
   }
   for (const c of d.cadres) {
-    const nom = graphe.sousProcessus.find((s) => s.id === c.id)?.libelle.trim() || 'à décrire';
+    const sp = graphe.sousProcessus.find((s) => s.id === c.id);
+    const nom = `${sp?.aToutMoment ? 'À tout moment : ' : ''}${sp?.libelle.trim() || 'à décrire'}`;
     const ligne = couper(nom, Math.max(8, Math.floor((c.largeur - 24) / 6.5)), 1)[0] ?? '';
     sortie.push({ boite: { gauche: c.x + 12, haut: c.y + 5, droite: c.x + 12 + largeurDuTexte(ligne, 11.5, true), bas: c.y + 21 }, de: c.id });
   }
@@ -1541,12 +1626,24 @@ export const placeDuLibelleDuBord = (graphe: GrapheDeFlux, n: Noeud, place: Noeu
   const [haut, bas] = [place.y + dy - 11, place.y + dy + 13 * (lignes.length - 1) + 4];
   const deCetteBoite = new Set(graphe.noeuds.filter((b) => b.accroche === n.accroche).map((b) => b.id));
   const departs = new Set(graphe.arcs.filter((x) => deCetteBoite.has(x.de)).map((x) => x.id));
-  const barres = d.arcs
-    .filter((t) => departs.has(t.id))
-    .flatMap((t) => t.points.slice(1).map((q, i) => [t.points[i]!, q] as const))
+  const troncons = d.arcs.filter((t) => departs.has(t.id)).flatMap((t) => t.points.slice(1).map((q, i) => [t.points[i]!, q] as const));
+  const barres = troncons
     .filter(([p, q]) => p[1] === q[1] && p[1] > haut && p[1] < bas && Math.min(p[0], q[0]) < droite && Math.max(p[0], q[0]) > gauche)
     .map(([p]) => p[1]);
-  return { dx, dy: barres.length ? Math.max(...barres) - place.y + 15 : dy, aGauche, lignes };
+  const pose = { dx, dy: barres.length ? Math.max(...barres) - place.y + 15 : dy, aGauche, lignes };
+  if (aGauche) return pose;
+  // Le chemin d'un voisin descend parfois entre deux colonnes, en travers du libellé de droite : il se serre alors contre
+  // le sien, sur des lignes plus courtes, pourvu qu'aucun mot ne s'y perde.
+  const [debut, fond] = [place.y + pose.dy - 11, place.y + pose.dy + 30];
+  const verticales = troncons.filter(([p, q]) => p[0] === q[0] && p[0] > place.x && p[0] < droite && Math.min(p[1], q[1]) < fond && Math.max(p[1], q[1]) > debut).map(([p]) => p[0]);
+  if (!verticales.length) return pose;
+  const libre = Math.min(...verticales) - (place.x + PRES_DU_CHEMIN);
+  const entier = lignes.join('');
+  for (let signes = 12; signes >= 4; signes--) {
+    const serrees = couper(n.libelle, signes, 3);
+    if (Math.max(...serrees.map((x) => largeurDuTexte(x, 11))) <= libre && serrees.join('').replace(/\s/g, '') === entier.replace(/\s/g, '')) return { ...pose, dx: PRES_DU_CHEMIN, lignes: serrees };
+  }
+  return pose;
 };
 
 /** La place du libellé d'un événement de bordure, voir `placeDuLibelleDuBord`. Nulle s'il n'en a pas. */

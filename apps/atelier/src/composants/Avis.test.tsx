@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MoyensDeLAvis } from '../adaptateurs/avis';
-import { Version } from './Version';
+import { DonnerUnAvis } from './DonnerUnAvis';
 
 afterEach(cleanup);
 
@@ -16,15 +16,22 @@ const moyens = (): MoyensDeLAvis => ({
 });
 
 describe('donner un avis', () => {
-  it('ne propose rien quand la page n’en a pas les moyens', () => {
-    render(<Version langue="fr" />);
+  it('garde ce qu’on a commencé quand la fenêtre se referme, et rend le focus au bouton', () => {
+    render(<DonnerUnAvis moyens={moyens()} />);
+    const bouton = screen.getByRole('button', { name: 'Donner un avis' });
+    fireEvent.click(bouton);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Que voulez-vous nous dire ?' }), { target: { value: 'Une idée' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
 
-    expect(screen.queryByText('Donner un avis')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(bouton);
+    fireEvent.click(bouton);
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Une idée');
   });
 
   it('ne photographie rien sans qu’on le demande, et prépare le mail', async () => {
     const m = moyens();
-    render(<Version langue="fr" avis={m} />);
+    render(<DonnerUnAvis moyens={m} />);
     fireEvent.click(screen.getByText('Donner un avis'));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Une idée' } });
     fireEvent.click(screen.getByText('Préparer le mail'));
@@ -39,7 +46,7 @@ describe('donner un avis', () => {
 
   it('une capture impossible se dit, se décoche, et n’empêche pas l’avis', async () => {
     const m = moyens();
-    render(<Version langue="fr" avis={m} />);
+    render(<DonnerUnAvis moyens={m} />);
     fireEvent.click(screen.getByText('Donner un avis'));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Une idée' } });
     const tape = screen.getByRole<HTMLInputElement>('checkbox');

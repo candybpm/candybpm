@@ -7,7 +7,7 @@
 import type { GenerateurId, Id } from '../partage/identite';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import { verifierBonneFormation } from './bonne-formation';
-import { reecrire, trouverEtape } from './edition';
+import { avecEtapes, trouverEtape } from './edition';
 import {
   acteurs,
   cheminsDe,
@@ -19,28 +19,36 @@ import {
   creerDecision,
   creerEnvoi,
   creerEscalade,
+  creerJalon,
   creerReprise,
   creerSousProcessus,
+  estATOutMoment,
   estUneBase,
+  estUnEchange,
   parcourir,
+  toutesLesEtapes,
   EXECUTANTS,
+  type Activite,
   type CheminDeCourse,
   type Etape,
-  type Executant,
   type NatureDAttente,
   type Processus,
+  type ModeDeRepetition,
 } from './recit';
 
 export type Geste = 'faire' | 'attendre' | 'prevenir' | 'separer' | 'recommencer' | 'regrouper';
 
 export type Mot =
-  | Executant
+  | (typeof EXECUTANTS)[number]
   | 'echeance'
   | 'message'
   | 'condition'
   | 'premier'
+  | 'envoyer'
+  | 'recevoir'
   | 'envoi'
   | 'escalade'
+  | 'jalon'
   | 'un-seul'
   | 'tous'
   | 'plusieurs'
@@ -52,10 +60,26 @@ export type Mot =
 export const MOTS_DU_GESTE: Readonly<Record<Geste, readonly Mot[]>> = {
   faire: EXECUTANTS,
   attendre: ['echeance', 'message', 'condition', 'premier'],
-  prevenir: ['envoi', 'escalade'],
+  prevenir: ['envoi', 'escalade', 'jalon'],
   separer: ['un-seul', 'tous', 'plusieurs'],
   recommencer: ['reprise'],
   regrouper: ['sur-place', 'ailleurs'],
+};
+
+/**
+ * Deux mots qui en précisent un autre. « On envoie un message » et « on attend une réponse » se disent d'un instant, ou
+ * d'un vrai travail, qui peut tarder ou échouer. On ne les liste pas avec les autres : la question ne se pose qu'après.
+ */
+export const PRECISE: Readonly<Partial<Record<Mot, Mot>>> = { envoyer: 'envoi', recevoir: 'message' };
+
+/** Le mot de la liste : celui que `mot` précise, ou lui-même. */
+export const motDeLaListe = (mot: Mot): Mot => PRECISE[mot] ?? mot;
+
+/** L'instant et le travail entre lesquels choisir, pour ce mot ; aucun si la question ne se pose pas. */
+export const instantOuTravail = (mot: Mot): readonly Mot[] => {
+  const liste = motDeLaListe(mot);
+  const travail = (Object.keys(PRECISE) as Mot[]).find((m) => PRECISE[m] === liste);
+  return travail ? [liste, travail] : [];
 };
 
 export const GESTES = Object.keys(MOTS_DU_GESTE) as readonly Geste[];
@@ -64,7 +88,7 @@ export const GESTES = Object.keys(MOTS_DU_GESTE) as readonly Geste[];
 export const motDe = (etape: Etape): Mot => {
   switch (etape.type) {
     case 'activite':
-      return etape.executant;
+      return etape.executant === 'envoi' ? 'envoyer' : etape.executant === 'reception' ? 'recevoir' : etape.executant;
     case 'attente':
       return etape.nature;
     case 'course':
@@ -81,12 +105,13 @@ export const motDe = (etape: Etape): Mot => {
       return 'ailleurs';
     case 'envoi':
     case 'escalade':
+    case 'jalon':
     case 'reprise':
       return etape.type;
   }
 };
 
-export const gesteDe = (etape: Etape): Geste => GESTES.find((g) => MOTS_DU_GESTE[g].includes(motDe(etape)))!;
+export const gesteDe = (etape: Etape): Geste => GESTES.find((g) => MOTS_DU_GESTE[g].includes(motDeLaListe(motDe(etape))))!;
 
 const dit = (texte: string | undefined): boolean => !!texte?.trim();
 const raconte = (c: CheminDeCourse): boolean => dit(c.libelle) || dit(c.partenaire) || c.etapes.length > 0 || c.fin !== null;
@@ -119,14 +144,41 @@ const separer = (etape: Separation, mot: Mot, acteur: string): Etape | null => {
   return { ...commun, type: 'parallele', chemins: chemins.map((c) => ({ id: c.id, etapes: c.etapes })) };
 };
 
-const estUnExecutant = (mot: Mot): mot is Executant => (EXECUTANTS as readonly Mot[]).includes(mot);
+const estUnExecutant = (mot: Mot): mot is (typeof EXECUTANTS)[number] => (EXECUTANTS as readonly Mot[]).includes(mot);
 
 const natureDe = (mot: Mot): NatureDAttente => (mot === 'message' || mot === 'condition' ? mot : 'echeance');
+
+const avecCelui = (partenaire: string | undefined) => (partenaire === undefined ? {} : { partenaire });
+
+/** L'envoi ou l'attente d'une réponse, dit comme un vrai travail : le texte, l'acteur et celui du dehors restent. */
+const enTravail = (etape: Etape, gen: GenerateurId): Etape | null =>
+  etape.type === 'envoi' || (etape.type === 'attente' && etape.nature === 'message')
+    ? { ...creerActivite(gen, etape.acteur, etape.libelle, etape.type === 'envoi' ? 'envoi' : 'reception'), id: etape.id, ...avecCelui(etape.partenaire), ...(etape.notes ? { notes: etape.notes } : {}) }
+    : null;
+
+/** Ce qu'un travail porte et qu'un instant ne peut pas porter. */
+const porteDuTravail = (etape: Activite): boolean => !!(etape.imprevus?.length || etape.documents?.length || etape.repetition);
+
+/** Le travail d'envoi ou de réception, ramené à un instant ; `null` s'il porte ce que seul un travail peut porter. */
+const enInstant = (etape: Activite, gen: GenerateurId): Etape | null => {
+  if (porteDuTravail(etape)) return null;
+  const neuve = etape.executant === 'envoi' ? creerEnvoi(gen, etape.acteur, etape.libelle) : creerAttente(gen, etape.acteur, etape.libelle, 'message');
+  return { ...neuve, id: etape.id, ...avecCelui(etape.partenaire), ...(etape.notes ? { notes: etape.notes } : {}) };
+};
 
 /** L'étape dite avec un autre mot du même geste ; `null` si ce mot perdrait quelque chose, ou n'est pas de ce geste. */
 const dire = (etape: Etape, mot: Mot, gen: GenerateurId, acteur: string): Etape | null => {
   if (mot === motDe(etape)) return etape;
-  if (!MOTS_DU_GESTE[gesteDe(etape)].includes(mot)) return null;
+  if (!MOTS_DU_GESTE[gesteDe(etape)].includes(motDeLaListe(mot))) return null;
+  // Du travail à l'instant, ou l'inverse : par l'instant, puis par le mot voulu.
+  if (etape.type === 'activite' && estUnEchange(etape)) {
+    const instant = enInstant(etape, gen);
+    return instant && dire(instant, mot, gen, acteur);
+  }
+  if (PRECISE[mot]) {
+    const instant = dire(etape, motDeLaListe(mot), gen, acteur);
+    return instant && enTravail(instant, gen);
+  }
   const garde = { id: etape.id, ...(etape.notes ? { notes: etape.notes } : {}) };
   switch (etape.type) {
     case 'activite':
@@ -155,9 +207,12 @@ const dire = (etape: Etape, mot: Mot, gen: GenerateurId, acteur: string): Etape 
       return { ...creerAttente(gen, etape.acteur, seul.libelle, natureDe(mot)), ...garde, ...(seul.partenaire ? { partenaire: seul.partenaire } : {}) };
     }
     case 'envoi':
-      return dit(etape.partenaire) ? null : { ...creerEscalade(gen, etape.acteur, etape.libelle), ...garde };
     case 'escalade':
-      return { ...creerEnvoi(gen, etape.acteur, etape.libelle), ...garde };
+    case 'jalon': {
+      if ('partenaire' in etape && dit(etape.partenaire)) return null;
+      const creer = mot === 'envoi' ? creerEnvoi : mot === 'jalon' ? creerJalon : creerEscalade;
+      return { ...creer(gen, etape.acteur, etape.libelle), ...garde };
+    }
     case 'decision':
     case 'parallele':
     case 'inclusive':
@@ -181,11 +236,11 @@ export const peutSeDire = (etape: Etape, mot: Mot): boolean => dire(etape, mot, 
  * `acteur` : qui agit dans l'étape d'avant, repris par une étape qui n'a pas le sien (« en même temps »).
  */
 export const changerDeMot = (processus: Processus, etapeId: Id, mot: Mot, gen: GenerateurId, acteur = ''): Resultat<Processus> => {
-  const etape = trouverEtape(processus.etapes, etapeId);
+  const etape = trouverEtape(toutesLesEtapes(processus), etapeId);
   if (!etape) return refuser({ motif: 'etape-introuvable', etapeId });
-  const dite = dire(etape, mot, gen, acteur);
+  const dite = estATOutMoment(etape) ? null : dire(etape, mot, gen, acteur);
   if (!dite) return refuser({ motif: 'mot-qui-perdrait', etapeId });
-  return reussite({ ...processus, etapes: reecrire(processus.etapes, 'racine', (liste) => liste.map((e) => (e.id === etapeId ? dite : e))) });
+  return reussite(avecEtapes(processus, (liste) => liste.map((e) => (e.id === etapeId ? dite : e))));
 };
 
 /**
@@ -221,7 +276,7 @@ export type Perte =
   /** Les réponses, les conditions ou les événements écrits à l'entrée de ses chemins. */
   | { readonly quoi: 'entrees'; readonly textes: readonly string[] }
   | { readonly quoi: 'etapes' | 'issues' | 'imprevus' | 'documents' | 'bases'; readonly nombre: number }
-  | { readonly quoi: 'repetition'; readonly texte: string }
+  | { readonly quoi: 'repetition'; readonly texte: string; readonly mode: ModeDeRepetition }
   | { readonly quoi: 'partenaire'; readonly texte: string }
   | { readonly quoi: 'appel' }
   /** Rien ne s'efface, mais les étapes de ces acteurs passent dans le couloir de l'acteur du sous-processus. */
@@ -250,11 +305,11 @@ const perdues = (avant: Etape, apres: Etape): Perte[] => {
   for (const c of chemins) parcourir(c.etapes, () => etapes++);
   compter('etapes', etapes);
   compter('issues', chemins.filter((c) => 'fin' in c && c.fin !== null).length);
-  compter('imprevus', 'imprevus' in avant ? (avant.imprevus ?? []).length : 0);
-  const pieces = avant.type === 'activite' ? (avant.documents ?? []) : [];
+  compter('imprevus', 'imprevus' in avant && !('imprevus' in apres) ? (avant.imprevus ?? []).length : 0);
+  const pieces = avant.type === 'activite' && apres.type !== 'activite' ? (avant.documents ?? []) : [];
   compter('documents', pieces.filter((d) => !estUneBase(d)).length);
   compter('bases', pieces.filter(estUneBase).length);
-  if ('repetition' in avant && avant.repetition && !('repetition' in apres)) pertes.push({ quoi: 'repetition', texte: avant.repetition.quoi.trim() });
+  if ('repetition' in avant && avant.repetition && !('repetition' in apres)) pertes.push({ quoi: 'repetition', texte: avant.repetition.quoi.trim(), mode: avant.repetition.mode });
   if ('partenaire' in avant && dit(avant.partenaire) && !('partenaire' in apres)) pertes.push({ quoi: 'partenaire', texte: avant.partenaire!.trim() });
   if (avant.type === 'course') for (const c of avant.chemins) if (dit(c.partenaire)) pertes.push({ quoi: 'partenaire', texte: c.partenaire!.trim() });
   if (avant.type === 'appel' && avant.processusId !== null) pertes.push({ quoi: 'appel' });
@@ -275,7 +330,13 @@ const reprendre = (avant: Etape, neuve: Etape): Etape => {
           : {}
       : {};
   const repetition = 'repetition' in avant && avant.repetition && (neuve.type === 'activite' || neuve.type === 'appel') ? { repetition: avant.repetition } : {};
-  return { ...neuve, ...acteur, ...libelle, ...partenaire, ...repetition, ...(avant.notes ? { notes: avant.notes } : {}), id: avant.id } as Etape;
+  const reprise = { ...neuve, ...acteur, ...libelle, ...partenaire, ...repetition, ...(avant.notes ? { notes: avant.notes } : {}), id: avant.id } as Etape;
+  if (avant.type !== 'activite') return reprise;
+  // Un travail qui devient un message reste un travail s'il en porte la marque : ses documents, ses imprévus, sa répétition.
+  const travail = estUnEchange(avant) || porteDuTravail(avant) ? (enTravail(reprise, (prefixe) => prefixe) ?? reprise) : reprise;
+  if (travail.type !== 'activite') return travail;
+  const { imprevus, documents, repetition: refait } = avant;
+  return { ...travail, ...(imprevus ? { imprevus } : {}), ...(documents ? { documents } : {}), ...(refait ? { repetition: refait } : {}) };
 };
 
 const contientUnSousProcessus = (etape: Etape): boolean => {
@@ -291,15 +352,17 @@ const contientUnSousProcessus = (etape: Etape): boolean => {
  * sous-processus, par exemple.
  */
 export const changerDeGeste = (processus: Processus, etapeId: Id, neuve: Etape): Resultat<Changement> => {
-  const avant = trouverEtape(processus.etapes, etapeId);
+  const avant = trouverEtape(toutesLesEtapes(processus), etapeId);
   if (!avant) return refuser({ motif: 'etape-introuvable', etapeId });
+  // Ce qui peut arriver à tout moment n'est pas une étape de la suite : il ne devient pas autre chose.
+  if (estATOutMoment(avant)) return refuser({ motif: 'bloc-impossible', etapeId });
   if (gesteDe(avant) === gesteDe(neuve)) return refuser({ motif: 'deja-ce-geste', etapeId });
-  const avec = (apres: Etape): Processus => ({ ...processus, etapes: reecrire(processus.etapes, 'racine', (liste) => liste.map((e) => (e.id === etapeId ? apres : e))) });
+  const avec = (apres: Etape): Processus => avecEtapes(processus, (liste) => liste.map((e) => (e.id === etapeId ? apres : e)));
   if (neuve.type !== 'sous-processus' && neuve.type !== 'reprise') {
     const apres = reprendre(avant, neuve);
     return reussite({ processus: avec(apres), etapeId, pertes: perdues(avant, apres) });
   }
-  const dedans = acteurs({ ...processus, etapes: [avant] });
+  const dedans = acteurs({ ...processus, etapes: [avant], aToutMoment: [] });
   const sien = avant.type === 'parallele' ? '' : avant.acteur.trim();
   const acteur = sien || (dedans.length === 1 ? dedans[0]! : neuve.acteur);
   if (neuve.type === 'reprise') {

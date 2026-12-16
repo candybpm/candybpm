@@ -27,9 +27,9 @@ const ouvrir = (faire: (gen: ReturnType<typeof compteur>) => Etape) => {
 const intitules = (dans: Element) => [...dans.querySelectorAll('button')].map((b) => b.textContent!.replace(/[\u00a0\u202f]/g, ' ').trim());
 
 const ETAPES: readonly [string, (gen: ReturnType<typeof compteur>) => Etape, Record<string, readonly string[]>][] = [
-  ['une activité', (g) => creerActivite(g, 'A', 'Préparer'), { 'Et si… ?': ['le temps passe', 'ça échoue', 'un message arrive', 'une condition devient vraie'], 'Pour chaque… ?': [], 'Avec quoi ?': ['un document qu’on lit', 'un document qu’on produit', 'une base, un registre', 'une précision'] }],
-  ['un sous-processus', (g) => creerSousProcessus(g, 'A', 'Instruire', []), { 'Et si… ?': ['le temps passe', 'ça échoue', 'un message arrive', 'une condition devient vraie', 'un problème remonte'], 'Pour chaque… ?': [], 'Une précision ?': [] }],
-  ['un appel', (g) => creerAppel(g, 'A'), { 'Et si… ?': ['le temps passe', 'ça échoue', 'un message arrive'], 'Pour chaque… ?': [], 'Une précision ?': [] }],
+  ['une activité', (g) => creerActivite(g, 'A', 'Préparer'), { 'Et si… ?': ['le temps passe', 'ça échoue', 'un message arrive', 'une condition devient vraie'], 'Plusieurs fois ?': ['pour chaque élément d’une liste', 'tant que ce n’est pas fini'], 'Avec quoi ?': ['un document qu’on lit', 'un document qu’on produit', 'une base, un registre', 'une précision'] }],
+  ['un sous-processus', (g) => creerSousProcessus(g, 'A', 'Instruire', []), { 'Et si… ?': ['le temps passe', 'ça échoue', 'un message arrive', 'une condition devient vraie', 'un problème remonte'], 'Plusieurs fois ?': ['pour chaque élément d’une liste', 'tant que ce n’est pas fini'], 'Une précision ?': [] }],
+  ['un appel', (g) => creerAppel(g, 'A'), { 'Et si… ?': ['le temps passe', 'ça échoue', 'un message arrive'], 'Plusieurs fois ?': ['pour chaque élément d’une liste', 'tant que ce n’est pas fini'], 'Une précision ?': [] }],
   ['une attente', (g) => creerAttente(g, 'A', 'Lundi'), { 'Une précision ?': [] }],
   ['un envoi', (g) => creerEnvoi(g, 'A', 'Accusé'), { 'Une précision ?': [] }],
   ['une question', (g) => creerDecision(g, 'A', 'Complet ?'), { 'Une précision ?': [] }],
@@ -87,6 +87,44 @@ describe('le budget de choix sous une étape', () => {
     expect(schema.getByRole('button', { name: /^Minuterie de bordure non interruptive\..*3 jours/ })).toBeTruthy();
     await u.click(screen.getByRole('radio', { name: 's’arrête' }));
     expect(schema.getByRole('button', { name: /^Minuterie de bordure\..*3 jours/ })).toBeTruthy();
+  });
+});
+
+describe('ce qui peut arriver à tout moment', () => {
+  const net = (texte: string | null) => texte!.replace(/[\u00a0\u202f]/g, ' ').trim();
+  const lire = (dans: Element, quoi: string) => [...dans.querySelectorAll(quoi)].map((x) => net(x.textContent));
+
+  it('un seul bouton, sous le récit ; le bloc choisi ne pose que deux questions, et le schéma suit', async () => {
+    const u = userEvent.setup();
+    ouvrir((g) => creerActivite(g, 'A', 'Préparer'));
+    await u.click(screen.getByRole('button', { name: 'À tout moment, si… ?' }));
+    await u.keyboard('le client annule');
+    const bloc = document.querySelector<HTMLElement>('[data-a-tout-moment]')!;
+    expect(lire(bloc, 'legend')).toEqual(['Ce qui arrive :', 'Le processus :']);
+    expect(lire(bloc, 'fieldset label')).toEqual(['un message arrive', 'une date, un délai', 'une condition devient vraie', 's’arrête', 'continue']);
+    const schema = within(screen.getByRole('group', { name: /^Schéma du processus/ }));
+    expect(schema.getByRole('button', { name: /^Sous-processus d’événement interruptif, par un message\..*le client annule/ })).toBeTruthy();
+    await u.click(within(bloc).getByRole('radio', { name: 'une condition devient vraie' }));
+    await u.click(within(bloc).getByRole('radio', { name: 'continue' }));
+    expect(schema.getByRole('button', { name: /^Sous-processus d’événement non interruptif, par une condition\./ })).toBeTruthy();
+    expect(net(bloc.querySelector('[data-moment-fini]')!.textContent)).toBe('Puis c’est traité ; le processus, lui, continue.');
+    await u.click(within(bloc).getByRole('button', { name: 'Retirer ce qui peut arriver à tout moment' }));
+    expect(document.querySelector('[data-a-tout-moment]')).toBeNull();
+  });
+
+  it('dedans, ni escalade ni échec : aucun bord ne les rattraperait', async () => {
+    const u = userEvent.setup();
+    ouvrir((g) => creerActivite(g, 'A', 'Préparer'));
+    await u.click(screen.getByRole('button', { name: 'À tout moment, si… ?' }));
+    const bloc = document.querySelector<HTMLElement>('[data-a-tout-moment]')!;
+    const menu = () => within(screen.getByRole('list', { name: /^Que se passe-t-il ensuite/ }));
+    await u.click(within(bloc).getByRole('button', { name: /Que fait-on alors/ }));
+    await u.click(menu().getByRole('button', { name: /^On prévient/ }));
+    expect(lire(bloc, '[data-mot] label')).toEqual(['quelqu’un au-dehors', 'personne : une étape clé est franchie']);
+    await u.click(within(bloc).getByRole('button', { name: '+ Et ensuite ?' }));
+    await u.click(menu().getByRole('button', { name: /^Les chemins se séparent/ }));
+    expect(bloc.querySelectorAll('[data-chemin]').length).toBeGreaterThan(1);
+    expect(bloc.querySelector('[data-echoue]')).toBeNull();
   });
 });
 
@@ -151,11 +189,29 @@ describe('le budget de choix de « Et ensuite ? »', () => {
     expect(lus).toEqual({
       'On fait quelque chose': ['une personne', 'une personne, à l’écran', 'une personne, à la main', 'un logiciel, seul', 'une règle, qu’on applique'],
       'On attend': ['une date, un délai', 'une réponse', 'qu’une condition soit vraie', 'l’un ou l’autre, au premier arrivé'],
-      'On prévient': [],
+      'On prévient, étape clé franchie': ['quelqu’un au-dehors', 'personne : une étape clé est franchie'],
       'Les chemins se séparent': ['un seul', 'tous, en même temps', 'un ou plusieurs'],
       'On vérifie, et l’on recommence': [],
       'On regroupe, on réutilise': ['des étapes, sous un nom', 'un processus décrit ailleurs'],
     });
+  });
+
+  it('un message seulement : un instant, ou un travail ; deux choix, et pas de liste plus longue', async () => {
+    const u = userEvent.setup();
+    ouvrir((g) => creerAttente(g, 'A', 'Lundi'));
+    const precisions = () => [...document.querySelectorAll('[data-precision] label')].map((l) => net(l.textContent));
+    const dire = async (nom: string) => u.click(screen.getByRole('radio', { name: nom }));
+    await u.click(document.querySelector<HTMLElement>('[data-etape] textarea')!);
+    expect(precisions()).toEqual([]);
+    await dire('une réponse');
+    expect(precisions()).toEqual(['la réponse arrive', 'un travail de réception, qui peut tarder']);
+    await dire('un travail de réception, qui peut tarder');
+    // Le mot de la liste reste « une réponse » : c'est elle qu'on reçoit, et l'étape porte les questions d'un travail.
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'une réponse' }).checked).toBe(true);
+    expect(mots()).toHaveLength(4);
+    expect(screen.getByRole('button', { name: /^Et si/ })).toBeTruthy();
+    await dire('la réponse arrive');
+    expect(screen.queryByRole('button', { name: /^Et si/ })).toBeNull();
   });
 
   it('dans un sous-processus : on prévient aussi le responsable, et l’on réutilise sans regrouper', async () => {
@@ -165,7 +221,7 @@ describe('le budget de choix de « Et ensuite ? »', () => {
     await ajouter();
     expect(within(menu()).getAllByRole('button')).toHaveLength(GESTES_AU_PLUS);
     await u.click(within(menu()).getByRole('button', { name: /^On prévient/ }));
-    expect(mots()).toEqual(['quelqu’un au-dehors', 'le responsable, d’un problème']);
+    expect(mots()).toEqual(['quelqu’un au-dehors', 'le responsable, d’un problème', 'personne : une étape clé est franchie']);
     await u.click(screen.getByRole('button', { name: /Annuler/ }));
     await ajouter();
     await u.click(within(menu()).getByRole('button', { name: /^On réutilise un autre processus/ }));

@@ -5,6 +5,25 @@ import { useTextes } from '../textes/langue';
 
 export type Telecharger = (nomDeFichier: string, contenu: string, type: string) => void;
 
+/** Une entrée du menu : ce qu'elle remet, et à quoi cela sert. */
+export interface Sortie {
+  readonly cle: string;
+  readonly titre: string;
+  readonly aide: string;
+  readonly agir: () => void;
+}
+
+/** Ce qu'on exporte : de quoi bâtir une sortie. */
+export interface AExporter {
+  readonly atelier: Atelier;
+  readonly processusId: Id;
+  readonly nom: string;
+  readonly langue: Langue;
+}
+
+/** Les sorties qu'une page bâtie sur l'atelier ajoute aux siennes, ou met à la place de celle de même clé ; l'atelier seul n'en a pas. */
+export type SortiesEnPlus = (quoi: AExporter) => readonly Sortie[];
+
 /** Un nom de fichier sûr partout, tiré du nom du processus. */
 export const nomDeFichier = (nom: string, extension: string): string => {
   const base = nom
@@ -31,14 +50,12 @@ export const Exporter = ({
   langue,
   dessiner,
   telecharger,
-}: {
-  atelier: Atelier;
-  processusId: Id;
-  nom: string;
-  langue: Langue;
+  enPlus,
+}: AExporter & {
   /** Le schéma en image ; `null` tant qu'il n'y a rien à dessiner. */
   dessiner: () => string | null;
   telecharger: Telecharger;
+  enPlus?: SortiesEnPlus | undefined;
 }) => {
   const t = useTextes();
   const menu = useRef<HTMLDetailsElement>(null);
@@ -59,7 +76,7 @@ export const Exporter = ({
     if (contenu !== null) telecharger(nomDeFichier(nom, extension), contenu, type);
     menu.current?.removeAttribute('open');
   };
-  const choix = [
+  const lesSiennes: readonly Sortie[] = [
     {
       cle: 'bpmn',
       titre: t.exporter.bpmn,
@@ -83,6 +100,14 @@ export const Exporter = ({
       },
     },
   ];
+  const ajoutees = (enPlus?.({ atelier, processusId, nom, langue }) ?? []).map((s) => ({
+    ...s,
+    agir: () => {
+      menu.current?.removeAttribute('open');
+      s.agir();
+    },
+  }));
+  const choix = [...lesSiennes.map((s) => ajoutees.find((a) => a.cle === s.cle) ?? s), ...ajoutees.filter((a) => !lesSiennes.some((s) => s.cle === a.cle))];
   return (
     <details ref={menu} className="group relative">
       <summary className="cursor-pointer list-none rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-encre-douce transition-colors hover:bg-creux hover:text-encre [&::-webkit-details-marker]:hidden">

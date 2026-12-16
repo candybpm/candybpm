@@ -4,8 +4,8 @@
  * vérifiée champ par champ, sinon la donnée est rejetée en entier.
  */
 
-import { EXECUTANTS } from '../recit/recit';
-import type { Atelier, Chemin, CheminDeCourse, CheminInclusif, CibleDeConseil, ConseilEcarte, DocumentDEtape, NatureDAttente, Etape, Executant, Fin, NoteDEtape, Imprevu, Processus, Rejeu, Repetition } from '../recit/recit';
+import { ECHANGES, estUnEchange, EXECUTANTS, MODES_DE_REPETITION } from '../recit/recit';
+import type { ATOutMoment, Atelier, Chemin, CheminDeCourse, CheminInclusif, CibleDeConseil, ConseilEcarte, DocumentDEtape, NatureDAttente, Etape, Executant, Fin, NoteDEtape, Imprevu, Processus, Rejeu, Repetition } from '../recit/recit';
 import { arreteOuPas, interrompt } from '../recit/recit';
 
 type Champs = Record<string, unknown>;
@@ -74,8 +74,9 @@ const chemin = (decision: boolean) => (v: unknown): Chemin | null => {
 /** Ce sur quoi une étape est refaite ; absente, la clé l'est aussi : un fichier d'avant se relit à l'identique. */
 const repetition = (r: unknown): { repetition?: Repetition } | null => {
   if (r === undefined) return {};
-  if (!objet(r) || !texte(r.quoi) || (r.mode !== 'a-la-suite' && r.mode !== 'en-meme-temps')) return null;
-  return { repetition: { quoi: r.quoi, mode: r.mode } };
+  if (!objet(r) || !texte(r.quoi)) return null;
+  const mode = MODES_DE_REPETITION.find((m) => m === r.mode);
+  return mode ? { repetition: { quoi: r.quoi, mode } } : null;
 };
 
 const imprevu = (v: unknown): Imprevu | null => {
@@ -88,6 +89,8 @@ const imprevu = (v: unknown): Imprevu | null => {
   if (v.repete !== undefined && (v.repete !== true || nature !== 'relance')) return null;
   // Seuls un message et une condition se traitent à côté ; seul un message nomme qui l'envoie.
   if (v.sansInterrompre !== undefined && (v.sansInterrompre !== true || !arreteOuPas(nature))) return null;
+  // Seule une escalade dit qu'elle arrête : un délai et un échec le font toujours.
+  if (v.arrete !== undefined && (v.arrete !== true || nature !== 'escalade')) return null;
   const avec = nature === 'message' ? partenaire(v.partenaire) : v.partenaire === undefined ? {} : null;
   if (!avec) return null;
   const base = {
@@ -97,6 +100,7 @@ const imprevu = (v: unknown): Imprevu | null => {
     etapes,
     ...(v.repete === true ? { repete: true as const } : {}),
     ...(v.sansInterrompre === true ? { sansInterrompre: true as const } : {}),
+    ...(v.arrete === true ? { arrete: true as const } : {}),
     ...avec,
   };
   // Ce qui n'interrompt pas s'achève toujours sur sa propre fin : un fichier qui lui donnerait une issue est mal formé.
@@ -118,7 +122,7 @@ const cheminInclusif = (v: unknown): CheminInclusif | null => {
   return etapes && defaut ? { id: v.id as string, condition: v.condition as string, etapes, ...defaut } : null;
 };
 
-const estUnExecutant = (v: unknown): v is Executant => (EXECUTANTS as readonly unknown[]).includes(v);
+const estUnExecutant = (v: unknown): v is Executant => [...EXECUTANTS, ...ECHANGES].includes(v as Executant);
 const natureDAttente = (v: unknown): v is NatureDAttente => v === 'echeance' || v === 'message' || v === 'condition';
 
 const cheminDeCourse = (v: unknown): CheminDeCourse | null => {
@@ -163,8 +167,12 @@ const etapeSansNotes = (v: unknown): Etape | null => {
         // Sans document, la clé est absente : une liste vide est un fichier mal formé.
         const documents = v.documents === undefined ? [] : liste(v.documents, documentDEtape);
         if (!documents || (v.documents !== undefined && !documents.length)) return null;
+        // Seul un travail d'envoi ou de réception nomme quelqu'un du dehors.
+        const avec = partenaire(v.partenaire);
+        if (!avec || (avec.partenaire !== undefined && !estUnEchange(activite))) return null;
         return {
           ...activite,
+          ...avec,
           ...(imprevus.length ? { imprevus } : {}),
           ...(documents.length ? { documents } : {}),
           ...refaite,
@@ -180,6 +188,8 @@ const etapeSansNotes = (v: unknown): Etape | null => {
       const avec = partenaire(v.partenaire);
       return avec && textes(v, 'libelle', 'acteur') ? { id, type: 'envoi', libelle: v.libelle as string, acteur: v.acteur as string, ...avec } : null;
     }
+    case 'jalon':
+      return textes(v, 'libelle', 'acteur') ? { id, type: 'jalon', libelle: v.libelle as string, acteur: v.acteur as string } : null;
     case 'escalade':
       return textes(v, 'libelle', 'acteur') ? { id, type: 'escalade', libelle: v.libelle as string, acteur: v.acteur as string } : null;
     case 'appel': {
@@ -219,6 +229,8 @@ const etapeSansNotes = (v: unknown): Etape | null => {
       const chemins = liste(v.chemins, chemin(false));
       // Replié se dit par `true` ; déplié, la clé est absente. Toute autre valeur est un fichier mal formé.
       if (v.replie !== undefined && v.replie !== true) return null;
+      // Un sous-processus de la suite n'attend pas d'événement : voir `aToutMoment`.
+      if (v.evenement !== undefined) return null;
       // Son bord porte une escalade, une relance, un message, une condition, un délai, son échec, au plus un de chaque ; sans rien, la clé est absente.
       const imprevus = v.imprevus === undefined ? [] : liste(v.imprevus, imprevu);
       if (!imprevus || new Set(imprevus.map((i) => i.nature)).size < imprevus.length) return null;
@@ -239,6 +251,17 @@ const etapeSansNotes = (v: unknown): Etape | null => {
     default:
       return null;
   }
+};
+
+/** Ce qui peut arriver à tout moment : un sous-processus que lance un événement, toujours déplié, fait une fois, sans rien sur son bord. */
+const aToutMoment = (v: unknown): ATOutMoment | null => {
+  if (!objet(v) || !objet(v.evenement)) return null;
+  const sp = etape({ ...v, evenement: undefined });
+  if (sp?.type !== 'sous-processus' || sp.replie || sp.repetition || sp.imprevus) return null;
+  const { nature, sansInterrompre } = v.evenement;
+  if (!natureDAttente(nature) || (sansInterrompre !== undefined && sansInterrompre !== true)) return null;
+  const avec = nature === 'message' ? partenaire(v.evenement.partenaire) : v.evenement.partenaire === undefined ? {} : null;
+  return avec && { ...sp, evenement: { nature, ...(sansInterrompre ? { sansInterrompre } : {}), ...avec } };
 };
 
 const rejeu = (v: unknown): Rejeu | null => {
@@ -279,7 +302,9 @@ const processus = (v: unknown): Processus | null => {
   const etapes = liste(v.etapes, etape);
   const rejeux = v.rejeux === undefined ? [] : liste(v.rejeux, rejeu);
   const ecartes = v.conseilsEcartes === undefined ? [] : liste(v.conseilsEcartes, conseilEcarte);
-  if (!etapes || !rejeux || !ecartes) return null;
+  // Sans rien qui puisse arriver à tout moment, la clé est absente : une liste vide est un fichier mal formé.
+  const moments = v.aToutMoment === undefined ? [] : liste(v.aToutMoment, aToutMoment);
+  if (!etapes || !rejeux || !ecartes || !moments || (v.aToutMoment !== undefined && !moments.length)) return null;
   const a = v.avancement;
   if (a !== undefined && a !== 'a-relire' && a !== 'valide') return null;
   const m = v.modification;
@@ -292,7 +317,7 @@ const processus = (v: unknown): Processus | null => {
   const versQui = partenaire(v.partenaireDuResultat, 'partenaireDuResultat');
   if (!deQui || !versQui) return null;
   const { id, nom, service, declencheur, resultat, beneficiaire } = v as Record<string, string>;
-  return { id: id as string, nom: nom as string, service: service as string, declencheur: declencheur as string, resultat: resultat as string, beneficiaire: beneficiaire as string, etapes, rejeux,
+  return { id: id as string, nom: nom as string, service: service as string, declencheur: declencheur as string, resultat: resultat as string, beneficiaire: beneficiaire as string, etapes, ...(moments.length ? { aToutMoment: moments } : {}), rejeux,
     ...(nature ? { natureDuDeclencheur: nature } : {}), ...(auBout ? { natureDuResultat: auBout } : {}), ...deQui, ...versQui, ...(ecartes.length ? { conseilsEcartes: ecartes } : {}), ...(a ? { avancement: a } : {}), ...(objet(m) ? { modification: { par: m.par as string, le: m.le as string } } : {}) };
 };
 

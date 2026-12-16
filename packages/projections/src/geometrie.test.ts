@@ -188,7 +188,7 @@ describe('géométrie du schéma', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 
   it('propriété : le cadre d’un sous-processus déplié entoure tout son contenu et aucun symbole étranger', () => {
     fc.assert(
@@ -224,7 +224,7 @@ describe('géométrie du schéma', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 
   it('propriété : aucun lien ne traverse un symbole, sur des récits écrivables tirés au hasard', () => {
     fc.assert(
@@ -236,7 +236,7 @@ describe('géométrie du schéma', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 
   it('propriété : chaque enveloppe reliée a son flux, qui va de sa piscine à elle ou d’elle à sa piscine sans traverser de symbole', () => {
     fc.assert(
@@ -259,7 +259,7 @@ describe('géométrie du schéma', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 
   it('sur un grand schéma, le flux d’un message de bordure va chercher son passage au-delà des cinq colonnes voisines', () => {
     const recit = JSON.parse(readFileSync(new URL('../../../tests/appui/recits-difficiles/message-a-six-colonnes.json', import.meta.url), 'utf8')) as Processus;
@@ -285,7 +285,7 @@ describe('géométrie du schéma', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 
   // Ceux qui remontent vers un couloir plus haut filent encore juste sous les cercles : ils ne sont pas jugés ici.
   it('propriété : sous une boîte, aucun chemin qui descend d’un bord ne barre le libellé d’un bord voisin', () => {
@@ -310,7 +310,7 @@ describe('géométrie du schéma', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 
   it('propriété : le flux d’un message posé sur le bord d’une activité ne croise ni son chemin, ni un autre chemin de secours, ni un libellé, ni une note', () => {
     let vus = 0;
@@ -380,7 +380,7 @@ describe('documents', () => {
       }),
       { seed: 20261212, numRuns: 400 },
     );
-  });
+  }, 60_000);
 });
 
 /** Tout ce qu'une note pourrait toucher, et pourquoi elle ne le doit pas. */

@@ -9,8 +9,10 @@ const titreDuRayon = (rayon: RayonDePlanche, t: Textes): string => {
   switch (rayon) {
     case 'et-si':
       return t.recit.etSi;
+    case 'a-tout-moment':
+      return t.recit.aToutMoment;
     case 'pour-chaque':
-      return t.recit.pourChaqueQuestion;
+      return t.recit.plusieursFois;
     case 'avec-quoi':
       return t.recit.avecQuoi;
     case 'bornes':

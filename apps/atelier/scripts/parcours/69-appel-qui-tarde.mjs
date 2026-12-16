@@ -75,7 +75,8 @@ export const parcours = [
         await p.attendre(250);
         await appel.locator(`li[data-imprevu="${nature}"]`).getByRole('textbox', { name: etiquette }).fill(texte);
       }
-      await appel.getByRole('button', { name: 'Pour chaque… ?' }).first().click();
+      await appel.getByRole('button', { name: 'Plusieurs fois ?' }).first().click();
+      await appel.getByRole('button', { name: 'pour chaque élément d’une liste' }).click();
       await appel.getByRole('textbox', { name: 'Pour chaque quoi ?' }).fill('établissement');
       await p.attendre(300);
       await p.rienChoisir();

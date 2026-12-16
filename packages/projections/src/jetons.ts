@@ -10,7 +10,7 @@
  * C'est la propriété que la bonne formation du récit doit garantir.
  */
 
-import { cadreGuette, choixInclusifs, estUnBordACote, estUnDebut, interieurDuCadre, partACote, rattrapageDe, type GrapheDeFlux } from './graphe-de-flux';
+import { cadreGuette, choixInclusifs, estUnBordACote, estUnDebut, estUnMoment, interieurDuCadre, partACote, rattrapageDe, type GrapheDeFlux } from './graphe-de-flux';
 
 export type Defaut =
   | { readonly sorte: 'blocage'; readonly arcsEnAttente: readonly string[] }
@@ -61,7 +61,7 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
   const prisDuBrin = new Map<string, number>();
   for (const arc of graphe.arcs) if (arc.brin !== undefined && !prisDuBrin.has(arc.brin)) prisDuBrin.set(arc.brin, graphe.arcs.length + relancee.size + prisDuBrin.size);
   const places = graphe.arcs.length + relancee.size + prisDuBrin.size;
-  // L'échec d'un sous-processus : les places de son cadre, qu'il vide, et le chemin de son bord, où il pose le jeton.
+  // L'échec d'un sous-processus, ou le problème qui remonte et l'arrête : les places de son cadre, qu'il vide, et le chemin de son bord, où il pose le jeton.
   const echecs = new Map<number, { readonly videes: readonly number[]; readonly secours: readonly number[] }>();
   // Les flèches du dedans, ce qu'y retenaient les ouvertures inclusives, et les relances parties de ses activités.
   const placesDuCadre = (cadre: string): readonly number[] => {
@@ -73,7 +73,7 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
     return [...new Set(videes)];
   };
   graphe.noeuds.forEach((noeud, n) => {
-    if (noeud.genre !== 'fin-erreur' || noeud.dans === undefined) return;
+    if ((noeud.genre !== 'fin-erreur' && noeud.genre !== 'fin-escalade') || noeud.dans === undefined) return;
     const bord = rattrapageDe(graphe, noeud);
     echecs.set(n, { videes: placesDuCadre(noeud.dans), secours: bord ? (sortants[rangDuNoeud.get(bord.id) ?? -1] ?? []) : [] });
   });
@@ -233,6 +233,11 @@ export const jouerLesJetons = (graphe: GrapheDeFlux, limite = 50_000): BilanDesJ
     if (!estUnDebut(noeud.genre)) return;
     atteints.add(n);
     explorer([deplacer(vide(), [], sortants[n] ?? [])]);
+  });
+  // Ce qui peut arriver à tout moment arrive, ou non, tant que le processus est en cours. Qu'il arrête tout, et il est alors
+  // seul, ou qu'on le traite à côté, son chemin ne partage rien avec les autres : on l'explore à part, comme une relance.
+  graphe.noeuds.forEach((noeud, n) => {
+    if (estUnMoment(noeud.genre)) atteints.add(n), relancesParties.push(n);
   });
   // Chaque relance partie lance son chemin, exploré seul ; il peut lui-même en faire partir d'autres.
   for (let i = 0; i < relancesParties.length && complet; i += 1) explorer([deplacer(vide(), [], sortants[relancesParties[i] as number] ?? [])]);

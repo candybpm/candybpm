@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { exporterEnBpmn } from '@atelier/projections';
 import { Atelier } from './Atelier';
 import { atelierDExemple } from './exemple';
 import { nomDeFichier } from './composants/Exporter';
@@ -568,8 +569,9 @@ describe('l’écran de l’atelier', () => {
     await u.click(screen.getAllByRole('button', { name: '+ Et ensuite ?' }).at(-1)!);
     await u.click(screen.getByRole('button', { name: /On fait quelque chose/ }));
     await u.keyboard('Vérifier le stock');
-    await u.click(screen.getByRole('button', { name: /^Pour chaque…/ }));
-    expect(screen.queryByRole('button', { name: /^Pour chaque…/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /^Plusieurs fois/ }));
+    await u.click(screen.getByRole('button', { name: 'pour chaque élément d’une liste' }));
+    expect(screen.queryByRole('button', { name: /^Plusieurs fois/ })).toBeNull();
     // Le champ « Pour chaque quoi ? » a le focus : on écrit tout de suite.
     await u.keyboard('ligne de la commande');
     expect(screen.getByRole('button', { name: /^Activité multi-instance, en parallèle\. .*«\sVérifier le stock\s»\. Il est refait pour chaque\s«\sligne de la commande\s», tous en même temps/ })).toBeTruthy();
@@ -579,7 +581,7 @@ describe('l’écran de l’atelier', () => {
     // Ne le faire qu'une fois : les barres disparaissent, la question revient.
     await u.click(screen.getAllByRole('button', { name: 'Ne le faire qu’une fois' }).at(-1)!);
     expect(screen.queryByRole('button', { name: /^Activité multi-instance.*Vérifier le stock/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /^Pour chaque…/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Plusieurs fois/ })).toBeTruthy();
   });
 
   it('Entrée passe au champ suivant, comme Tab ; un clic dans le schéma amène l’étape en haut du récit', async () => {
@@ -888,6 +890,83 @@ describe('l’écran de l’atelier', () => {
     expect(menu.open).toBe(false);
   });
 
+  it('laisse une page bâtie sur l’atelier dire ce que deviennent les réglages d’un fichier, et remplacer une sortie', async () => {
+    const u = userEvent.setup();
+    const gen = compteur();
+    const { atelier, ouvert } = atelierDExemple(gen);
+    const xml = exporterEnBpmn(atelier, ouvert)!.replace('<bpmn:definitions ', '<bpmn:definitions xmlns:camunda="http://camunda.org/schema/1.0/bpmn" ').replace('<bpmn:task ', '<bpmn:task camunda:class="x" ');
+    const props = { depart: atelier, ouvert, gen, apparence: { langue: 'fr', theme: 'jour', recitADroite: false }, telecharger: vi.fn() } as const;
+    const importer = () => u.upload(document.querySelector<HTMLInputElement>('input[type=file]')!, new File([xml], 'regle.bpmn'));
+
+    const { unmount } = render(<Atelier {...props} aLImport={() => null} />);
+    await importer();
+    expect(await screen.findByText(/l’atelier ne les garde pas/)).toBeTruthy();
+    unmount();
+
+    const aLImport = vi.fn(() => ['Réglages bien rangés.']);
+    const agir = vi.fn();
+    render(<Atelier {...props} aLImport={aLImport} sortiesEnPlus={() => [{ cle: 'bpmn', titre: 'Le schéma réglé', aide: '', agir }]} />);
+    await importer();
+    expect(await screen.findByText('Réglages bien rangés.')).toBeTruthy();
+    expect(screen.queryByText(/l’atelier ne les garde pas/)).toBeNull();
+    expect(aLImport).toHaveBeenCalledWith(expect.objectContaining({ texte: xml, fichier: 'regle.bpmn', langue: 'fr' }));
+    await u.click(screen.getByText('Exporter'));
+    expect(screen.queryByRole('button', { name: /Le schéma en BPMN 2\.0/ })).toBeNull();
+    await u.click(screen.getByRole('button', { name: /Le schéma réglé/ }));
+    expect(agir).toHaveBeenCalled();
+  });
+
+  it('laisse une page bâtie sur l’atelier ajouter ses sorties au menu, et n’en ajoute aucune seul', async () => {
+    const u = userEvent.setup();
+    const gen = compteur();
+    const { atelier, ouvert } = atelierDExemple(gen);
+    const agir = vi.fn();
+    const props = { depart: atelier, ouvert, gen, apparence: { langue: 'fr', theme: 'jour', recitADroite: false }, telecharger: vi.fn() } as const;
+    const choix = () => within(screen.getByText('Exporter').closest('details')!).getAllByRole('button').length;
+
+    const { unmount } = render(<Atelier {...props} />);
+    await u.click(screen.getByText('Exporter'));
+    const seul = choix();
+    unmount();
+
+    render(<Atelier {...props} sortiesEnPlus={(quoi) => [{ cle: 'x', titre: `Autre sortie de ${quoi.nom}`, aide: 'Pour voir', agir: () => agir(quoi.processusId) }]} />);
+    await u.click(screen.getByText('Exporter'));
+    expect(choix()).toBe(seul + 1);
+    await u.click(screen.getByRole('button', { name: /Autre sortie de Accueillir un nouveau collaborateur/ }));
+    expect(agir).toHaveBeenCalledWith(ouvert);
+    expect(screen.getByText('Exporter').closest('details')!.open).toBe(false);
+  });
+
+  it('laisse une page bâtie sur l’atelier ajouter une vue, qui ouvre et renomme comme lui', async () => {
+    const u = userEvent.setup();
+    const gen = compteur();
+    const { atelier, ouvert } = atelierDExemple(gen);
+    const autre = Object.values(atelier.processus).find((p) => p.id !== ouvert)!;
+    render(
+      <Atelier
+        depart={atelier}
+        ouvert={ouvert}
+        gen={gen}
+        apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }}
+        aCoteDuChoix={(dans) => (
+          <>
+            <button onClick={() => dans.ouvrir(autre.id)}>Aller ailleurs</button>
+            <button onClick={() => dans.renommer(autre.service, 'Service neuf', [{ processusId: autre.id, role: 'service' }])}>Changer le service</button>
+            <output aria-label="Vu">{`${dans.langue} ${dans.atelier.processus[autre.id]!.service}`}</output>
+          </>
+        )}
+      />,
+    );
+    const choix = screen.getByRole('combobox', { name: 'Processus' });
+    expect(choix.textContent).not.toContain(autre.nom);
+    await u.click(screen.getByText('Aller ailleurs'));
+    expect(choix.textContent).toContain(autre.nom);
+    await u.click(screen.getByText('Changer le service'));
+    expect(screen.getByLabelText('Vu').textContent).toBe('fr Service neuf');
+    await u.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(screen.getByLabelText('Vu').textContent).toBe(`fr ${autre.service}`);
+  });
+
   it('donne un nom de fichier sûr, même sans nom de processus', () => {
     expect(nomDeFichier('Gérer l’été : congés & RTT !', 'bpmn')).toBe('gerer-l-ete-conges-rtt.bpmn');
     expect(nomDeFichier('  ', 'md')).toBe('processus.md');
@@ -1116,7 +1195,7 @@ describe('l’écran de l’atelier', () => {
     const rapport = screen.getByRole('status');
     expect(rapport.textContent).toMatch(/Un processus importé de «\sreclamation\.bpmn\s»\. Le schéma est recalculé/);
     // Le détail est replié : rien n'a été refusé.
-    await u.click(within(rapport).getByText('Voir les 4 points à revoir'));
+    await u.click(within(rapport).getByText('Voir les 3 points à revoir'));
     expect(within(rapport).getByText('Entrepôt de données (dataStoreReference) « Base clients » : laissé de côté, le récit n’a rien pour le dire.')).toBeTruthy();
     expect(within(rapport).getByText(/^Événement émis, signal \(intermediateThrowEvent · signal\) « Litige instruit »/)).toBeTruthy();
     await u.click(within(rapport).getByRole('button', { name: 'Compris' }));

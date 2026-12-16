@@ -7,7 +7,7 @@
  * vient. C'est ce lien qui permet d'expliquer le diagramme à son lecteur.
  */
 
-import { arreteOuPas, dansLOrdreDuCadre, interrompt, rendLaMain, type Activite, type Appel, type Imprevu, type CheminDeDecision, type Course, type Inclusive, type Etape, type Executant, type Fin, type Id, type NatureDImprevu, type Processus, type Repetition, type Reprise, type SensDuDocument, type SousProcessus } from '@atelier/domaine';
+import { toutesLesEtapes, type ATOutMoment, type EvenementATOutMoment, type NatureDAttente, arreteOuPas, dansLOrdreDuCadre, escaladeArrete, type Escalade, estUnEchange, interrompt, rendLaMain, type Activite, type Appel, type Imprevu, type CheminDeDecision, type Course, type Inclusive, type Etape, type Executant, type Fin, type Id, type NatureDImprevu, type Processus, type Repetition, type Reprise, type SensDuDocument, type SousProcessus } from '@atelier/domaine';
 import { couperSansDeborder } from './texte';
 
 export type GenreDeNoeud =
@@ -31,6 +31,11 @@ export type GenreDeNoeud =
    * rattrape l'échec. L'événement de fin erreur de BPMN, cercle épais marqué d'un éclair.
    */
   | 'fin-erreur'
+  /**
+   * Dans un sous-processus que son bord dit d'arrêter quand un problème remonte : une étape le fait remonter, et son chemin
+   * s'achève là. Tout ce qui y est en cours s'arrête. L'événement de fin escalade de BPMN, cercle épais, pointe pleine.
+   */
+  | 'fin-escalade'
   | 'activite'
   /** Une personne la fait dans un logiciel : la tâche utilisateur de BPMN. */
   | 'activite-ecran'
@@ -40,6 +45,8 @@ export type GenreDeNoeud =
   | 'activite-logicielle'
   /** Une règle écrite donne le résultat : la tâche de règle métier de BPMN. */
   | 'activite-reglee'
+  | 'activite-envoi'
+  | 'activite-reception'
   | 'appel'
   | 'attente-echeance'
   | 'attente-message'
@@ -47,6 +54,8 @@ export type GenreDeNoeud =
   | 'attente-condition'
   /** Un message part vers l'extérieur, sans attendre de réponse. L'événement intermédiaire de message émis de BPMN. */
   | 'envoi-message'
+  /** Une étape clé est franchie : rien ne se fait, l'état atteint est nommé. L'événement intermédiaire simple de BPMN. */
+  | 'jalon'
   /**
    * Dans un sous-processus : on fait remonter un problème à qui en répond, et l'on continue.
    * L'événement intermédiaire d'escalade émis de BPMN.
@@ -83,6 +92,11 @@ export type GenreDeNoeud =
    */
   | 'bordure-escalade'
   /**
+   * La même, en trait plein : le problème qui remonte arrête le sous-processus. L'escalade de bordure interruptive de BPMN.
+   * Son chemin reprend la suite, ou s'arrête sur une issue.
+   */
+  | 'bordure-escalade-arret'
+  /**
    * Posée sur le bord d'une activité : un message arrive pendant le travail, qui l'arrête. Le message de bordure
    * interruptif de BPMN, l'enveloppe vide dans un double cercle plein.
    */
@@ -104,7 +118,32 @@ export type GenreDeNoeud =
   /** Dans le cadre d'un sous-processus déplié : là où son contenu commence. Un événement de début sans déclencheur. */
   | 'debut-du-sous-processus'
   /** Dans le cadre d'un sous-processus déplié : là où son contenu s'achève, avant que le processus reprenne. */
-  | 'fin-du-sous-processus';
+  | 'fin-du-sous-processus'
+  | GenreDeMoment;
+
+/**
+ * Dans un cadre pointé, hors de la suite : ce qui peut arriver à tout moment du processus. L'événement de début d'un
+ * sous-processus d'événement de BPMN. Cercle plein, il arrête tout ; en pointillés (`-a-cote`), on traite à côté.
+ */
+export type GenreDeMoment = `moment-${NatureDAttente}` | `moment-${NatureDAttente}-a-cote`;
+
+/** Une valeur pour chacun des six symboles de ce qui peut arriver à tout moment. */
+export const pourChaqueMoment = <T>(valeur: (nature: NatureDAttente, aCote: boolean) => T): Record<GenreDeMoment, T> => ({
+  'moment-message': valeur('message', false),
+  'moment-echeance': valeur('echeance', false),
+  'moment-condition': valeur('condition', false),
+  'moment-message-a-cote': valeur('message', true),
+  'moment-echeance-a-cote': valeur('echeance', true),
+  'moment-condition-a-cote': valeur('condition', true),
+});
+
+export const GENRES_DE_MOMENT = Object.keys(pourChaqueMoment(() => null)) as readonly GenreDeMoment[];
+export const estUnMoment = (genre: GenreDeNoeud): genre is GenreDeMoment => genre.startsWith('moment-');
+/** Ce moment laisse le processus continuer : son cercle est en pointillés. */
+export const estUnMomentACote = (genre: GenreDeNoeud): boolean => estUnMoment(genre) && genre.endsWith('-a-cote');
+export const genreDuMoment = ({ nature, sansInterrompre }: Pick<EvenementATOutMoment, 'nature' | 'sansInterrompre'>): GenreDeMoment => (sansInterrompre ? `moment-${nature}-a-cote` : `moment-${nature}`);
+/** Le cercle par où commence le contenu d'un cadre : il porte le nom du cadre, et le représente pour qui le choisit. */
+export const ouvreUnCadre = (genre: GenreDeNoeud): boolean => genre === 'debut-du-sous-processus' || estUnMoment(genre);
 
 /** Le symbole posé sur le bord d'une activité, selon ce qui peut lui arriver. */
 const GENRE_DU_BORD: Record<NatureDImprevu, GenreDeNoeud> = {
@@ -115,8 +154,14 @@ const GENRE_DU_BORD: Record<NatureDImprevu, GenreDeNoeud> = {
   message: 'bordure-message',
   condition: 'bordure-condition',
 };
-export const genreDuBord = (imprevu: Pick<Imprevu, 'nature' | 'sansInterrompre'>): GenreDeNoeud =>
-  arreteOuPas(imprevu.nature) && imprevu.sansInterrompre ? `bordure-${imprevu.nature}-a-cote` : GENRE_DU_BORD[imprevu.nature];
+export const genreDuBord = (imprevu: Pick<Imprevu, 'nature' | 'sansInterrompre' | 'arrete'>): GenreDeNoeud =>
+  arreteOuPas(imprevu.nature) && imprevu.sansInterrompre
+    ? `bordure-${imprevu.nature}-a-cote`
+    : imprevu.nature === 'escalade' && interrompt(imprevu)
+      ? 'bordure-escalade-arret'
+      : GENRE_DU_BORD[imprevu.nature];
+/** L'étape qui fait remonter un problème : la dernière de son chemin, si le sous-processus qui l'entoure s'arrête alors. */
+export const genreDeLEscalade = (finit: boolean): 'escalade' | 'fin-escalade' => (finit ? 'fin-escalade' : 'escalade');
 
 /**
  * Le message qu'envoie un partenaire se pose en dernier, le plus à gauche des bords : son flux descend sur sa gauche, là où
@@ -133,7 +178,7 @@ const marqueDeSaFin = (nature: NatureDImprevu): Pick<Noeud, 'finDeRelance' | 'fi
 
 /** Un cercle de fin, qu'il envoie un message ou non. */
 /** Un message qui part vers un partenaire (enveloppe pleine), et non qui en arrive (enveloppe vide). */
-export const estUnMessageEmis = (genre: GenreDeNoeud): boolean => genre === 'envoi-message' || genre === 'fin-message';
+export const estUnMessageEmis = (genre: GenreDeNoeud): boolean => genre === 'envoi-message' || genre === 'fin-message' || genre === 'activite-envoi';
 
 /** Les partenaires du schéma, chacun une fois, dans l'ordre où le récit les rencontre : une piscine chacun. */
 export const partenairesDe = (graphe: GrapheDeFlux): string[] => [
@@ -144,7 +189,7 @@ export const partenairesDe = (graphe: GrapheDeFlux): string[] => [
 const partenaireSi = (message: boolean, partenaire: string | undefined): { partenaire?: string } =>
   message && partenaire?.trim() ? { partenaire: partenaire.trim() } : {};
 
-export const estUneFin = (genre: GenreDeNoeud): boolean => genre === 'fin' || genre === 'fin-message' || genre === 'fin-arret' || genre === 'fin-erreur';
+export const estUneFin = (genre: GenreDeNoeud): boolean => genre === 'fin' || genre === 'fin-message' || genre === 'fin-arret' || genre === 'fin-erreur' || genre === 'fin-escalade';
 
 /** Le cercle d'une issue nommée : une fin ordinaire, une fin qui arrête tout, ou l'échec du sous-processus. */
 const genreDeLaFin = (fin: Fin): GenreDeNoeud => (fin.arreteTout ? 'fin-arret' : fin.echec ? 'fin-erreur' : 'fin');
@@ -158,7 +203,7 @@ export const estUnBordACote = (genre: GenreDeNoeud): boolean =>
 
 /** Un symbole posé sur le bord d'une activité. */
 export const estUnGenreDeBord = (genre: GenreDeNoeud): boolean =>
-  genre === 'bordure-delai' || genre === 'bordure-erreur' || genre === 'bordure-message' || genre === 'bordure-condition' || estUnBordACote(genre);
+  genre === 'bordure-delai' || genre === 'bordure-erreur' || genre === 'bordure-message' || genre === 'bordure-condition' || genre === 'bordure-escalade-arret' || estUnBordACote(genre);
 
 /** Un message posé sur le bord d'une activité, qu'il arrête le travail ou non. */
 export const estUnMessageDeBord = (genre: GenreDeNoeud): boolean => genre === 'bordure-message' || genre === 'bordure-message-a-cote';
@@ -209,20 +254,23 @@ export const interieurDuCadre = (graphe: GrapheDeFlux, cadre: Id): InterieurDuCa
   return { dedans, fleches, enCours: new Set([...fleches.filter((a) => !aCote.has(a.de)).map((a) => a.id), ...gardes.map((n) => n.id)]) };
 };
 
+/** Les bords d'un cadre qu'une de ses étapes lance, et qui ne guettent donc rien. */
+const SE_FAIT_LANCER: ReadonlySet<GenreDeNoeud> = new Set(['bordure-escalade', 'bordure-escalade-arret', 'bordure-erreur']);
+
 /**
  * Le sous-processus déplié que guette cet événement : une minuterie, un message ou une condition posé sur son cadre, et non sur une boîte.
  * Il peut survenir tant qu'un jeton est en cours dedans, quand celui d'une activité ne guette que le jeton qui attend devant
  * elle. L'escalade et l'erreur, elles, ne guettent rien : une étape du cadre les lance, voir `rattrapageDe`.
  */
 export const cadreGuette = (graphe: GrapheDeFlux, noeud: Noeud): Id | undefined =>
-  estUnGenreDeBord(noeud.genre) && noeud.genre !== 'bordure-escalade' && noeud.genre !== 'bordure-erreur' && graphe.sousProcessus.some((sp) => sp.id === noeud.accroche) ? noeud.accroche : undefined;
+  estUnGenreDeBord(noeud.genre) && !SE_FAIT_LANCER.has(noeud.genre) && graphe.sousProcessus.some((sp) => sp.id === noeud.accroche) ? noeud.accroche : undefined;
 
 /**
  * Le bord qui rattrape ce que lance cette étape : l'escalade de bordure du cadre qui l'entoure, pour un problème qu'elle
- * fait remonter ; l'erreur de bordure de ce cadre, pour une fin qui le fait échouer. Aucun, si le cadre ne le prévoit pas.
+ * fait remonter, qu'il arrête le cadre ou non ; l'erreur de bordure de ce cadre, pour une fin qui le fait échouer. Aucun, si le cadre ne le prévoit pas.
  */
 export const rattrapageDe = (graphe: GrapheDeFlux, noeud: Noeud): Noeud | undefined => {
-  const attendu = noeud.genre === 'escalade' ? 'bordure-escalade' : noeud.genre === 'fin-erreur' ? 'bordure-erreur' : undefined;
+  const attendu = noeud.genre === 'escalade' ? 'bordure-escalade' : noeud.genre === 'fin-escalade' ? 'bordure-escalade-arret' : noeud.genre === 'fin-erreur' ? 'bordure-erreur' : undefined;
   return attendu && noeud.dans !== undefined ? graphe.noeuds.find((n) => n.genre === attendu && n.accroche === noeud.dans) : undefined;
 };
 
@@ -279,6 +327,8 @@ export interface Noeud {
   readonly finDuMessage?: true;
   /** Pour la fin du chemin d'une condition dont on s'occupe sans arrêter le travail : elle n'arrête que ce chemin. */
   readonly finDeCondition?: true;
+  /** Pour la fin de ce qui pouvait arriver à tout moment : le processus est fini avec elle (`arret`), ou continue sans elle (`a-cote`). */
+  readonly finDuMoment?: 'arret' | 'a-cote';
   /** Pour une relance qui se répète : la minuterie à cycle, qui repart à chaque délai tant que le travail dure. */
   readonly cyclique?: true;
   /**
@@ -302,6 +352,8 @@ export interface SousProcessusDeplie {
   readonly dans?: Id;
   /** Toutes ses étapes sont refaites pour chaque élément d'une liste : les trois barres, en bas de son cadre. */
   readonly repetition?: Repetition;
+  /** Il attend un événement, hors de la suite des étapes : son cadre est en pointillés, et son libellé dit l'événement. */
+  readonly aToutMoment?: true;
 }
 
 /** Pour le début ou la fin d'un sous-processus déplié : ce sur quoi son cadre est refait, s'il l'est. */
@@ -383,6 +435,8 @@ export const GENRE_DE_L_ACTIVITE = {
   main: 'activite-manuelle',
   logiciel: 'activite-logicielle',
   regle: 'activite-reglee',
+  envoi: 'activite-envoi',
+  reception: 'activite-reception',
 } as const satisfies Record<Executant, GenreDeNoeud>;
 
 class Constructeur {
@@ -392,7 +446,7 @@ class Constructeur {
   readonly documents: DocumentDuGraphe[] = [];
   readonly annotations: AnnotationDuGraphe[] = [];
   /** Les sous-processus dépliés en cours de construction, du plus extérieur au plus proche. */
-  private readonly cadres: { readonly id: Id; readonly acteur: string }[] = [];
+  private readonly cadres: { readonly id: Id; readonly acteur: string; readonly escaladeFinit: boolean }[] = [];
 
   ajouter(noeud: Noeud, entrees: readonly Sortie[]): Sortie[] {
     const cadre = this.cadres.at(-1);
@@ -407,10 +461,14 @@ class Constructeur {
       this.arcs.push({ id: `arc-${this.arcs.length}`, de: s.de, vers, libelle: s.libelle, origine: s.origine, ...(s.brin === undefined ? {} : { brin: s.brin }), ...parDefautSi(s) });
   }
 
+  private annoter(etape: Etape): void {
+    if (etape.notes?.length) this.annotations.push({ id: `${etape.id}:note`, cible: etape.id, notes: etape.notes.map((n) => ({ id: n.id, texte: n.texte })) });
+  }
+
   suite(etapes: readonly Etape[], depart: Parcours): Parcours {
     let { sorties, acteur } = depart;
     for (const etape of etapes) {
-      if (etape.notes?.length) this.annotations.push({ id: `${etape.id}:note`, cible: etape.id, notes: etape.notes.map((n) => ({ id: n.id, texte: n.texte })) });
+      this.annoter(etape);
       // Dans un sous-processus, tout est chez son acteur : les étapes n'y ont pas de « Qui ? » propre.
       const porteur = this.cadres.at(-1)?.acteur ?? ((etape.type === 'parallele' ? '' : etape.acteur.trim()) || acteur);
       sorties = this.etape(etape, sorties, porteur);
@@ -440,8 +498,10 @@ class Constructeur {
         );
       case 'envoi':
         return this.ajouter({ id: etape.id, genre: 'envoi-message', libelle: etape.libelle, acteur, origine, ...partenaireSi(true, etape.partenaire) }, entrees);
+      case 'jalon':
+        return this.ajouter({ id: etape.id, genre: 'jalon', libelle: etape.libelle, acteur, origine }, entrees);
       case 'escalade':
-        return this.ajouter({ id: etape.id, genre: 'escalade', libelle: etape.libelle, acteur, origine }, entrees);
+        return this.escalade(etape, entrees, acteur);
       case 'decision':
         return this.decision(etape.id, etape.libelle, etape.chemins, entrees, acteur);
       case 'course':
@@ -457,6 +517,13 @@ class Constructeur {
     }
   }
 
+  /** Un problème qui remonte : on continue, ou, si le sous-processus s'arrête alors, le chemin s'achève sur cette étape. */
+  private escalade(etape: Escalade, entrees: readonly Sortie[], acteur: string): readonly Sortie[] {
+    const finit = this.cadres.at(-1)?.escaladeFinit ?? false;
+    const suite = this.ajouter({ id: etape.id, genre: genreDeLEscalade(finit), libelle: etape.libelle, acteur, origine: { sorte: 'etape', etapeId: etape.id } }, entrees);
+    return finit ? [] : suite;
+  }
+
   /**
    * Replié : une seule boîte, comme une activité. Déplié : un cadre, avec dedans un début, le contenu et une fin.
    * La flèche d'avant arrive au début, celle d'après part de la fin : la géométrie les arrête au bord du cadre,
@@ -468,13 +535,13 @@ class Constructeur {
     if (etape.replie) {
       const fait = this.ajouter({ id: etape.id, genre: 'sous-processus', libelle: etape.libelle, acteur, origine, ...repetition }, entrees);
       // Replié, on ne voit pas son contenu ; s'il s'arrête toujours, la boîte n'a pas de sortie, comme le cadre déplié.
-      return this.bordsDuCadre(etape, rendLaMain(etape.chemins[0]?.etapes ?? []) ? fait : [], acteur);
+      return this.bordsDuCadre(etape, rendLaMain(etape) ? fait : [], acteur);
     }
     const contenu = etape.chemins[0];
     const duContenu: Origine = { sorte: 'chemin', cheminId: contenu?.id ?? '', etapeId: etape.id, rang: 0 };
     const entoure = this.cadres.at(-1)?.id;
     this.sousProcessus.push({ id: etape.id, libelle: etape.libelle, acteur, ...(entoure === undefined ? {} : { dans: entoure }), ...repetition });
-    this.cadres.push({ id: etape.id, acteur });
+    this.cadres.push({ id: etape.id, acteur, escaladeFinit: escaladeArrete(etape) });
     // Le début et la fin portent le nom du sous-processus, pour le dire ; le schéma l'écrit une fois, en titre du cadre.
     const debut = this.ajouter({ id: `${etape.id}:debut`, genre: 'debut-du-sous-processus', libelle: etape.libelle, acteur, origine }, entrees);
     const bout = this.suite(contenu?.etapes ?? [], { sorties: debut.map((s) => ({ ...s, origine: duContenu })), acteur });
@@ -484,10 +551,30 @@ class Constructeur {
   }
 
   /**
+   * Ce qui peut arriver à tout moment : un cadre à part, qu'aucune flèche ne relie au reste. Son cercle de début dit ce
+   * qu'on attend, et sa fin, sans nom, n'ouvre sur rien.
+   */
+  moment(moment: ATOutMoment, acteurHerite: string): void {
+    const { nature, partenaire } = moment.evenement;
+    const contenu = moment.chemins[0];
+    const acteur = moment.acteur.trim() || acteurHerite;
+    const origine: Origine = { sorte: 'etape', etapeId: moment.id };
+    const duContenu: Origine = { sorte: 'chemin', cheminId: contenu?.id ?? '', etapeId: moment.id, rang: 0 };
+    this.annoter(moment);
+    this.sousProcessus.push({ id: moment.id, libelle: moment.libelle, acteur, aToutMoment: true });
+    this.cadres.push({ id: moment.id, acteur, escaladeFinit: false });
+    const debut = this.ajouter({ id: `${moment.id}:debut`, genre: genreDuMoment(moment.evenement), libelle: moment.libelle, acteur, origine, ...partenaireSi(nature === 'message', partenaire) }, []);
+    const bout = this.suite(contenu?.etapes ?? [], { sorties: debut.map((s) => ({ ...s, origine: duContenu })), acteur });
+    if (bout.sorties.length)
+      this.ajouter({ id: `${moment.id}:fin`, genre: 'fin', libelle: '', acteur, origine, finDuMoment: moment.evenement.sansInterrompre ? 'a-cote' : 'arret' }, bout.sorties);
+    this.cadres.pop();
+  }
+
+  /**
    * Ce que porte le bord d'un sous-processus, hors du cadre, dans l'ordre inverse du récit. Son échec et son délai
    * d'abord, posés le plus à droite : comme ceux d'une activité, ils l'interrompent, et leur chemin reprend la suite par une
    * jonction exclusive, ou s'arrête sur son issue. Puis la relance et l'escalade : elles n'interrompent rien, et leur chemin
-   * part à côté et s'achève sur sa propre fin. Un message ou une condition fait l'un ou l'autre. Les étapes de ces chemins ont leur propre « Qui ? », souvent celui à qui le
+   * part à côté et s'achève sur sa propre fin. Un message, une condition ou une escalade fait l'un ou l'autre. Les étapes de ces chemins ont leur propre « Qui ? », souvent celui à qui le
    * problème remonte.
    */
   private bordsDuCadre(etape: SousProcessus, sorties: readonly Sortie[], acteur: string): readonly Sortie[] {
@@ -530,7 +617,7 @@ class Constructeur {
     const origine: Origine = { sorte: 'etape', etapeId: etape.id };
     const genre = GENRE_DE_L_ACTIVITE[etape.executant];
     const repetition = etape.repetition ? { repetition: etape.repetition } : {};
-    const fait = this.ajouter({ id: etape.id, genre, libelle: etape.libelle, acteur, origine, ...repetition }, entrees);
+    const fait = this.ajouter({ id: etape.id, genre, libelle: etape.libelle, acteur, origine, ...repetition, ...partenaireSi(estUnEchange(etape), etape.partenaire) }, entrees);
     for (const d of etape.documents ?? []) this.documents.push({ id: d.id, nom: d.nom, sens: d.sens, ...(d.nature ? { nature: d.nature } : {}), activite: etape.id });
     return this.bordsDeLaBoite(etape, fait, acteur);
   }
@@ -596,8 +683,9 @@ class Constructeur {
       const duChemin: Origine = { sorte: 'chemin', cheminId: chemin.id, etapeId: id, rang };
       const bout = this.suite(chemin.etapes, { sorties: [{ de: id, libelle: chemin.reponse, origine: duChemin, ...parDefautSi(chemin) }], acteur });
       if (chemin.fin === null) {
+        // Un chemin qui ne rend pas la main ne va nulle part : il ne compte pas pour se rejoindre.
         ouvertes.push(...bout.sorties);
-        vivants++;
+        if (bout.sorties.length) vivants++;
       } else if (bout.sorties.length) {
         const fin: Noeud = { id: `${chemin.id}:fin`, genre: genreDeLaFin(chemin.fin), libelle: chemin.fin.libelle, acteur: bout.acteur, origine: duChemin };
         this.ajouter(fin, bout.sorties);
@@ -625,8 +713,9 @@ class Constructeur {
       );
       const bout = this.suite(chemin.etapes, { sorties: evenement, acteur });
       if (chemin.fin === null) {
+        // Un chemin qui ne rend pas la main ne va nulle part : il ne compte pas pour se rejoindre.
         ouvertes.push(...bout.sorties);
-        vivants++;
+        if (bout.sorties.length) vivants++;
       } else if (bout.sorties.length)
         this.ajouter({ id: `${chemin.id}:fin`, genre: genreDeLaFin(chemin.fin), libelle: chemin.fin.libelle, acteur: bout.acteur, origine: duChemin }, bout.sorties);
     }
@@ -677,7 +766,7 @@ class Constructeur {
  */
 export const projeterEnGrapheDeFlux = (processus: Processus): GrapheDeFlux => {
   const c = new Constructeur();
-  const premier = premierActeur(processus.etapes);
+  const premier = premierActeur(toutesLesEtapes(processus));
   const debut = c.ajouter(
     {
       id: 'debut',
@@ -702,6 +791,7 @@ export const projeterEnGrapheDeFlux = (processus: Processus): GrapheDeFlux => {
       },
       bout.sorties,
     );
+  for (const moment of processus.aToutMoment ?? []) c.moment(moment, premier);
   return { noeuds: c.noeuds, arcs: c.arcs, sousProcessus: c.sousProcessus, documents: c.documents, annotations: c.annotations };
 };
 
@@ -730,7 +820,7 @@ export const bordsSerres = (graphe: GrapheDeFlux, noeud: Noeud): boolean =>
   noeud.genre === 'sous-processus' && graphe.noeuds.filter((n) => n.accroche === noeud.id).length > 4;
 
 /** Les boîtes marquées au coin (personnage, main, engrenage, petite table) : le texte s'y resserre, à droite de la marque. */
-const BOITES_MARQUEES = new Set<GenreDeNoeud>(['activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee']);
+const BOITES_MARQUEES = new Set<GenreDeNoeud>(['activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'activite-envoi', 'activite-reception']);
 export const estUneBoiteMarquee = (genre: GenreDeNoeud): boolean => BOITES_MARQUEES.has(genre);
 
 /** Combien de signes tiennent sur une ligne d'une boîte, nue ou marquée, et combien de lignes, « + » serré ou non. */

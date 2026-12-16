@@ -14,7 +14,7 @@ export const parcours = [
       await lecture.getByRole('button', { name: 'Tous les symboles', exact: true }).click();
       await p.attendre(350);
       const planche = onglet.getByRole('dialog', { name: 'Tous les symboles de l’atelier' });
-      p.verifier((await planche.locator('[data-rayon]').count()) === 11, 'Onze rayons étaient attendus : six gestes, trois questions, le début et la fin, ce que l’atelier pose.');
+      p.verifier((await planche.locator('[data-rayon]').count()) === 12, 'Douze rayons étaient attendus : six gestes, trois questions, ce qui arrive à tout moment, le début et la fin, ce que l’atelier pose.');
       await p.voir('dans ce schéma', planche.locator('[data-symbole="ouverture-evenements"]'));
       await p.nePasVoir('dans ce schéma', planche.locator('[data-symbole="escalade"]'));
       await p.capture('planche', planche);

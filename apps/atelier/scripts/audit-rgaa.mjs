@@ -114,7 +114,6 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
 
   // Donner un avis : la fenêtre avec sa capture, puis le mail préparé. Le lien du mail est retenu, aucune messagerie ne s'ouvre.
   await onglet.evaluate(() => document.addEventListener('click', (e) => e.target.closest?.('a[href^="mailto:"]') && e.preventDefault(), true));
-  await onglet.locator('header summary', { hasText: /^v\d/ }).click();
   await onglet.getByRole('button', { name: /^(Donner un avis|Give feedback)$/ }).click();
   const avis = onglet.getByRole('dialog');
   await avis.getByRole('textbox').fill(nom('Une flèche traverse une étape', 'An arrow crosses a step'));
@@ -171,6 +170,14 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await onglet.waitForTimeout(300);
   await auditer(onglet, `${theme} · changer une étape en autre chose`);
   await onglet.keyboard.press('Escape');
+  // Ce qui peut arriver à tout moment : son bloc, sous le récit, et son cadre pointillé ; puis on le retire.
+  await onglet.getByRole('button', { name: /^(À tout moment, si… \?|At any time, if…\?)$/ }).click();
+  await onglet.keyboard.type(nom('le client annule', 'the customer cancels'));
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · ce qui peut arriver à tout moment`);
+  await onglet.getByRole('button', { name: /^(Retirer ce qui peut arriver à tout moment|Remove what can happen at any time)$/ }).click();
+  await onglet.waitForTimeout(200);
+  await onglet.locator('li[data-etape] textarea').first().click();
   const conseil = onglet.locator('li[data-etape] [data-conseil]').first();
   await conseil.getByRole('button', { name: /^(Écarter|Dismiss)…/ }).click();
   await onglet.waitForTimeout(300);

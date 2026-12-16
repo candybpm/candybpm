@@ -23,8 +23,9 @@ export const parcours = [
       await champs.nth(0).fill('Gestionnaire de paie');
       await champs.nth(1).fill('Calculer l’effectif de l’établissement');
 
-      // « Pour chaque… ? »
-      await sp.getByRole('button', { name: 'Pour chaque… ?' }).click();
+      // « Plusieurs fois ? »
+      await sp.getByRole('button', { name: 'Plusieurs fois ?' }).click();
+      await sp.getByRole('button', { name: 'pour chaque élément d’une liste' }).click();
       await p.voir('Pour chaque quoi ?', sp);
       await sp.getByRole('textbox', { name: 'Pour chaque quoi ?' }).fill('établissement');
       await p.nePasVoir('Pour chaque quoi ?', sp);

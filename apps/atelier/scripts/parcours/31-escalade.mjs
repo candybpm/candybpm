@@ -96,7 +96,7 @@ export const parcours = [
       await menu(p).waitFor();
       await menu(p).getByRole('button', { name: /^On prévient/ }).click();
       await p.attendre(250);
-      p.verifier(!(await onglet.locator('[data-mot]').count()), 'À la racine, prévenir le responsable d’un problème ne devait pas être proposé.');
+      p.verifier(!(await onglet.locator('[data-mot]').getByText('le responsable, d’un problème', { exact: true }).count()), 'À la racine, prévenir le responsable d’un problème ne devait pas être proposé.');
       await onglet.getByRole('button', { name: 'Annuler' }).first().click();
       await p.attendre(250);
       await recit(p).getByRole('button', { name: '+ Raconter la première étape' }).click();

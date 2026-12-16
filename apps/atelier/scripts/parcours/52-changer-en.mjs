@@ -48,7 +48,7 @@ export const parcours = [
       await p.attendre(200);
       await onglet.keyboard.type('8 jours');
       await ouvrir();
-      await menu.getByRole('button', { name: /^On prévient/ }).click();
+      await menu.getByRole('button', { name: /^On attend/ }).click();
       await p.attendre(300);
       const question = choisie.locator('[data-pertes]');
       await p.voir('un imprévu', question);
@@ -59,14 +59,24 @@ export const parcours = [
       await p.attendre(200);
       p.verifier(await p.symbole(/^Activité\..*« Préparer le contrat »/).count(), 'Renoncer devait tout laisser en place.');
       await ouvrir();
-      await menu.getByRole('button', { name: /^On prévient/ }).click();
+      await menu.getByRole('button', { name: /^On attend/ }).click();
       await question.getByRole('button', { name: 'Changer quand même' }).click();
       await p.attendre(300);
-      p.verifier(await p.symbole(/^Événement intermédiaire de message émis\..*« Préparer le contrat »/).count(), 'Validé, l’étape devait devenir un message envoyé.');
+      p.verifier(await p.symbole(/^Attente d’une échéance\..*« Préparer le contrat »/).count(), 'Validé, l’étape devait devenir une attente.');
       await onglet.getByRole('button', { name: 'Annuler' }).first().click();
       await p.attendre(300);
       p.verifier(await p.symbole(/^Activité\..*« Préparer le contrat »/).count(), '« Annuler » devait rendre l’activité.');
       p.verifier(await p.symbole(/^Minuterie de bordure\./).count(), '« Annuler » devait rendre aussi son délai.');
+
+      // Dite comme un message, elle ne perd rien : elle reste un travail, d'envoi cette fois.
+      await (await etapeDuRecit(onglet, 'Préparer le contrat')).champ.click();
+      await ouvrir();
+      await menu.getByRole('button', { name: /^On prévient/ }).click();
+      await p.attendre(300);
+      p.verifier(await p.symbole(/^Tâche d’envoi\..*« Préparer le contrat »/).count(), 'Avec un document et un délai, l’étape devait devenir un travail d’envoi.');
+      p.verifier(await p.symbole(/^Minuterie de bordure\./).count(), 'Le travail d’envoi devait garder son délai.');
+      await onglet.getByRole('button', { name: 'Annuler' }).first().click();
+      await p.attendre(300);
 
       // Plus grosse que prévu : l'activité entre dans un sous-processus, avec son document et son délai.
       await (await etapeDuRecit(onglet, 'Préparer le contrat')).champ.click();

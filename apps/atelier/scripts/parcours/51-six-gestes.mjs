@@ -45,7 +45,7 @@ export const parcours = [
       await onglet.keyboard.type('Le dossier est-il complet ?');
       p.verifier((await recit.getByRole('textbox', { name: 'Quelle question ?' }).inputValue()) === 'Le dossier est-il complet ?', 'Le mot choisi à la souris, on devait pouvoir écrire aussitôt la question.');
       p.verifier(await mot.getByRole('radio', { name: 'tous, en même temps' }).isDisabled(), 'La question écrite, « tous, en même temps » devait être grisé.');
-      await p.voir('Un mot grisé effacerait ce que vous avez déjà raconté.', mot);
+      await p.voir('Un mot grisé effacerait ce que vous avez déjà raconté.', recit);
       await p.attendre(300);
       await p.capture('les-chemins-se-separent', recit.locator('li[data-etape][data-choisi]'));
 

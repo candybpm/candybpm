@@ -6,7 +6,7 @@
  * dit pourquoi et donne un exemple.
  */
 
-import { aDesBords, cheminsDe, ecartAJour, estLEcartDe, estUneBase, interrompt, memeDocument, parcourir, rejeuAJour, type CibleDeConseil, type Etape, type Imprevu, type Processus, type SousProcessus } from '@atelier/domaine';
+import { acteurs, aDesBords, cheminsDe, ecartAJour, estLEcartDe, estUnEchange, estUneBase, interrompt, memeDocument, parcourir, rejeuAJour, toutesLesEtapes, type ATOutMoment, type CibleDeConseil, type Etape, type Imprevu, type Processus, type SousProcessus } from '@atelier/domaine';
 import { estUnDebut, texteDansLaBoite, type GrapheDeFlux } from './graphe-de-flux';
 import type { Langue } from './lecture';
 
@@ -85,6 +85,8 @@ export type Regle =
   | 'arret-sans-effet'
   /** Une activité, ou un sous-processus, refait pour chaque élément d'une liste, sans dire lesquels. */
   | 'repetition-sans-objet'
+  /** Un travail qui recommence sans dire tant que quoi : on ne sait pas quand s'arrêter. */
+  | 'repetition-sans-condition'
   /** Un document sans nom : on ne sait pas quelle pièce le travail lit ou laisse. */
   | 'document-sans-nom'
   /** Une base sans nom : on ne sait pas où chercher, ni où écrire. */
@@ -100,6 +102,14 @@ export type Regle =
   | 'sous-processus-sans-nom'
   | 'sous-processus-vide'
   | 'sous-processus-d-une-etape'
+  /** Ce qui peut arriver à tout moment, sans dire quoi : on ne sait pas ce qu'on guette. */
+  | 'moment-sans-objet'
+  /** Un événement qui peut arriver à tout moment, sans rien prévoir : il arrête tout, ou ne change rien, sans que personne n'agisse. */
+  | 'moment-sans-geste'
+  /** Une étape clé sans nom : le lecteur ne sait pas ce qui est acquis. */
+  | 'jalon-sans-nom'
+  /** Une étape clé dite comme un travail (« Valider la commande ») : un jalon nomme ce qui est acquis, personne n'y travaille. */
+  | 'jalon-ou-travail'
   /** On fait remonter un problème sans dire lequel : qui le reçoit ne sait pas quoi trancher. */
   | 'escalade-sans-objet'
   /** On fait remonter un problème, mais le sous-processus ne prévoit rien pour le rattraper : personne ne le traite. */
@@ -243,6 +253,7 @@ const FR: Messages = {
   'note-vide': () => ({ titre: 'Que dit cette note ?', pourquoi: 'Une note vide dessine un crochet qui ne dit rien : le lecteur cherche ce qui manque.', exemple: '« Au-delà de 5 000 €, double signature », « Délai légal : 30 jours ».' }),
   'note-qui-decide': () => ({ titre: 'Une décision cachée dans la note ?', pourquoi: 'Cette note dit « si… » : si le chemin change selon le cas, une décision le montrerait sur le schéma, et le pas à pas le suivrait. Si elle rappelle seulement une règle, gardez-la.', exemple: '« Si le montant dépasse 5 000 € » devient la question « Le montant dépasse-t-il 5 000 € ? », avec ses réponses.' }),
   'repetition-sans-objet': () => ({ titre: 'Pour chaque quoi ?', pourquoi: 'Un travail refait sans dire sur quoi il porte ne dit pas combien de fois le faire, ni quand il est fini.', exemple: '« ligne de la commande », « candidat retenu », « pièce du dossier ».' }),
+  'repetition-sans-condition': () => ({ titre: 'Tant que quoi ?', pourquoi: 'Un travail qui recommence sans dire jusqu’à quand ne s’arrête jamais, ou s’arrête quand chacun le décide.', exemple: '« le client n’a pas validé », « il manque une pièce ».' }),
   'imprevu-sans-objet': (x) =>
     x === 'condition'
       ? { titre: 'Quelle condition surveille-t-on ?', pourquoi: 'Une feuille lignée sans nom ne dit pas quoi surveiller pendant le travail, ni quand changer de chemin.', exemple: '« Le stock passe sous 10 », « Le budget est dépassé ».' }
@@ -275,6 +286,10 @@ const FR: Messages = {
             ? { titre: 'Est-ce le temps qui passe ?', pourquoi: 'Cette condition parle de temps. L’horloge le dirait d’un coup d’œil ; la feuille lignée annonce autre chose à surveiller, comme un stock ou un seuil.', exemple: 'Sous « Et si… ? », choisissez « le temps passe », puis retirez cette condition.' }
             : x === 'reponse-au-bord'
               ? { titre: 'Quelqu’un vous préviendra-t-il ?', pourquoi: 'Cette condition parle d’un message. Si quelqu’un vous l’envoie, l’enveloppe le dit, et le schéma peut montrer de qui il vient. Une condition, personne ne l’annonce : on la surveille.', exemple: 'Sous « Et si… ? », choisissez « un message arrive », puis retirez cette condition.' }
+            : x === 'date-a-tout-moment'
+              ? { titre: 'Est-ce le temps qui passe ?', pourquoi: 'Cette condition parle de temps. L’horloge le dirait d’un coup d’œil ; la feuille lignée annonce autre chose à surveiller, comme un stock ou un seuil.', exemple: 'Sous « À tout moment, si… », choisissez « une date, un délai ».' }
+            : x === 'reponse-a-tout-moment'
+              ? { titre: 'Quelqu’un vous préviendra-t-il ?', pourquoi: 'Cette condition parle d’un message. Si quelqu’un vous l’envoie, l’enveloppe le dit, et le schéma peut montrer de qui il vient. Une condition, personne ne l’annonce : on la surveille.', exemple: 'Sous « À tout moment, si… », choisissez « un message arrive ».' }
           : { titre: 'Quelqu’un vous préviendra-t-il ?', pourquoi: 'Cette condition parle d’une réponse. Si quelqu’un vous la donne, l’enveloppe le dit, et le schéma peut montrer de qui elle vient. Une condition, personne ne l’annonce : on la surveille.', exemple: 'Sous « On attend quoi ? », choisissez « une réponse ».' },
   'main-ou-ecran': () => ({ titre: 'Vraiment sans logiciel ?', pourquoi: 'La main dit qu’aucun logiciel n’intervient. Ce travail semble se faire à l’écran, même si quelqu’un tape au clavier.', exemple: 'Sous « Qui le fait ? », choisissez « une personne, à l’écran ».' }),
   'regle-a-situer': () => ({ titre: 'Où cette règle est-elle écrite ?', pourquoi: 'La petite table annonce une règle que tout le monde applique de la même façon. Si personne ne sait où la lire, chacun appliquera la sienne.', exemple: 'Sous « Avec quoi ? », joignez le document qui la porte, « Barème des remises », ou écrivez-la dans une précision.' }),
@@ -284,6 +299,10 @@ const FR: Messages = {
   'sous-processus-sans-nom': () => ({ titre: 'Nommez le sous-processus', pourquoi: 'Son nom est tout ce qu’on lit de lui quand il est replié : il dit ce que ses étapes accomplissent ensemble.', exemple: '« Préparer l’arrivée »' }),
   'sous-processus-vide': () => ({ titre: 'Racontez ce que contient le sous-processus', pourquoi: 'Un cadre vide ne regroupe rien : le lecteur ne sait pas ce qui s’y passe.', exemple: '« Commander le poste », puis « Créer les comptes »' }),
   'sous-processus-d-une-etape': () => ({ titre: 'Une seule étape dans le sous-processus', pourquoi: 'Regrouper sert à alléger un schéma chargé : une étape seule se lit aussi bien sans cadre autour.', exemple: 'Gardez-la comme une simple étape, ou ajoutez celles qui vont avec elle.' }),
+  'moment-sans-objet': () => ({ titre: 'Qu’est-ce qui peut arriver à tout moment ?', pourquoi: 'Ce cadre s’ouvre quand un événement arrive : sans le nommer, on ne sait pas ce qu’il faut guetter.', exemple: '« Le client annule sa commande », « 60 jours depuis la demande ».' }),
+  'moment-sans-geste': (x) => ({ titre: 'Que fait-on si cela arrive ?', pourquoi: x === 'arret' ? 'L’événement arrête tout, et rien n’est prévu ensuite : ce qui était commencé reste en plan.' : 'L’événement arrive, le processus continue, et rien n’est prévu : personne ne fait rien.', exemple: '« Annuler les réservations », « Prévenir le client ».' }),
+  'jalon-sans-nom': () => ({ titre: 'Quelle étape clé est franchie ?', pourquoi: 'Ce cercle ne dit que ce qui est acquis : sans nom, il n’apprend rien au lecteur.', exemple: '« Commande validée », « Dossier complet ».' }),
+  'jalon-ou-travail': (x) => ({ titre: 'Une étape clé, ou un travail ?', pourquoi: `« ${x} » dit un travail. Ici, personne ne travaille : une étape clé nomme ce qui est acquis.`, exemple: 'Nommez ce qui est acquis, « Commande validée » ; ou, si quelqu’un le fait, changez l’étape en « On fait quelque chose ».' }),
   'escalade-sans-objet': () => ({ titre: 'Quel problème fait-on remonter ?', pourquoi: 'Celui qui reçoit l’escalade doit savoir ce qu’on lui demande de trancher.', exemple: '« Le montant dépasse ma délégation », « Le fournisseur conteste la pénalité ».' }),
   'escalade-non-rattrapee': () => ({ titre: 'Qui traite le problème qui remonte ?', pourquoi: 'Le problème remonte, mais le sous-processus ne prévoit rien pour le rattraper : en BPMN, personne ne le traite.', exemple: 'Sous le sous-processus, choisissez « Et si un problème remonte ? », puis dites qui tranche.' }),
   'escalade-sans-geste': () => ({ titre: 'Que fait-on quand un problème remonte ?', pourquoi: 'Le bord du sous-processus rattrape le problème, mais rien n’est prévu : personne n’agit.', exemple: '« Directeur financier : valider le dépassement ».' }),
@@ -332,6 +351,7 @@ const EN: Messages = {
   'note-vide': () => ({ titre: 'What does this note say?', pourquoi: 'An empty note draws a bracket that says nothing: readers look for what is missing.', exemple: '“Above €5,000, two signatures”, “Legal deadline: 30 days”.' }),
   'note-qui-decide': () => ({ titre: 'A decision hidden in the note?', pourquoi: 'This note says “if…”: if the path changes depending on the case, a decision would show it on the diagram, and the walkthrough would follow it. If it only recalls a rule, keep it.', exemple: '“If the amount exceeds €5,000” becomes the question “Does the amount exceed €5,000?”, with its answers.' }),
   'repetition-sans-objet': () => ({ titre: 'For each what?', pourquoi: 'Work redone without saying what it is about does not say how many times to do it, nor when it is done.', exemple: '“order line”, “shortlisted candidate”, “document in the file”.' }),
+  'repetition-sans-condition': () => ({ titre: 'As long as what?', pourquoi: 'Work that starts again without saying until when never stops, or stops when each person decides.', exemple: '“the customer has not approved”, “a document is missing”.' }),
   'imprevu-sans-objet': (x) =>
     x === 'condition'
       ? { titre: 'Which condition is watched for?', pourquoi: 'An unnamed lined sheet does not say what to watch for during the work, nor when to change path.', exemple: '“Stock drops below 10”, “The budget is exceeded”.' }
@@ -364,6 +384,10 @@ const EN: Messages = {
             ? { titre: 'Is it time passing?', pourquoi: 'This condition speaks of time. A clock would say so at a glance; the lined sheet announces something else to watch, such as a stock or a threshold.', exemple: 'Under “What if…?”, choose “time passes”, then remove this condition.' }
             : x === 'reponse-au-bord'
               ? { titre: 'Will someone let you know?', pourquoi: 'This condition speaks of a message. If someone sends it to you, the envelope says so, and the diagram can show who it comes from. Nobody announces a condition: you watch for it.', exemple: 'Under “What if…?”, choose “a message arrives”, then remove this condition.' }
+            : x === 'date-a-tout-moment'
+              ? { titre: 'Is it time passing?', pourquoi: 'This condition speaks of time. A clock would say so at a glance; the lined sheet announces something else to watch, such as a stock or a threshold.', exemple: 'Under “At any time, if…”, choose “a date, a delay”.' }
+            : x === 'reponse-a-tout-moment'
+              ? { titre: 'Will someone let you know?', pourquoi: 'This condition speaks of a message. If someone sends it to you, the envelope says so, and the diagram can show who it comes from. Nobody announces a condition: you watch for it.', exemple: 'Under “At any time, if…”, choose “a message arrives”.' }
           : { titre: 'Will someone let you know?', pourquoi: 'This condition speaks of an answer. If someone gives it to you, the envelope says so, and the diagram can show who it comes from. Nobody announces a condition: you watch for it.', exemple: 'Under “What do we wait for?”, choose “an answer”.' },
   'main-ou-ecran': () => ({ titre: 'Really without software?', pourquoi: 'The hand says no software is involved. This work seems to happen on screen, even if someone types it in.', exemple: 'Under “Who does it?”, choose “a person, on screen”.' }),
   'regle-a-situer': () => ({ titre: 'Where is this rule written?', pourquoi: 'The small table announces a rule everyone applies the same way. If nobody knows where to read it, each person will apply their own.', exemple: 'Under “With what?”, attach the document that holds it, “Discount scale”, or write it in a note.' }),
@@ -373,6 +397,10 @@ const EN: Messages = {
   'sous-processus-sans-nom': () => ({ titre: 'Name the sub-process', pourquoi: 'Its name is all one reads of it when it is collapsed: it says what its steps achieve together.', exemple: '“Prepare the arrival”' }),
   'sous-processus-vide': () => ({ titre: 'Tell what the sub-process holds', pourquoi: 'An empty frame groups nothing: the reader cannot tell what happens in it.', exemple: '“Order the laptop”, then “Create the accounts”' }),
   'sous-processus-d-une-etape': () => ({ titre: 'A single step in the sub-process', pourquoi: 'Grouping is meant to lighten a busy diagram: a lone step reads just as well without a frame around it.', exemple: 'Keep it as a plain step, or add the ones that go with it.' }),
+  'moment-sans-objet': () => ({ titre: 'What can happen at any time?', pourquoi: 'This frame opens when an event occurs: without naming it, nobody knows what to watch for.', exemple: '“The customer cancels the order”, “60 days since the request”.' }),
+  'moment-sans-geste': (x) => ({ titre: 'What is done if this happens?', pourquoi: x === 'arret' ? 'The event stops everything, and nothing is planned next: what was started is left as it is.' : 'The event occurs, the process goes on, and nothing is planned: nobody does anything.', exemple: '“Cancel the bookings”, “Tell the customer”.' }),
+  'jalon-sans-nom': () => ({ titre: 'Which milestone is reached?', pourquoi: 'This circle only names the state reached: without a name, it tells the reader nothing.', exemple: '“Order approved”, “File complete”.' }),
+  'jalon-ou-travail': (x) => ({ titre: 'A state reached, or work?', pourquoi: `“${x}” describes work. Nobody works here: a milestone names what has been achieved.`, exemple: 'Name the state reached, “Order approved”; or, if someone does it, change the step to “We do something”.' }),
   'escalade-sans-objet': () => ({ titre: 'What issue is escalated?', pourquoi: 'Whoever receives the escalation must know what they are asked to settle.', exemple: '“The amount exceeds my authority”, “The supplier disputes the penalty”.' }),
   'escalade-non-rattrapee': () => ({ titre: 'Who handles the escalated issue?', pourquoi: 'The issue is escalated, but the sub-process does not catch it: in BPMN, nobody handles it.', exemple: 'Under the sub-process, choose “What if an issue is escalated?”, then say who decides.' }),
   'escalade-sans-geste': () => ({ titre: 'What is done when an issue is escalated?', pourquoi: 'The border of the sub-process catches the issue, but nothing is planned: nobody acts.', exemple: '“Finance director: approve the overrun”.' }),
@@ -442,7 +470,8 @@ const arretsSansEffet = (processus: Processus): { readonly etapes: readonly stri
     }
     return lance;
   };
-  const tourne = suite(processus.etapes, false);
+  // Ce qu'on traite à côté, si un événement arrive à tout moment, peut tourner n'importe quand.
+  const tourne = suite(processus.etapes, (processus.aToutMoment ?? []).some((m) => m.evenement.sansInterrompre && m.chemins.some((c) => c.etapes.length > 0)));
   return { etapes: [...new Set(etapes)], resultat: processus.natureDuResultat === 'arret' && !tourne };
 };
 
@@ -544,7 +573,8 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
     let connu = acteurConnu;
     for (const [rang, e] of etapes.entries()) {
       conseillerLesAttentes(etapes[rang - 1], e);
-      if (e.type !== 'parallele') {
+      // Personne ne travaille à une étape clé : on ne demande pas qui la fait.
+      if (e.type !== 'parallele' && e.type !== 'jalon') {
         // Un seul rappel : les étapes suivantes héritent de l'acteur dans le schéma.
         if (!e.acteur.trim() && !connu) conseiller('etape-sans-acteur', etape(e.id));
         connu = true;
@@ -552,9 +582,10 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
       switch (e.type) {
         case 'activite':
           intitule(e.id, e.libelle);
+          if (estUnEchange(e) && !e.partenaire?.trim()) conseiller('message-sans-partenaire', etape(e.id), e.executant === 'envoi' ? 'emis' : 'recu', 'repere');
           if (e.executant === 'main' && g.aLEcran.test(e.libelle)) conseiller('main-ou-ecran', etape(e.id), '', 'repere');
           if (e.executant === 'regle' && e.libelle.trim() && !e.notes?.length && !e.documents?.some((d) => d.sens === 'lu')) conseiller('regle-a-situer', etape(e.id), '', 'repere');
-          if (e.repetition && !e.repetition.quoi.trim()) conseiller('repetition-sans-objet', etape(e.id));
+          if (e.repetition && !e.repetition.quoi.trim()) conseiller(e.repetition.mode === 'tant-que' ? 'repetition-sans-condition' : 'repetition-sans-objet', etape(e.id));
           if (e.documents?.some((d) => !estUneBase(d) && !d.nom.trim())) conseiller('document-sans-nom', etape(e.id));
           if (e.documents?.some((d) => estUneBase(d) && !d.nom.trim())) conseiller('base-sans-nom', etape(e.id));
           for (const i of e.imprevus ?? []) {
@@ -573,6 +604,10 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
           }
           if (e.nature === 'message' && !e.partenaire) conseiller('message-sans-partenaire', etape(e.id), 'recu', 'repere');
           break;
+        case 'jalon':
+          if (!e.libelle.trim()) conseiller('jalon-sans-nom', etape(e.id));
+          else if (g.infinitif?.(premierMot(e.libelle))) conseiller('jalon-ou-travail', etape(e.id), e.libelle.trim(), 'repere');
+          break;
         case 'escalade':
           if (!e.libelle.trim()) conseiller('escalade-sans-objet', etape(e.id));
           if (sousProcessus && !(sousProcessus.imprevus ?? []).some((i) => i.nature === 'escalade')) conseiller('escalade-non-rattrapee', etape(e.id));
@@ -583,7 +618,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
           break;
         case 'appel':
           if (e.processusId === null) conseiller('appel-non-choisi', etape(e.id));
-          if (e.repetition && !e.repetition.quoi.trim()) conseiller('repetition-sans-objet', etape(e.id));
+          if (e.repetition && !e.repetition.quoi.trim()) conseiller(e.repetition.mode === 'tant-que' ? 'repetition-sans-condition' : 'repetition-sans-objet', etape(e.id));
           for (const i of e.imprevus ?? []) {
             if (!i.libelle.trim()) conseiller('imprevu-sans-objet', etape(e.id), i.nature);
             conseillerLaRelance(e.id, i);
@@ -628,7 +663,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
           if (!e.libelle.trim()) conseiller('sous-processus-sans-nom', etape(e.id));
           // Déplié, son nom s'écrit sur le cadre, où il a la place ; replié, dans une boîte comme les autres.
           if (e.replie) conseillerLaCoupe(e.id, e.libelle);
-          if (e.repetition && !e.repetition.quoi.trim()) conseiller('repetition-sans-objet', etape(e.id));
+          if (e.repetition && !e.repetition.quoi.trim()) conseiller(e.repetition.mode === 'tant-que' ? 'repetition-sans-condition' : 'repetition-sans-objet', etape(e.id));
           if (!contenu.length) conseiller('sous-processus-vide', etape(e.id));
           else if (contenu.length === 1 && cheminsDe(contenu[0] as Etape).length === 0) conseiller('sous-processus-d-une-etape', etape(e.id), '', 'repere');
           for (const i of e.imprevus ?? []) {
@@ -660,13 +695,28 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
   };
   visiter(processus.etapes, false);
 
+  /** Ce qui peut arriver à tout moment : quoi, ce qu'on fait alors, et si un autre mot le dirait mieux. */
+  const conseillerLeMoment = (m: ATOutMoment): void => {
+    const { nature, sansInterrompre, partenaire } = m.evenement;
+    const contenu = m.chemins[0]?.etapes ?? [];
+    if (!m.libelle.trim()) conseiller('moment-sans-objet', etape(m.id));
+    if (!contenu.length) conseiller('moment-sans-geste', etape(m.id), sansInterrompre ? 'a-cote' : 'arret');
+    if (nature === 'message' && !partenaire) conseiller('message-sans-partenaire', etape(m.id), 'recu', 'repere');
+    if (nature === 'condition') {
+      if (g.duree.test(m.libelle) || g.calendrier.test(m.libelle)) conseiller('condition-autrement-dite', etape(m.id), 'date-a-tout-moment', 'repere');
+      else if (g.annonce.test(m.libelle)) conseiller('condition-autrement-dite', etape(m.id), 'reponse-a-tout-moment', 'repere');
+    }
+    visiter(contenu, Boolean(m.acteur.trim()) || acteurs(processus).length > 0);
+  };
+  for (const m of processus.aToutMoment ?? []) conseillerLeMoment(m);
+
   // Une fin qui arrête tout n'a d'effet que si autre chose peut encore tourner quand on y arrive.
   const finsSansEffet = arretsSansEffet(processus);
   for (const id of finsSansEffet.etapes) conseiller('arret-sans-effet', etape(id), '', 'repere');
   if (finsSansEffet.resultat) conseiller('arret-sans-effet', cadre('resultat'), '', 'repere');
 
   // Les notes, sur toute étape : vides, ou qui décrivent un choix en toutes lettres.
-  parcourir(processus.etapes, (e) => {
+  parcourir(toutesLesEtapes(processus), (e) => {
     const notes = e.notes ?? [];
     if (notes.some((n) => !n.texte.trim())) conseiller('note-vide', etape(e.id));
     if (notes.some((n) => g.condition.test(n.texte))) conseiller('note-qui-decide', etape(e.id), '', 'repere');
@@ -674,7 +724,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
 
   // Une base se met à jour autant de fois qu'il le faut ; un même document produit deux fois étonne : le conseil porte sur la seconde activité, celle qui le refait.
   const produits: string[] = [];
-  parcourir(processus.etapes, (e) => {
+  parcourir(toutesLesEtapes(processus), (e) => {
     if (e.type !== 'activite') return;
     for (const d of e.documents ?? []) {
       if (estUneBase(d) || d.sens !== 'produit' || !d.nom.trim()) continue;
@@ -685,7 +735,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
 
   // Passages de relais : une flèche qui arrive sur un travail porté par un autre acteur que celui d'où elle part.
   const noeuds = new Map(graphe.noeuds.map((n) => [n.id, n]));
-  const travail = new Set(['activite', 'activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'appel', 'attente-echeance', 'attente-message', 'attente-condition']);
+  const travail = new Set(['activite', 'activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'activite-envoi', 'activite-reception', 'appel', 'attente-echeance', 'attente-message', 'attente-condition']);
   const relais = graphe.arcs.filter((a) => {
     const [de, vers] = [noeuds.get(a.de), noeuds.get(a.vers)];
     return de && vers && !estUnDebut(de.genre) && travail.has(vers.genre) && de.acteur.trim() && vers.acteur.trim() && de.acteur !== vers.acteur;
@@ -694,7 +744,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
 
   // Justesse (S15) : un cas réel rejoué sur le récit actuel, et ce qu'il a montré.
   let nombre = 0;
-  parcourir(processus.etapes, () => nombre++);
+  parcourir(toutesLesEtapes(processus), () => nombre++);
   const aJour = processus.rejeux.filter((r) => rejeuAJour(processus, r));
   const dernier = processus.rejeux.at(-1);
   if (!processus.rejeux.length) {

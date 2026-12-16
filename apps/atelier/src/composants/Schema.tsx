@@ -1,4 +1,4 @@
-import { bordsSerres, couper, estUneBoiteMarquee, ligneDuLibelle, placeDuLibelleDuBord, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point } from '@atelier/projections';
+import { bordsSerres, couper, estUneBoiteMarquee, estUnMoment, ligneDuLibelle, ouvreUnCadre, placeDuLibelleDuBord, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point } from '@atelier/projections';
 import { Fragment } from 'react';
 import { useTextes } from '../textes/langue';
 import { Barres, Crochet, Cylindre, Feuille, Symbole } from './Symbole';
@@ -229,7 +229,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
       {disposition.cadres.map((cadre) => {
         const sp = graphe.sousProcessus.find((s) => s.id === cadre.id);
         const nom = sp?.libelle.trim() ?? '';
-        const debut = graphe.noeuds.find((n) => n.genre === 'debut-du-sous-processus' && n.dans === cadre.id);
+        const debut = graphe.noeuds.find((n) => ouvreUnCadre(n.genre) && n.dans === cadre.id);
         if (!debut) return null;
         const estChoisi = choisi === debut.id;
         return (
@@ -252,10 +252,12 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
               fill="var(--feuille, #fff)"
               fillOpacity={0.7}
               stroke={estChoisi ? 'var(--accent, #000)' : 'var(--encre-douce, #000)'}
-              strokeWidth={estChoisi ? 2 : 1.2}
+              strokeWidth={estChoisi ? 2 : sp?.aToutMoment ? 1.6 : 1.2}
+              // Les pointillés de la notation : ce cadre n'est dans aucune suite, il s'ouvre quand son événement arrive.
+              {...(sp?.aToutMoment ? { strokeDasharray: '0.1 4', strokeLinecap: 'round' as const } : {})}
             />
             <text x={cadre.x + 12} y={cadre.y + 17} fontSize={11.5} fontWeight={600} fill="var(--encre, #000)">
-              {couper(nom || t.schema.aDecrire, Math.max(8, Math.floor((cadre.largeur - 24) / 6.5)), 1)[0]}
+              {couper(sp?.aToutMoment ? t.schema.aToutMoment(nom || t.schema.aDecrire) : nom || t.schema.aDecrire, Math.max(8, Math.floor((cadre.largeur - 24) / 6.5)), 1)[0]}
             </text>
             {sp?.repetition && cadre.barres && (
               <Barres mode={sp.repetition.mode} x={cadre.barres[0]} y={cadre.barres[1]} c={5} trait={estChoisi ? 'var(--accent, #000)' : 'var(--sym-trait, #000)'} />
@@ -363,7 +365,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         const marque = estUneBoiteMarquee(noeud.genre);
         const dansLaBoite = noeud.genre === 'activite' || marque || noeud.genre === 'appel' || noeud.genre === 'sous-processus';
         // Le début et la fin d'un sous-processus déplié sont muets : son nom est écrit sur le cadre.
-        const muet = noeud.genre === 'debut-du-sous-processus' || noeud.genre === 'fin-du-sous-processus';
+        const muet = ouvreUnCadre(noeud.genre) || noeud.genre === 'fin-du-sous-processus';
         // La question d'une décision se pose du côté où aucun chemin ne part.
         const versLeHaut = disposition.arcs.some((t) => arcs.get(t.id)?.de === noeud.id && (t.points[1]?.[1] ?? place.y) < place.y);
         const question = noeud.genre === 'aiguillage' || noeud.genre === 'ouverture-inclusive' || noeud.genre === 'controle-reprise';
@@ -378,9 +380,9 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         const aGauche = surLeBord?.aGauche ?? false;
         // Une enveloppe reliée à un partenaire écrit son nom à droite : le flux de message descend sous elle.
         const relie = noeud.partenaire !== undefined && disposition.flux.some((f) => f.noeud === noeud.id);
-        const cadre = noeud.genre === 'debut-du-sous-processus' ? disposition.cadres.find((c) => c.id === noeud.dans) : undefined;
+        const cadre = ouvreUnCadre(noeud.genre) ? disposition.cadres.find((c) => c.id === noeud.dans) : undefined;
         const nomDuCadre = cadre ? graphe.sousProcessus.find((sp) => sp.id === cadre.id)?.libelle.trim() || t.schema.aDecrire : '';
-        const lignes = muet ? [] : dansLaBoite ? texteDansLaBoite(graphe, noeud, texte).lignes : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : couper(texte, question ? 24 : 20, 2);
+        const lignes = muet ? [] : dansLaBoite ? texteDansLaBoite(graphe, noeud, texte).lignes : surLeBord && noeud.libelle.trim() ? surLeBord.lignes : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : couper(texte, question ? 24 : 20, 2);
         const lAppui = {
           role: 'button',
           tabIndex: 0,
@@ -426,7 +428,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
             data-noeud={noeud.id}
             transform={`translate(${place.x} ${place.y})`}
             {...lAppui}
-            aria-label={cadre ? t.schema.debutDuCadre(nomDuCadre) : `${lecture.symbole}. ${lecture.ici}`}
+            aria-label={cadre ? (estUnMoment(noeud.genre) ? t.schema.debutDuMoment : t.schema.debutDuCadre)(nomDuCadre) : `${lecture.symbole}. ${lecture.ici}`}
             className="cursor-pointer outline-none [&:focus-visible>.halo]:opacity-100 [&:focus-visible>.halo]:transition-none [&:focus-visible>.halo]:[stroke-width:2.5] [&:hover>.halo]:opacity-60"
             onFocus={(e) => {
               // Chromium ne fait défiler qu'à moitié un groupe SVG qui prend le focus : on ramène tout le symbole,

@@ -15,9 +15,9 @@
  * Pur calcul : ni horloge, ni hasard, ni navigateur.
  */
 
-import { appels, estUneBase, memeDocument, trouverEtape, type Atelier, type Id, type Processus, type Repetition } from '@atelier/domaine';
+import { appels, estUneBase, memeDocument, toutesLesEtapes, trouverEtape, type Atelier, type Id, type Processus, type Repetition } from '@atelier/domaine';
 import { disposer, placeDuLibelleDuBord, MESURES, type Disposition } from './geometrie';
-import { estUnBordACote, projeterEnGrapheDeFlux, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
+import { estUnBordACote, estUnMomentACote, ouvreUnCadre, pourChaqueMoment, projeterEnGrapheDeFlux, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
 import type { Langue } from './lecture';
 
 const MOTS: Record<
@@ -58,17 +58,21 @@ const ELEMENT: Record<GenreDeNoeud, string> = {
   'fin-message': 'endEvent',
   'fin-arret': 'endEvent',
   'fin-erreur': 'endEvent',
+  'fin-escalade': 'endEvent',
   activite: 'task',
   'activite-ecran': 'userTask',
   'activite-manuelle': 'manualTask',
   'activite-logicielle': 'serviceTask',
   'activite-reglee': 'businessRuleTask',
+  'activite-envoi': 'sendTask',
+  'activite-reception': 'receiveTask',
   appel: 'callActivity',
   'attente-echeance': 'intermediateCatchEvent',
   'attente-message': 'intermediateCatchEvent',
   'attente-condition': 'intermediateCatchEvent',
   'envoi-message': 'intermediateThrowEvent',
   escalade: 'intermediateThrowEvent',
+  jalon: 'intermediateThrowEvent',
   aiguillage: 'exclusiveGateway',
   'jonction-aiguillage': 'exclusiveGateway',
   'ouverture-parallele': 'parallelGateway',
@@ -82,6 +86,7 @@ const ELEMENT: Record<GenreDeNoeud, string> = {
   'bordure-erreur': 'boundaryEvent',
   'bordure-relance': 'boundaryEvent',
   'bordure-escalade': 'boundaryEvent',
+  'bordure-escalade-arret': 'boundaryEvent',
   'bordure-message': 'boundaryEvent',
   'bordure-message-a-cote': 'boundaryEvent',
   'bordure-condition': 'boundaryEvent',
@@ -89,6 +94,7 @@ const ELEMENT: Record<GenreDeNoeud, string> = {
   'sous-processus': 'subProcess',
   'debut-du-sous-processus': 'startEvent',
   'fin-du-sous-processus': 'endEvent',
+  ...pourChaqueMoment(() => 'startEvent'),
 };
 
 const OUVERTURES: ReadonlySet<GenreDeNoeud> = new Set(['aiguillage', 'ouverture-parallele', 'ouverture-inclusive', 'ouverture-evenements', 'controle-reprise']);
@@ -192,7 +198,7 @@ const fluxBpmn = (graphe: GrapheDeFlux): FluxBpmn[] => {
 
 /** Le contenu d'un sous-processus replié, raconté comme un processus à part : un début, ses étapes, une fin. */
 const contenuReplie = (processus: Processus, etapeId: Id): Processus | null => {
-  const etape = trouverEtape(processus.etapes, etapeId);
+  const etape = trouverEtape(toutesLesEtapes(processus), etapeId);
   if (etape?.type !== 'sous-processus') return null;
   return { id: etape.id, nom: etape.libelle, service: '', declencheur: '', resultat: '', beneficiaire: '', etapes: etape.chemins[0]?.etapes ?? [], rejeux: [] };
 };
@@ -234,7 +240,7 @@ const creerNommer = (): Nommer => {
 const cleDeLaFleche = (graphe: GrapheDeFlux, arc: GrapheDeFlux['arcs'][number]): string => {
   const source = graphe.noeuds.find((n) => n.id === arc.de);
   if (source?.genre === 'fin-du-sous-processus') return `${source.dans}:suite`;
-  return arc.origine?.sorte === 'chemin' && source?.genre !== 'debut-du-sous-processus' ? `${arc.origine.cheminId}:chemin` : `${arc.de}:suite`;
+  return arc.origine?.sorte === 'chemin' && !(source && ouvreUnCadre(source.genre)) ? `${arc.origine.cheminId}:chemin` : `${arc.de}:suite`;
 };
 
 /**
@@ -336,9 +342,19 @@ const fleches = (p: Plan, id: string): string =>
       .map(({ f }) => `\n      <bpmn:outgoing>${p.ids.get(f.id)}</bpmn:outgoing>`),
   ].join('');
 
-/** Ce sur quoi porte la répétition, dans la documentation, et la boucle multi-instance qui la dit aux outils. */
-const multiInstance = (id: string, r: Repetition | undefined, langue: Langue): { pourChaque: string; boucle: string } =>
-  r
+/**
+ * Ce sur quoi porte la répétition, dans la documentation, et la boucle multi-instance qui la dit aux outils.
+ * « Tant que » est une boucle standard : la norme y prévoit une place pour la condition, dite en clair comme le récit la dit.
+ */
+const boucleDe = (id: string, r: Repetition | undefined, langue: Langue): { pourChaque: string; boucle: string } =>
+  r?.mode === 'tant-que'
+    ? {
+        pourChaque: '',
+        boucle: r.quoi.trim()
+          ? `\n      <bpmn:standardLoopCharacteristics id="${id}_Boucle">\n        <bpmn:loopCondition>${echapperXml(r.quoi.trim())}</bpmn:loopCondition>\n      </bpmn:standardLoopCharacteristics>`
+          : `\n      <bpmn:standardLoopCharacteristics id="${id}_Boucle" />`,
+      }
+    : r
     ? {
         pourChaque: `\n      <bpmn:documentation>${echapperXml(MOTS[langue].pourChaque(r.quoi.trim() || MOTS[langue].aPreciser))}</bpmn:documentation>`,
         boucle: `\n      <bpmn:multiInstanceLoopCharacteristics id="${id}_Boucle" isSequential="${r.mode === 'a-la-suite'}" />`,
@@ -369,6 +385,10 @@ const elementDuNoeud = (
   // Le flux par défaut se dit sur la passerelle, qui nomme sa flèche : c'est à elle de savoir où aller quand rien ne convient.
   const defaut = p.graphe.arcs.find((a) => a.de === noeud.id && a.parDefaut);
   if (defaut) attributs += ` default="${p.ids.get(defaut.id)}"`;
+  // Ce qui peut arriver à tout moment interrompt tout, sauf s'il le dit ; son cercle porte l'événement, comme son cadre.
+  if (estUnMomentACote(noeud.genre)) attributs += ' isInterrupting="false"';
+  if (noeud.genre === 'moment-echeance' || noeud.genre === 'moment-echeance-a-cote') definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition" />`;
+  if (noeud.genre === 'moment-message' || noeud.genre === 'moment-message-a-cote') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'debut-echeance') definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'debut-message') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'envoi-message' || noeud.genre === 'fin-message') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
@@ -376,7 +396,7 @@ const elementDuNoeud = (
   if (noeud.genre === 'attente-echeance') definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'attente-message') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   // Le schéma XML exige la condition dans sa définition : elle y est dite en clair, comme le récit la dit.
-  if (noeud.genre === 'attente-condition' || noeud.genre === 'debut-condition' || noeud.genre === 'bordure-condition' || noeud.genre === 'bordure-condition-a-cote')
+  if (noeud.genre === 'attente-condition' || noeud.genre === 'debut-condition' || noeud.genre === 'bordure-condition' || noeud.genre === 'bordure-condition-a-cote' || noeud.genre === 'moment-condition' || noeud.genre === 'moment-condition-a-cote')
     definition = `\n      <bpmn:conditionalEventDefinition id="${id}_Definition">\n        <bpmn:condition>${echapperXml(noeud.libelle)}</bpmn:condition>\n      </bpmn:conditionalEventDefinition>`;
   // Un imprévu est accroché à l'activité qui le porte ; il l'annule, sauf une relance, une escalade, un message ou une
   // condition traités à côté, qui la laissent continuer. L'escalade d'un sous-processus déplié est accrochée au sous-processus lui-même.
@@ -384,18 +404,18 @@ const elementDuNoeud = (
     attributs += ` attachedToRef="${p.ids.get(noeud.accroche)}" cancelActivity="${!estUnBordACote(noeud.genre)}"`;
   if (noeud.genre === 'bordure-message' || noeud.genre === 'bordure-message-a-cote') definition = `\n      <bpmn:messageEventDefinition id="${id}_Definition" />`;
   // L'escalade émise nomme l'escalade qu'elle fait remonter, déclarée à part ; le bord, sans la nommer, les rattrape toutes.
-  if (noeud.genre === 'escalade') definition = `\n      <bpmn:escalationEventDefinition id="${id}_Definition" escalationRef="${id}_Escalade" />`;
+  if (noeud.genre === 'escalade' || noeud.genre === 'fin-escalade') definition = `\n      <bpmn:escalationEventDefinition id="${id}_Definition" escalationRef="${id}_Escalade" />`;
   // L'échec d'un sous-processus nomme l'erreur qu'il lance, déclarée à part ; le bord, sans la nommer, les rattrape toutes.
   if (noeud.genre === 'fin-erreur') definition = `\n      <bpmn:errorEventDefinition id="${id}_Definition" errorRef="${id}_Erreur" />`;
-  if (noeud.genre === 'bordure-escalade') definition = `\n      <bpmn:escalationEventDefinition id="${id}_Definition" />`;
+  if (noeud.genre === 'bordure-escalade' || noeud.genre === 'bordure-escalade-arret') definition = `\n      <bpmn:escalationEventDefinition id="${id}_Definition" />`;
   if (noeud.genre === 'bordure-delai' || noeud.genre === 'bordure-relance') definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition" />`;
   // À cycle, la minuterie dit son rythme : BPMN l'écrit dans timeCycle ; le récit le dit en clair, dans le libellé.
   if (noeud.cyclique)
     definition = `\n      <bpmn:timerEventDefinition id="${id}_Definition">\n        <bpmn:timeCycle>${echapperXml(noeud.libelle)}</bpmn:timeCycle>\n      </bpmn:timerEventDefinition>`;
   if (noeud.genre === 'bordure-erreur') definition = `\n      <bpmn:errorEventDefinition id="${id}_Definition" />`;
-  // Refaite pour chaque élément d'une liste : la boucle multi-instance vient après les flèches,
+  // Refaite pour chaque élément d'une liste, ou tant qu'une condition est vraie : la boucle vient après les flèches,
   // et ce sur quoi elle porte se garde dans la documentation, que le schéma XML place en premier.
-  const { pourChaque, boucle } = multiInstance(id, noeud.repetition, langue);
+  const { pourChaque, boucle } = boucleDe(id, noeud.repetition, langue);
   if (boucle) definition = boucle;
   // Replié, le sous-processus garde tout son contenu dans le fichier : les outils l'ouvrent sur son propre plan.
   const replie = p.replies.get(noeud.id);
@@ -443,9 +463,9 @@ const contenuDuNiveau = (p: Plan, conteneur: Id | undefined, cleDe: ReadonlyMap<
     .filter((sp) => sp.dans === conteneur)
     .flatMap((sp) => {
       const id = p.ids.get(sp.id) as string;
-      const { pourChaque, boucle } = multiInstance(id, sp.repetition, langue);
+      const { pourChaque, boucle } = boucleDe(id, sp.repetition, langue);
       return [
-        ...`    <bpmn:subProcess id="${id}"${nom(sp.libelle)}>${pourChaque}${fleches(p, sp.id)}${boucle}`.split('\n'),
+        ...`    <bpmn:subProcess id="${id}"${nom(sp.libelle)}${sp.aToutMoment ? ' triggeredByEvent="true"' : ''}>${pourChaque}${fleches(p, sp.id)}${boucle}`.split('\n'),
         ...contenuDuNiveau(p, sp.id, cleDe, langue, atelier).map((l) => `  ${l}`),
         '    </bpmn:subProcess>',
       ];
@@ -497,7 +517,7 @@ const bornes = (x: number, y: number, largeur: number, hauteur: number): string 
 
 /** Hauteur, dans le fichier BPMN, d'une tâche marquée : les outils centrent le texte, la marque du coin doit rester libre. */
 const HAUTEUR_TACHE_MARQUEE = 84;
-const MARQUEES = new Set<GenreDeNoeud | undefined>(['activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee']);
+const MARQUEES = new Set<GenreDeNoeud | undefined>(['activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'activite-envoi', 'activite-reception']);
 /**
  * Cadre de l'étiquette d'une question, posée au-dessus ou au-dessous de son losange, sans sortir de sa rangée :
  * au-delà, elle chevaucherait le trait du couloir. Presque une colonne de large, pour tenir en deux lignes.
@@ -548,7 +568,7 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     // Le nom d'une enveloppe reliée à un partenaire s'écrit à droite, comme dans l'atelier : le flux de message
     // descend sous elle.
     // Un message de bordure garde son étiquette de bord : une forme n'a qu'une étiquette.
-    const relie = !bord && d.flux.some((f) => f.noeud === place.id);
+    const relie = !bord && !MARQUEES.has(genre) && d.flux.some((f) => f.noeud === place.id);
     const etiquetteDuMessage = relie
       ? [
           '        <bpmndi:BPMNLabel>',
@@ -653,10 +673,16 @@ const diagrammeXml = (participants: readonly Participant[]): string => {
         '      </bpmndi:BPMNShape>',
       ),
     );
+    // Une tâche marquée est plus haute dans le fichier : le flux qui part de son bas, ou y arrive, s'arrête à son bord.
+    const auBord = (f: (typeof d.flux)[number]): readonly (readonly [number, number])[] => {
+      const place = d.noeuds.find((x) => x.id === f.noeud);
+      if (!place || !MARQUEES.has(p.graphe.noeuds.find((x) => x.id === f.noeud)?.genre)) return f.points;
+      return f.points.map(([x, y]) => [x, y === place.y + place.demiHauteur ? place.y + HAUTEUR_TACHE_MARQUEE / 2 : y]);
+    };
     d.flux.forEach((f) =>
       formes.push(
         `      <bpmndi:BPMNEdge id="${idDuMessage(p.ids.get(f.noeud) as string)}_di" bpmnElement="${idDuMessage(p.ids.get(f.noeud) as string)}">`,
-        ...f.points.map(([x, y]) => `        <di:waypoint x="${n(x)}" y="${n(y + dy)}" />`),
+        ...auBord(f).map(([x, y]) => `        <di:waypoint x="${n(x)}" y="${n(y + dy)}" />`),
         '      </bpmndi:BPMNEdge>',
       ),
     );
@@ -678,7 +704,7 @@ const diagrammeXml = (participants: readonly Participant[]): string => {
 const escaladesDe = (p: Plan): string[] => [
   ...p.graphe.noeuds.flatMap((n) => {
     const ref = p.ids.get(n.id) as string;
-    if (n.genre === 'escalade') return [`  <bpmn:escalation id="${ref}_Escalade"${nom(n.libelle)} escalationCode="${ref}_Escalade" />`];
+    if (n.genre === 'escalade' || n.genre === 'fin-escalade') return [`  <bpmn:escalation id="${ref}_Escalade"${nom(n.libelle)} escalationCode="${ref}_Escalade" />`];
     if (n.genre === 'fin-erreur') return [`  <bpmn:error id="${ref}_Erreur"${nom(n.libelle)} errorCode="${ref}_Erreur" />`];
     return [];
   }),

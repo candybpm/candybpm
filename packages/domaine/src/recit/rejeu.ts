@@ -20,7 +20,7 @@ export type RejeuAGarder = Omit<Rejeu, 'empreinte'>;
  */
 export const empreinte = (processus: Processus): string => {
   const texte = JSON.stringify(
-    { declencheur: processus.declencheur, resultat: processus.resultat, etapes: processus.etapes },
+    { declencheur: processus.declencheur, resultat: processus.resultat, etapes: processus.etapes, ...(processus.aToutMoment ? { aToutMoment: processus.aToutMoment } : {}) },
     (cle, valeur: unknown) => (cle === 'id' ? undefined : valeur),
   );
   return hacher(texte);

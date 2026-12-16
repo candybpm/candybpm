@@ -8,7 +8,7 @@
  */
 
 import { refuser, reussite, type Resultat } from '../partage/resultat';
-import { acteurs, avecCheminsChanges, cheminsDe, parcourir, type Atelier, type Chemin, type Etape, type Id, type Processus } from '../recit/recit';
+import { acteurs, avecCheminsChanges, cheminsDe, estATOutMoment, parcourir, toutesLesEtapes, type Atelier, type Chemin, type Etape, type Id, type Processus } from '../recit/recit';
 import { rejeuAJour } from '../recit/rejeu';
 
 /** Ce qu'un nom désigne dans un processus. Un même nom peut y tenir plusieurs rôles : chacun se renomme à part. */
@@ -25,7 +25,8 @@ export interface EmploiDuNom extends EndroitDuNom {
   readonly fois: number;
 }
 
-const avecPartenaire = (element: Chemin | Etape): string | undefined => ('partenaire' in element ? element.partenaire : undefined);
+const avecPartenaire = (element: Chemin | Etape): string | undefined =>
+  'partenaire' in element ? element.partenaire : 'type' in element && estATOutMoment(element) ? element.evenement.partenaire : undefined;
 
 /** Chaque nom écrit dans un processus avec son rôle, répétitions comprises, dans l'ordre du récit. */
 const nomsEcrits = (processus: Processus): { role: RoleDuNom; nom: string }[] => {
@@ -45,7 +46,7 @@ const nomsEcrits = (processus: Processus): { role: RoleDuNom; nom: string }[] =>
       }
     }
   };
-  visiter(processus.etapes, false);
+  visiter(toutesLesEtapes(processus), false);
   noter('partenaire', processus.partenaireDuResultat);
   return ecrits;
 };
@@ -68,7 +69,7 @@ export const phrasesQuiCitent = (processus: Processus, nom: string): string[] =>
   const cherche = nom.trim().toLocaleLowerCase();
   if (!cherche) return [];
   const phrases: string[] = [processus.nom, processus.declencheur, processus.resultat];
-  parcourir(processus.etapes, (etape) => {
+  parcourir(toutesLesEtapes(processus), (etape) => {
     if ('libelle' in etape) phrases.push(etape.libelle);
     for (const n of etape.notes ?? []) phrases.push(n.texte);
     if (etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel') phrases.push(etape.repetition?.quoi ?? '');
@@ -128,7 +129,8 @@ export const renommer = (atelier: Atelier, ancien: string, nouveau: string, endr
 
 const renommerDans = (processus: Processus, de: string, vers: string, roles: ReadonlySet<RoleDuNom>): Processus => {
   const vise = (role: RoleDuNom, nom: string | undefined) => roles.has(role) && nom?.trim() === de;
-  const surPartenaire = <T extends Etape | Chemin>(element: T): T => (vise('partenaire', avecPartenaire(element)) ? { ...element, partenaire: vers } : element);
+  const surPartenaire = <T extends Etape | Chemin>(element: T): T =>
+    !vise('partenaire', avecPartenaire(element)) ? element : 'type' in element && estATOutMoment(element) ? { ...element, evenement: { ...element.evenement, partenaire: vers } } : { ...element, partenaire: vers };
   const surEtapes = (etapes: readonly Etape[]): readonly Etape[] =>
     etapes.map((etape) => {
       const avecActeur = etape.type !== 'parallele' && vise('acteur', etape.acteur) ? { ...etape, acteur: vers } : etape;
@@ -141,6 +143,7 @@ const renommerDans = (processus: Processus, de: string, vers: string, roles: Rea
     ...(vise('partenaire', processus.partenaireDuDeclencheur) ? { partenaireDuDeclencheur: vers } : {}),
     ...(vise('partenaire', processus.partenaireDuResultat) ? { partenaireDuResultat: vers } : {}),
     etapes: surEtapes(processus.etapes),
+    ...(processus.aToutMoment ? { aToutMoment: surEtapes(processus.aToutMoment).filter(estATOutMoment) } : {}),
   };
 };
 

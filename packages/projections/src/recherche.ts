@@ -8,10 +8,10 @@ import type { Geste, Mot } from '@atelier/domaine';
 import type { Langue } from './lecture';
 
 /** Ce qu'on prévoit, refait ou joint : cela se dit sous une étape déjà racontée, pas dans une étape de plus. */
-export type SousLEtape = 'temps' | 'relance' | 'echec' | 'message' | 'condition' | 'escalade' | 'liste' | 'lu' | 'produit' | 'base' | 'base-mise-a-jour' | 'note';
+export type SousLEtape = 'temps' | 'relance' | 'echec' | 'message' | 'condition' | 'escalade' | 'liste' | 'tant-que' | 'lu' | 'produit' | 'base' | 'base-mise-a-jour' | 'note';
 
 /** Ce qui se raconte à un endroit précis du récit, sans être une étape ni une question. */
-export type Ailleurs = 'debut' | 'calendrier' | 'seuil' | 'fin' | 'sinon';
+export type Ailleurs = 'debut' | 'calendrier' | 'seuil' | 'fin' | 'sinon' | 'moment';
 
 export type Proposition =
   | { readonly sorte: 'etape'; readonly geste: Geste; readonly mot: Mot }
@@ -80,6 +80,11 @@ const FICHES: readonly { readonly proposition: Proposition; readonly fr: Lexique
     en: { signes: ['answer*', 'reply', 'replies', 'respon*', 'agreement', 'receiv*'], indices: ['wait*', 'message*', 'mail*', 'email*', 'customer*', 'supplier*'] },
   },
   {
+    proposition: etape('attendre', 'recevoir'),
+    fr: { signes: ['receptionn*', 'colis', 'livraison*', 'marchandise*', 'recueill*'], indices: ['recoi*', 'recevoir', 'attend*', 'dossier*'] },
+    en: { signes: ['take* delivery', 'parcel*', 'deliver*', 'goods', 'collect*'], indices: ['receiv*', 'wait*', 'file*'] },
+  },
+  {
     proposition: etape('attendre', 'condition'),
     fr: { signes: ['attend* que', 'attend* qu', 'condition*', 'soit vrai*', 'passe sous', 'passe au dessus', 'des que', 'seuil*', 'surveill*', 'atteint', 'atteign*'], indices: ['attend*', 'niveau*', 'depass*', 'soit', 'soient'] },
     en: { signes: ['wait* until', 'condition*', 'is true', 'drops below', 'falls below', 'goes above', 'as soon as', 'threshold*', 'monitor*', 'watch*', 'reach*'], indices: ['wait*', 'level*', 'exceed*', 'until'] },
@@ -101,9 +106,19 @@ const FICHES: readonly { readonly proposition: Proposition; readonly fr: Lexique
     en: { signes: ['tell*', 'inform*', 'send*', 'sent', 'notif*', 'write*', 'let * know', 'forward*'], indices: ['mail*', 'email*', 'letter*', 'message*', 'customer*', 'supplier*'] },
   },
   {
+    proposition: etape('prevenir', 'envoyer'),
+    fr: { signes: ['recommande*', 'expedi*', 'affranch*', 'sous pli'], indices: ['envo*', 'courrier*', 'colis', 'dossier*'] },
+    en: { signes: ['registered letter*', 'registered mail', 'ship', 'ships', 'shipping', 'dispatch*'], indices: ['send*', 'letter*', 'parcel*', 'file*'] },
+  },
+  {
     proposition: etape('prevenir', 'escalade'),
     fr: { signes: ['remont*', 'escalad*', 'alert*', 'hierarch*', 'signal* & probleme*'], indices: ['probleme*', 'responsable*', 'chef*', 'manager*'] },
     en: { signes: ['escalat*', 'alert*', 'report* & problem*', 'report* & issue*'], indices: ['problem*', 'issue*', 'manager*', 'boss', 'in charge'] },
+  },
+  {
+    proposition: etape('prevenir', 'jalon'),
+    fr: { signes: ['jalon*', 'etape cle', 'etapes cles', 'franchi*', 'cap', 'point d avancement', 'marqu* & etape*'], indices: ['acquis*', 'atteint*', 'est valide*', 'est signe*'] },
+    en: { signes: ['milestone*', 'key stage*', 'key step*', 'checkpoint*'], indices: ['reach*', 'achiev*'] },
   },
   {
     proposition: etape('separer', 'un-seul'),
@@ -166,6 +181,11 @@ const FICHES: readonly { readonly proposition: Proposition; readonly fr: Lexique
     en: { signes: ['for each', 'for every', 'one by one', 'one after the other', 'for all', 'several times'], indices: ['each', 'every', 'list*'] },
   },
   {
+    proposition: sous('tant-que'),
+    fr: { signes: ['tant que', 'jusqu a ce que', 'repet*', 'autant de fois'], indices: ['plusieurs fois', 'encore', 'continu*'] },
+    en: { signes: ['as long as', 'until', 'repeat*', 'as many times', 'keep *'], indices: ['several times', 'again', 'while'] },
+  },
+  {
     proposition: sous('lu'),
     fr: { signes: ['document*', 'piece* jointe*', 'a partir d*', 's appu*', 'consult*'], indices: ['facture*', 'contrat*', 'formulaire*', 'bon', 'fichier*', 'lit', 'lire'] },
     en: { signes: ['document*', 'attachment*', 'based on', 'consult*'], indices: ['invoice*', 'contract*', 'form', 'file', 'reads'] },
@@ -209,6 +229,11 @@ const FICHES: readonly { readonly proposition: Proposition; readonly fr: Lexique
     proposition: ailleurs('fin'),
     fr: { signes: ['termin*', 'finir', 'finit', 'finissent', 'fin du processus', 'c est fini', 'arret*', 'stop*', 'clotur*', 'abandon*'], indices: ['fini', 'fin'] },
     en: { signes: ['end', 'ends', 'finish*', 'stop*', 'close*', 'abandon*', 'over'], indices: ['done'] },
+  },
+  {
+    proposition: ailleurs('moment'),
+    fr: { signes: ['a tout moment', 'n importe quand', 'a n importe quel moment', 'a tout instant', 'ou qu on en soit'] },
+    en: { signes: ['at any time', 'at any point', 'any time', 'anytime', 'wherever things stand'] },
   },
   {
     proposition: ailleurs('sinon'),

@@ -5,8 +5,8 @@ import { useTextes } from '../textes/langue';
 import { Capture } from './Capture';
 import { Icone } from './Icone';
 
-const DISCRET = 'rounded-lg px-3 py-1.5 text-[13.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre';
-const PRINCIPAL = 'rounded-lg bg-accent px-3 py-1.5 text-[13.5px] font-medium text-feuille transition-opacity hover:opacity-90 disabled:opacity-35';
+const DISCRET = 'rounded-full px-3.5 py-1.5 text-[13.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre';
+const PRINCIPAL = 'bouton-sucre rounded-full px-4 py-2 text-[13.5px] font-semibold text-white disabled:opacity-35';
 const FICHIER = 'candybpm-capture.png';
 
 /** Le mail préparé : son texte, l'image si on en a joint une, et si elle est bien dans le presse-papiers. */
@@ -44,6 +44,8 @@ export const Avis = ({
   const [prepare, preparer] = useState<Prepare | null>(null);
   const [fait, dire] = useState('');
   const idTitre = useId();
+  const idTexte = useId();
+  const idAide = useId();
   const cadre = useRef<HTMLFormElement>(null);
   const toile = useRef<HTMLCanvasElement>(null);
   const titre = useRef<HTMLHeadingElement>(null);
@@ -114,12 +116,14 @@ export const Avis = ({
         onSubmit={(e) => e.preventDefault()}
         // Annuler une frappe, ici, n'annule pas un geste du récit derrière la fenêtre.
         onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && e.stopPropagation()}
-        className={`apparait flex max-h-[94vh] w-full flex-col rounded-2xl border border-trait bg-feuille shadow-feuille ${photo && !prepare ? 'max-w-4xl' : 'max-w-lg'}`}
+        className={`apparait flex max-h-[94vh] w-full flex-col overflow-hidden rounded-3xl border border-trait bg-feuille shadow-feuille ${photo && !prepare ? 'max-w-4xl' : 'max-w-lg'}`}
       >
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
-          <h2 id={idTitre} ref={titre} tabIndex={-1} className="flex items-center gap-2 text-[16px] font-semibold text-encre outline-none">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-accent-doux text-accent">
-              <Icone nom={prepare ? 'check' : 'mail'} taille={16} />
+        {/* Le ruban sucré de candyBPM, comme sur la carte « À propos ». */}
+        <span aria-hidden="true" className="ruban-sucre block h-1 w-full shrink-0" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5 pt-5">
+          <h2 id={idTitre} ref={titre} tabIndex={-1} className="flex items-center gap-3 text-[20px] font-semibold tracking-tight text-encre outline-none">
+            <span className="bouton-sucre grid h-10 w-10 shrink-0 place-items-center rounded-full text-white">
+              <Icone nom={prepare ? 'check' : 'message-circle-heart'} taille={20} />
             </span>
             {prepare ? t.avis.pret : t.avis.titre}
           </h2>
@@ -151,20 +155,25 @@ export const Avis = ({
             </>
           ) : (
             <>
-              <label className="mt-3 block text-[14px] font-medium text-encre">
+              <label htmlFor={idTexte} className="mt-4 block text-[15px] font-medium text-encre">
                 {t.avis.question}
-                <textarea
-                  autoFocus
-                  rows={photo ? 2 : 4}
-                  value={commentaire}
-                  onChange={(e) => ecrire(e.target.value)}
-                  className="mt-1.5 block w-full resize-y rounded-lg border border-trait-fort bg-papier px-3 py-2 text-[14px] font-normal leading-relaxed text-encre focus:border-accent"
-                />
               </label>
+              <p id={idAide} className="mt-0.5 text-[13.5px] leading-relaxed text-encre-douce">
+                {t.avis.questionAide}
+              </p>
+              <textarea
+                id={idTexte}
+                aria-describedby={idAide}
+                autoFocus
+                rows={photo ? 2 : 4}
+                value={commentaire}
+                onChange={(e) => ecrire(e.target.value)}
+                className="champ-avis mt-2.5 block w-full resize-y rounded-2xl border border-trait-fort bg-papier px-4 py-3 text-[14.5px] font-normal leading-relaxed text-encre focus:border-accent"
+              />
               <p role="status" className="text-[13px] text-chaud">
                 {tropLong ? t.avis.tropLong : rate ? t.avis.captureRatee : ''}
               </p>
-              <label className="mt-3 flex cursor-pointer gap-2.5 text-[14px] text-encre">
+              <label className="mt-3 flex cursor-pointer gap-3 rounded-2xl bg-creux px-4 py-3 text-[14px] text-encre">
                 <input
                   type="checkbox"
                   checked={joindre}
@@ -187,7 +196,7 @@ export const Avis = ({
             </>
           )}
         </div>
-        <div className="flex justify-end gap-2 border-t border-trait px-5 py-3">
+        <div className="flex justify-end gap-2 border-t border-trait px-6 py-3.5">
           {prepare ? (
             <button
               type="button"

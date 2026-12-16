@@ -1,6 +1,6 @@
 /** Les refus et les constats du domaine, dits en phrases pour l'utilisateur. */
 
-import { trouverEtape, type Atelier, type CibleDeConseil, type Constat, type Processus, type Refus } from '@atelier/domaine';
+import { estATOutMoment, toutesLesEtapes, trouverEtape, type Atelier, type CibleDeConseil, type Constat, type Processus, type Refus } from '@atelier/domaine';
 import type { Remarque } from '@atelier/projections';
 import type { Textes } from './fr';
 
@@ -22,7 +22,7 @@ export const direRefus = (t: Textes, refus: Refus, atelier: Atelier): string => 
 };
 
 const libelleDe = (t: Textes, processus: Processus, etapeId: string): string => {
-  const etape = trouverEtape(processus.etapes, etapeId);
+  const etape = trouverEtape(toutesLesEtapes(processus), etapeId);
   if (!etape) return t.constats.uneEtape;
   if (etape.type === 'parallele') return t.constats.blocParallele;
   if (etape.type === 'appel') return t.constats.unAppel;
@@ -39,15 +39,18 @@ export interface ConstatDit {
 export const direConstat = (t: Textes, constat: Constat, processus: Processus): ConstatDit => {
   switch (constat.code) {
     case 'etape-inatteignable':
-      return { cible: constat.etapeId, titre: t.constats.inatteignable(libelleDe(t, processus, constat.etapeId)), quoiFaire: t.constats.inatteignableQuoiFaire };
+      return { cible: constat.etapeId, titre: t.constats.inatteignable(libelleDe(t, processus, constat.etapeId)), quoiFaire: constat.apresEscalade ? t.constats.inatteignableApresEscalade : t.constats.inatteignableQuoiFaire };
     case 'fin-dans-parallele':
       return { cible: constat.paralleleId, titre: t.constats.finDansParallele, quoiFaire: t.constats.finDansParalleleQuoiFaire };
     case 'fin-dans-inclusive':
       return { cible: constat.inclusiveId, titre: t.constats.finDansInclusive, quoiFaire: t.constats.finDansInclusiveQuoiFaire };
     case 'arret-certain-en-meme-temps':
       return { cible: constat.blocId, titre: t.constats.arretCertain, quoiFaire: t.constats.arretCertainQuoiFaire };
-    case 'fin-dans-sous-processus':
+    case 'fin-dans-sous-processus': {
+      const cadre = trouverEtape(toutesLesEtapes(processus), constat.sousProcessusId);
+      if (cadre && estATOutMoment(cadre)) return { cible: constat.sousProcessusId, titre: t.constats.finDansLeMoment, quoiFaire: t.constats.finDansLeMomentQuoiFaire };
       return { cible: constat.sousProcessusId, titre: t.constats.finDansSousProcessus, quoiFaire: t.constats.finDansSousProcessusQuoiFaire };
+    }
     case 'controle-inatteignable':
       return { cible: constat.etapeId, titre: t.constats.controleInatteignable(libelleDe(t, processus, constat.etapeId)), quoiFaire: t.constats.controleInatteignableQuoiFaire };
     case 'identifiant-en-double':

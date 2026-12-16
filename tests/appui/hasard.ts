@@ -1,16 +1,18 @@
 /** Récits tirés au hasard pour les tests par propriétés. */
 import fc from 'fast-check';
-import { avecCheminsChanges, parcourir, reecrire, type CheminDeDecision, type Etape, type GenerateurId, type Imprevu, type NatureDAttente, type Processus } from '@atelier/domaine';
+import { avecCheminsChanges, creerATOutMoment, parcourir, reecrire, type ATOutMoment, type CheminDeDecision, type Etape, type GenerateurId, type Id, type Imprevu, type ModeDeRepetition, type NatureDAttente, type Processus } from '@atelier/domaine';
 import { compteur, processusAvec } from './recits';
 
 /** Forme d'un récit sans identifiants : ils sont posés ensuite, de façon déterministe. */
 type Forme =
   | { t: 'activite' }
+  | { t: 'echange'; executant: 'envoi' | 'reception' }
   | { t: 'repetee'; mode: 'a-la-suite' | 'en-meme-temps' }
   | { t: 'documentee'; documents: { sens: 'lu' | 'produit'; nom: string; base: boolean }[] }
-  | { t: 'imprevue'; imprevus: { nature: 'delai' | 'echec' | 'relance' | 'message' | 'condition'; etapes: Forme[]; fin: boolean; variante: 0 | 1 | 2 }[] }
+  | { t: 'imprevue'; executant: 'personne' | 'envoi' | 'reception'; imprevus: { nature: 'delai' | 'echec' | 'relance' | 'message' | 'condition'; etapes: Forme[]; fin: boolean; variante: 0 | 1 | 2 }[] }
   | { t: 'attente' }
   | { t: 'envoi' }
+  | { t: 'jalon' }
   | { t: 'escalade' }
   | { t: 'appel'; repete?: true | undefined; echec?: { etapes: Forme[]; fin: boolean } | null; delai?: { etapes: Forme[]; fin: boolean } | null; relance?: Forme[] | null; message?: { etapes: Forme[]; fin: boolean; aCote: boolean; relie: boolean } | null }
   | { t: 'decision'; chemins: { etapes: Forme[]; fin: boolean }[]; defaut: number }
@@ -28,7 +30,7 @@ const formes = fc.letrec<{ etape: Forme; suite: Forme[] }>((lien) => ({
   suite: fc.array(lien('etape'), { maxLength: 3 }),
   etape: fc.oneof(
     { maxDepth: 3, withCrossShrink: true },
-    fc.constantFrom<Forme>({ t: 'activite' }, { t: 'attente' }, { t: 'envoi' }, { t: 'escalade' }, { t: 'appel' }, { t: 'appel', repete: true }, { t: 'repetee', mode: 'en-meme-temps' }, { t: 'repetee', mode: 'a-la-suite' }),
+    fc.constantFrom<Forme>({ t: 'activite' }, { t: 'echange', executant: 'envoi' }, { t: 'echange', executant: 'reception' }, { t: 'attente' }, { t: 'envoi' }, { t: 'jalon' }, { t: 'escalade' }, { t: 'appel' }, { t: 'appel', repete: true }, { t: 'repetee', mode: 'en-meme-temps' }, { t: 'repetee', mode: 'a-la-suite' }),
     fc.record({
       t: fc.constant('decision' as const),
       chemins: fc.array(fc.record({ etapes: lien('suite'), fin: fc.boolean() }), { minLength: 1, maxLength: 3 }),
@@ -77,6 +79,8 @@ const formes = fc.letrec<{ etape: Forme; suite: Forme[] }>((lien) => ({
     // Une activité qui porte un ou deux imprévus, au plus un de chaque nature.
     fc.record({
       t: fc.constant('imprevue' as const),
+      // Un envoi ou une réception se fait avec quelqu'un : son flux de message contourne les événements de son bord.
+      executant: fc.constantFrom<'personne' | 'envoi' | 'reception'>('personne', 'envoi', 'reception'),
       imprevus: fc.uniqueArray(
         fc.record({
           nature: fc.constantFrom<'delai' | 'echec' | 'relance' | 'message' | 'condition'>('delai', 'echec', 'relance', 'message', 'condition'),
@@ -92,14 +96,22 @@ const formes = fc.letrec<{ etape: Forme; suite: Forme[] }>((lien) => ({
 }));
 
 /**
+ * Une répétition à la suite devient « tant que » une fois sur deux, selon le rang de l'étape : le marqueur tient la même
+ * place, et le tirage reste celui des graines déjà éprouvées.
+ */
+const modeDe = (mode: 'a-la-suite' | 'en-meme-temps', id: Id): ModeDeRepetition => (mode === 'a-la-suite' && Number(/\d+$/.exec(id)?.[0]) % 2 ? 'tant-que' : mode);
+
+/**
  * `dedans` : dans un sous-processus. Aucun chemin n'y termine le processus (en BPMN, la fin n'arrêterait que le
  * sous-processus, et la bonne formation le signale), et l'on n'y ouvre pas un second sous-processus. S'il rattrape son
  * échec (`'echec'`), un chemin qui s'arrête le fait échouer, même dans une branche menée en même temps que d'autres.
  *
  * `ensemble` : dans une branche menée en même temps que d'autres. Une fin n'y est permise que si elle arrête tout.
  * Ailleurs, certaines fins arrêtent tout aussi : le second chemin d'une décision, et la fin d'un échec.
+ *
+ * `'moment'` : dans ce qui peut arriver à tout moment. Comme dans un sous-processus, mais sans bord pour rattraper une escalade.
  */
-const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' = false, ensemble = false): Etape => {
+const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' | 'moment' = false, ensemble = false): Etape => {
   const id = gen('e');
   const suite = (formes: readonly Forme[], dansUnEnsemble = ensemble): Etape[] => formes.map((f) => batir(f, gen, dedans, dansUnEnsemble));
   const fin = (oui: boolean, arret = false) =>
@@ -107,13 +119,15 @@ const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' = fals
   switch (forme.t) {
     case 'activite':
       return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne' };
+    case 'echange':
+      return { id, type: 'activite', libelle: 'Échanger', acteur: 'A', executant: forme.executant, partenaire: 'Client' };
     case 'repetee':
-      return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne', repetition: { quoi: 'ligne', mode: forme.mode } };
+      return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne', repetition: { quoi: 'ligne', mode: modeDe(forme.mode, id) } };
     case 'documentee':
       return { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne', documents: forme.documents.map(({ base, ...d }) => ({ id: gen('doc'), ...d, ...(base ? { nature: 'base' as const } : {}) })) };
     case 'imprevue':
       return {
-        id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne',
+        id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: forme.executant, ...(forme.executant === 'personne' ? {} : { partenaire: 'Livreur' }),
         imprevus: forme.imprevus.map((i) => ({
           id: gen('c'), nature: i.nature, libelle: { delai: 'Trop long', echec: 'Échec', relance: 'Relance', message: 'Annulation', condition: 'Stock bas' }[i.nature], etapes: suite(i.etapes),
           fin: fin(i.fin && i.nature !== 'relance' && !((i.nature === 'message' || i.nature === 'condition') && i.variante === 1), i.nature === 'echec'),
@@ -128,9 +142,11 @@ const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' = fals
     case 'envoi':
       // Un envoi part vers un partenaire : sa piscine et le flux de message entrent dans les propriétés.
       return { id, type: 'envoi', libelle: 'Prévenir', acteur: 'A', partenaire: 'Client' };
+    case 'jalon':
+      return { id, type: 'jalon', libelle: 'Commande validée', acteur: 'A' };
     case 'escalade':
       // On ne fait remonter un problème que d'un sous-processus : ailleurs, la bonne formation le refuserait.
-      return dedans ? { id, type: 'escalade', libelle: 'Faire remonter', acteur: '' } : { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne' };
+      return dedans && dedans !== 'moment' ? { id, type: 'escalade', libelle: 'Faire remonter', acteur: '' } : { id, type: 'activite', libelle: 'Faire', acteur: 'A', executant: 'personne' };
     case 'appel': {
       const imprevus: Imprevu[] = [
         ...(forme.echec ? [{ id: gen('c'), nature: 'echec' as const, libelle: 'Refus', etapes: suite(forme.echec.etapes), fin: fin(forme.echec.fin) }] : []),
@@ -139,7 +155,7 @@ const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' = fals
         ...(forme.message ? [{ id: gen('c'), nature: 'message' as const, libelle: 'Annulation', etapes: suite(forme.message.etapes), fin: forme.message.aCote ? null : fin(forme.message.fin),
           ...(forme.message.aCote ? { sansInterrompre: true as const } : {}), ...(forme.message.relie ? { partenaire: 'Client' } : {}) }] : []),
       ];
-      return { id, type: 'appel', processusId: null, acteur: 'A', ...(forme.repete ? { repetition: { quoi: 'établissement', mode: 'a-la-suite' as const } } : {}), ...(imprevus.length ? { imprevus } : {}) };
+      return { id, type: 'appel', processusId: null, acteur: 'A', ...(forme.repete ? { repetition: { quoi: 'établissement', mode: modeDe('a-la-suite', id) } } : {}), ...(imprevus.length ? { imprevus } : {}) };
     }
     case 'decision':
       return {
@@ -198,7 +214,7 @@ const batir = (forme: Forme, gen: GenerateurId, dedans: boolean | 'echec' = fals
         id, type: 'sous-processus', libelle: 'Préparer', acteur: 'B',
         chemins: [{ id: gen('c'), etapes: contenu }],
         ...(forme.replie ? { replie: true as const } : {}),
-        ...(forme.repete ? { repetition: { quoi: 'établissement', mode: forme.repete } } : {}),
+        ...(forme.repete ? { repetition: { quoi: 'établissement', mode: modeDe(forme.repete, id) } } : {}),
         ...(imprevus.length ? { imprevus } : {}),
       };
     }
@@ -253,3 +269,81 @@ export const recitsAuHasard: fc.Arbitrary<Processus> = fc.tuple(formes.suite, no
   return { ...sans, etapes: reecrire(sans.etapes, 'racine', (liste) => liste.map((e): Etape => (notes.has(e.id) ? ({ ...e, notes: notes.get(e.id) ?? [] } as Etape) : e))) as Etape[] };
 });
 
+/**
+ * Les mêmes récits, avec un à trois événements qui peuvent arriver à tout moment. Un tirage à part : celui des récits
+ * ordinaires, et les graines déjà éprouvées, n'en bougent pas.
+ */
+export const recitsAToutMoment: fc.Arbitrary<Processus> = fc
+  .tuple(
+    recitsAuHasard,
+    fc.array(
+      fc.record({
+        nature: fc.constantFrom<NatureDAttente>('message', 'echeance', 'condition'),
+        aCote: fc.boolean(),
+        relie: fc.boolean(),
+        note: fc.boolean(),
+        // Chez quelqu'un du processus, chez un autre, ou chez personne encore.
+        acteur: fc.constantFrom('A', 'D', ''),
+        etapes: formes.suite,
+      }),
+      { minLength: 1, maxLength: 3 },
+    ),
+  )
+  .map(([p, moments]) => {
+    const gen = compteur();
+    const apart: GenerateurId = (prefixe) => gen(`m${prefixe}`);
+    return {
+      ...p,
+      aToutMoment: moments.map((m): ATOutMoment => ({
+        ...creerATOutMoment(apart, m.acteur, 'Le client annule', { nature: m.nature, ...(m.aCote ? { sansInterrompre: true as const } : {}), ...(m.relie && m.nature === 'message' ? { partenaire: 'Client' } : {}) }, m.etapes.map((f) => batir(f, apart, 'moment'))),
+        ...(m.note ? { notes: [{ id: apart('note'), texte: TEXTES_DE_NOTE[2]! }] } : {}),
+      })),
+    };
+  });
+
+/** Dans un sous-processus qu'un problème qui remonte arrête, rien ne suit l'étape qui le fait remonter. */
+const finirParLEscalade = (etapes: readonly Etape[]): Etape[] => {
+  const coupe = etapes.findIndex((e) => e.type === 'escalade');
+  return (coupe < 0 ? etapes : etapes.slice(0, coupe + 1)).map((e) => avecCheminsChanges(e, (c) => ({ ...c, etapes: finirParLEscalade(c.etapes) })));
+};
+
+/**
+ * Les mêmes récits, où tout problème qui remonte arrête son sous-processus, précédés d'un sous-processus qui en fait
+ * remonter un à coup sûr. Un tirage à part, pour la même raison : les graines déjà éprouvées n'en bougent pas.
+ */
+export const recitsQuUneEscaladeArrete: fc.Arbitrary<Processus> = fc
+  .tuple(
+    recitsAuHasard,
+    fc.record({ ensemble: fc.boolean(), replie: fc.boolean(), autre: formes.suite, secours: formes.suite, fin: fc.boolean(), delai: fc.boolean() }),
+  )
+  .map(([p, t]) => {
+    const gen = compteur();
+    const apart: GenerateurId = (prefixe) => gen(`x${prefixe}`);
+    const choix: Etape = {
+      id: apart('e'), type: 'decision', libelle: 'Au-delà de ma délégation ?', acteur: '',
+      chemins: [
+        { id: apart('c'), reponse: 'Oui', etapes: [{ id: apart('e'), type: 'escalade', libelle: 'Trop cher', acteur: '' }], fin: null },
+        { id: apart('c'), reponse: 'Non', etapes: finirParLEscalade(t.autre.map((f) => batir(f, apart, true))), fin: null },
+      ],
+    };
+    const arret = t.fin ? { libelle: 'Refusé' } : null;
+    const premier: Etape = {
+      id: apart('e'), type: 'sous-processus', libelle: 'Chiffrer', acteur: 'B', ...(t.replie ? { replie: true as const } : {}),
+      chemins: [{ id: apart('c'), etapes: t.ensemble ? [{ id: apart('e'), type: 'parallele', chemins: [{ id: apart('c'), etapes: [choix] }, { id: apart('c'), etapes: [batir({ t: 'activite' }, apart, true)] }] }] : [choix] }],
+      imprevus: [
+        { id: apart('c'), nature: 'escalade', libelle: 'À trancher', etapes: t.secours.map((f) => withActeur(batir(f, apart), 'C')), arrete: true, fin: arret },
+        ...(t.delai ? [{ id: apart('c'), nature: 'delai' as const, libelle: 'Trop long', etapes: [], fin: { libelle: 'Trop tard' } }] : []),
+      ],
+    };
+    const arreter = (etapes: readonly Etape[]): Etape[] =>
+      etapes.map((e): Etape => {
+        const change = avecCheminsChanges(e, (c) => ({ ...c, etapes: arreter(c.etapes) }));
+        if (change.type !== 'sous-processus' || !change.imprevus?.some((i) => i.nature === 'escalade')) return change;
+        return {
+          ...change,
+          chemins: change.chemins.map((c) => ({ ...c, etapes: finirParLEscalade(c.etapes) })),
+          imprevus: change.imprevus.map((i): Imprevu => (i.nature === 'escalade' ? { ...i, arrete: true } : i)),
+        };
+      });
+    return { ...p, etapes: [premier, ...arreter(p.etapes)] };
+  });

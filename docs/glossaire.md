@@ -24,11 +24,16 @@ The source code of candyBPM is written in French, the language of the people who
 | `course` | wait for whichever comes first | `eventBasedGateway` |
 | `attente` | wait for a date, a delay or a message | `intermediateCatchEvent` (timer or message) |
 | `envoi` | send a message and carry on | `intermediateThrowEvent` (message) |
+| activité `envoi` | work that consists of sending something outside | `sendTask` |
+| activité `reception` | work that consists of receiving something from outside | `receiveTask` |
+| `jalon` | a milestone is reached: nothing is done, the state is named | `intermediateThrowEvent` (none) |
 | `escalade` | raise a problem without stopping the sub-process | escalation event |
+| `escalade` qui arrête (`arrete`) | raise a problem that stops the sub-process | escalation `endEvent`, caught by an interrupting escalation `boundaryEvent` |
 | `reprise` | check, and redo if not right | rework loop: an `exclusiveGateway` flowing back |
 | `appel` | call another process | `callActivity` |
 | `sous-processus` | steps grouped under a name | `subProcess` |
 | « pour chaque » | repeat for each item of a list | multi-instance (`multiInstanceLoopCharacteristics`) |
+| « tant que » | repeat as long as a condition is true | standard loop (`standardLoopCharacteristics`) |
 
 ## Les imprévus · Exceptions
 
@@ -37,6 +42,8 @@ The source code of candyBPM is written in French, the language of the people who
 | `imprevu` (imprévu), événement de bordure | something happens while a step is in progress | `boundaryEvent` |
 | délai, minuterie | it takes too long | timer `boundaryEvent`, interrupting |
 | `relance` | remind while waiting, without interrupting | timer `boundaryEvent`, non-interrupting (`cancelActivity="false"`) |
+| `aToutMoment` (à tout moment), interruptif | something that can happen at any time and stops the whole process | event sub-process (`subProcess triggeredByEvent="true"`), interrupting `startEvent` |
+| `aToutMoment` (à tout moment), à côté | something that can happen at any time, handled alongside | event sub-process, non-interrupting `startEvent` (`isInterrupting="false"`) |
 | échec, erreur | the step fails | error `boundaryEvent` |
 | fin qui arrête tout | an end that stops everything | terminate `endEvent` |
 

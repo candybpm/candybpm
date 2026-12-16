@@ -1,4 +1,4 @@
-/** Trois questions au plus sous une étape : « Et si… ? », « Pour chaque… ? », « Avec quoi ? ». */
+/** Trois questions au plus sous une étape : « Et si… ? », « Plusieurs fois ? », « Avec quoi ? ». */
 export const parcours = [
   {
     id: 'P50',
@@ -12,7 +12,7 @@ export const parcours = [
       const questions = etape.locator('[data-questions]');
       const noms = async (ou) => (await ou.getByRole('button').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
       const trois = await noms(questions);
-      p.verifier(JSON.stringify(trois) === JSON.stringify(['Et si… ?', 'Pour chaque… ?', 'Avec quoi ?']), `Trois questions, dans cet ordre, étaient attendues ; on lit ${trois.join(', ')}.`);
+      p.verifier(JSON.stringify(trois) === JSON.stringify(['Et si… ?', 'Plusieurs fois ?', 'Avec quoi ?']), `Trois questions, dans cet ordre, étaient attendues ; on lit ${trois.join(', ')}.`);
       await p.capture('trois-questions', etape);
 
       // « Et si… ? » ouvre ses mots, au clavier comme à la souris ; Échap referme et rend le focus à la question.

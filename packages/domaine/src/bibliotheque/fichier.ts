@@ -7,7 +7,7 @@
  * ne l'écrase jamais sans choix : on le remplace, ou on l'ouvre comme une copie.
  */
 
-import { appels, avecCheminsChanges, parcourir, type ConseilEcarte, type Atelier, type Etape, type GenerateurId, type Id, type Processus } from '../recit/recit';
+import { appels, avecCheminsChanges, estATOutMoment, parcourir, toutesLesEtapes, type ConseilEcarte, type Atelier, type Etape, type GenerateurId, type Id, type Processus } from '../recit/recit';
 import { ranger } from '../partage/ranger';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import { ajouterProcessus, atteint, remplacerProcessus } from './atelier';
@@ -76,7 +76,7 @@ export const appelesManquants = (atelier: Atelier, fichier: FichierDeProcessus):
     .filter((id) => !atelier.processus[id] && id !== fichier.processus.id)
     .map((id) => fichier.appeles.find((a) => a.id === id) ?? { id, nom: '', service: '' });
 
-const PREFIXES: Record<Etape['type'], string> = { activite: 'act', attente: 'att', envoi: 'env', escalade: 'esc', decision: 'dec', course: 'crs', parallele: 'par', inclusive: 'inc', reprise: 'rep', appel: 'app', 'sous-processus': 'sp' };
+const PREFIXES: Record<Etape['type'], string> = { activite: 'act', attente: 'att', envoi: 'env', escalade: 'esc', jalon: 'jal', decision: 'dec', course: 'crs', parallele: 'par', inclusive: 'inc', reprise: 'rep', appel: 'app', 'sous-processus': 'sp' };
 
 /** Le même récit, avec des identifiants neufs partout : une copie qui ne se confond avec rien. */
 const renumeroter = (etapes: readonly Etape[], gen: GenerateurId): Etape[] =>
@@ -128,7 +128,9 @@ export const ouvrirFichier = (
     case 'copie': {
       const id = gen('proc');
       const etapes = renumeroter(p.etapes, gen);
-      const copie: Processus = { ...p, id, etapes, ...(p.conseilsEcartes ? { conseilsEcartes: suivreLesEtapes(p.conseilsEcartes, p.etapes, etapes) } : {}) };
+      const moments = p.aToutMoment ? { aToutMoment: renumeroter(p.aToutMoment, gen).filter(estATOutMoment) } : {};
+      const suivis = p.conseilsEcartes ? { conseilsEcartes: suivreLesEtapes(p.conseilsEcartes, toutesLesEtapes(p), toutesLesEtapes({ etapes, ...moments })) } : {};
+      const copie: Processus = { ...p, id, etapes, ...moments, ...suivis };
       return sansBoucle(ajouterProcessus(atelier, copie), copie);
     }
   }

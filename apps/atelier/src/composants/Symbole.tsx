@@ -1,5 +1,5 @@
-import type { ModeDeRepetition } from '@atelier/domaine';
-import { estUnBordACote, type CleDeLegende, type GenreDeNoeud } from '@atelier/projections';
+import { MODES_DE_REPETITION, type ModeDeRepetition } from '@atelier/domaine';
+import { estUnBordACote, estUnMoment, estUnMomentACote, pourChaqueMoment, type CleDeLegende, type GenreDeNoeud } from '@atelier/projections';
 
 interface Props {
   readonly genre: GenreDeNoeud;
@@ -71,7 +71,7 @@ const demiPlus = (h: number): number => Math.max(4, h / 4.2);
 
 /**
  * Le marqueur multi-instance, centré en bas du rectangle : trois barres debout quand les éléments
- * sont traités en même temps, couchées quand ils le sont l'un après l'autre.
+ * sont traités en même temps, couchées quand ils le sont l'un après l'autre. « Tant que » pose à leur place une flèche en boucle.
  */
 const barres = (mode: ModeDeRepetition, h: number, e: number, trait: string, avecPlus = false, releve = 0) => {
   // Un appel, ou un sous-processus replié, garde son « + » au milieu : les barres se posent à sa gauche, à sa hauteur.
@@ -81,8 +81,17 @@ const barres = (mode: ModeDeRepetition, h: number, e: number, trait: string, ave
   return <Barres mode={mode} x={0} y={h - c - e * 2} c={c} trait={trait} />;
 };
 
+/** La flèche en boucle de la notation : un cercle ouvert en bas à gauche, la pointe vers le bas. `c` est son rayon. */
+const Boucle = ({ x, y, c, trait }: { readonly x: number; readonly y: number; readonly c: number; readonly trait: string }) => (
+  <g data-repetition="tant-que" transform={`translate(${x} ${y}) scale(${c / 10})`} fill="none" stroke={trait} strokeWidth={Math.max(1.3, c * 0.3) * (10 / c)} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M -1.7 9.8 A 10 10 0 1 0 -8.7 5" />
+    <path d="M -16 3.2 L -8.7 5 L -6.8 -2.3" />
+  </g>
+);
+
 /** Les trois barres elles-mêmes, centrées en (`x`, `y`) ; `c` est leur demi-longueur. */
 export const Barres = ({ mode, x, y, c, trait }: { readonly mode: ModeDeRepetition; readonly x: number; readonly y: number; readonly c: number; readonly trait: string }) => {
+  if (mode === 'tant-que') return <Boucle x={x} y={y} c={c * 1.1} trait={trait} />;
   const debout = mode === 'en-meme-temps';
   return (
     <g data-repetition={mode} transform={`translate(${x} ${y})`} stroke={trait} strokeWidth={Math.max(1.3, c * 0.36)} strokeLinecap="round">
@@ -105,12 +114,12 @@ const Eclair = ({ h, plein }: { readonly h: number; readonly plein?: string }) =
 /** Dessine un symbole de la notation BPMN. Le même dessin sert au schéma, au menu et au panneau de lecture. */
 /** Chaque famille de la notation a sa teinte : événements de début et de fin, attentes, passerelles, activités. */
 const famille = (genre: GenreDeNoeud): readonly [string, string] => {
-  if (genre === 'debut' || genre === 'debut-echeance' || genre === 'debut-message' || genre === 'debut-condition' || genre === 'debut-du-sous-processus') return ['var(--sym-debut, #000)', 'var(--sym-debut-fond, #fff)'];
-  if (genre === 'fin' || genre === 'fin-message' || genre === 'fin-arret' || genre === 'fin-erreur' || genre === 'fin-du-sous-processus') return ['var(--sym-fin, #000)', 'var(--sym-fin-fond, #fff)'];
-  if (genre === 'attente-echeance' || genre === 'attente-message' || genre === 'attente-condition' || genre === 'envoi-message' || genre === 'escalade' || genre === 'bordure-delai' || genre === 'bordure-relance' || genre === 'bordure-escalade' || genre === 'bordure-message' || genre === 'bordure-message-a-cote' || genre === 'bordure-condition' || genre === 'bordure-condition-a-cote') return ['var(--sym-attente, #000)', 'var(--sym-attente-fond, #fff)'];
+  if (estUnMoment(genre) || genre === 'debut' || genre === 'debut-echeance' || genre === 'debut-message' || genre === 'debut-condition' || genre === 'debut-du-sous-processus') return ['var(--sym-debut, #000)', 'var(--sym-debut-fond, #fff)'];
+  if (genre === 'fin' || genre === 'fin-message' || genre === 'fin-arret' || genre === 'fin-erreur' || genre === 'fin-escalade' || genre === 'fin-du-sous-processus') return ['var(--sym-fin, #000)', 'var(--sym-fin-fond, #fff)'];
+  if (genre === 'attente-echeance' || genre === 'attente-message' || genre === 'attente-condition' || genre === 'envoi-message' || genre === 'jalon' || genre === 'escalade' || genre === 'bordure-delai' || genre === 'bordure-relance' || genre === 'bordure-escalade' || genre === 'bordure-escalade-arret' || genre === 'bordure-message' || genre === 'bordure-message-a-cote' || genre === 'bordure-condition' || genre === 'bordure-condition-a-cote') return ['var(--sym-attente, #000)', 'var(--sym-attente-fond, #fff)'];
   // L'échec prend la teinte de la fin : ce qui était prévu ne se fera pas.
   if (genre === 'bordure-erreur') return ['var(--sym-fin, #000)', 'var(--sym-fin-fond, #fff)'];
-  if (genre === 'activite' || genre === 'activite-ecran' || genre === 'activite-manuelle' || genre === 'activite-logicielle' || genre === 'activite-reglee' || genre === 'appel' || genre === 'sous-processus') return ['var(--sym-trait, #000)', 'var(--feuille, #fff)'];
+  if (genre === 'activite' || genre === 'activite-ecran' || genre === 'activite-manuelle' || genre === 'activite-logicielle' || genre === 'activite-reglee' || genre === 'activite-envoi' || genre === 'activite-reception' || genre === 'appel' || genre === 'sous-processus') return ['var(--sym-trait, #000)', 'var(--feuille, #fff)'];
   return ['var(--sym-passerelle, #000)', 'var(--sym-passerelle-fond, #fff)'];
 };
 
@@ -167,7 +176,18 @@ const Pointe = ({ h, pleine }: { h: number; pleine?: string }) => (
   />
 );
 
+/** Les pointillés de la notation : l'événement n'interrompt rien. `h` est le rayon du cercle. */
+const pointilles = (h: number) => ({ strokeDasharray: `${(h * 0.32).toFixed(2)} ${(h * 0.2).toFixed(2)}`, strokeLinecap: 'butt' as const });
+
 const dessin = (genre: GenreDeNoeud, l: number, h: number, e: number, trait: string, fond: string, releve = 0) => {
+  // Le cercle qui ouvre un cadre « à tout moment » : le trait fin d'un début, plein s'il arrête tout, en pointillés sinon.
+  if (estUnMoment(genre))
+    return (
+      <g fill={fond} stroke={trait} strokeWidth={e} strokeLinecap="round" strokeLinejoin="round">
+        <circle r={h} {...(estUnMomentACote(genre) ? pointilles(h) : {})} />
+        {genre.startsWith('moment-message') ? <Enveloppe h={h} /> : genre.startsWith('moment-echeance') ? <Horloge h={h} /> : <FeuilleLignee h={h} />}
+      </g>
+    );
   switch (genre) {
     case 'debut':
     case 'debut-du-sous-processus':
@@ -200,6 +220,14 @@ const dessin = (genre: GenreDeNoeud, l: number, h: number, e: number, trait: str
           <Enveloppe h={h} pleine={trait} creux={fond} />
         </g>
       );
+    case 'jalon':
+      // Le double cercle d'un événement en cours de route, vide : il ne fait que nommer l'état atteint.
+      return (
+        <g fill={fond} stroke={trait} strokeWidth={e}>
+          <circle r={h} />
+          <circle r={h * 0.8} />
+        </g>
+      );
     case 'fin':
     case 'fin-du-sous-processus':
       return <circle r={h - e} fill={fond} stroke={trait} strokeWidth={e * 2.6} />;
@@ -219,14 +247,23 @@ const dessin = (genre: GenreDeNoeud, l: number, h: number, e: number, trait: str
           <Eclair h={h * 0.85} plein={trait} />
         </g>
       );
+    case 'fin-escalade':
+      // Le trait épais de la fin, et la pointe pleine : le problème remonte, et le sous-processus s'arrête.
+      return (
+        <g stroke={trait} strokeLinejoin="round">
+          <circle r={h - e} fill={fond} strokeWidth={e * 2.6} />
+          <Pointe h={h * 0.8} pleine={trait} />
+        </g>
+      );
     case 'escalade':
+    case 'bordure-escalade-arret':
     case 'bordure-escalade': {
       // Le double cercle d'un événement en cours de route ; en pointillés sur un bord, il n'interrompt rien.
-      const pointilles = genre === 'bordure-escalade' ? { strokeDasharray: `${(h * 0.32).toFixed(2)} ${(h * 0.2).toFixed(2)}`, strokeLinecap: 'butt' as const } : {};
+      const trace = genre === 'bordure-escalade' ? pointilles(h) : {};
       return (
         <g fill={fond} stroke={trait} strokeWidth={e} strokeLinecap="round" strokeLinejoin="round">
-          <circle r={h} {...pointilles} />
-          <circle r={h * 0.8} {...pointilles} />
+          <circle r={h} {...trace} />
+          <circle r={h * 0.8} {...trace} />
           <Pointe h={h} {...(genre === 'escalade' ? { pleine: trait } : {})} />
         </g>
       );
@@ -249,11 +286,11 @@ const dessin = (genre: GenreDeNoeud, l: number, h: number, e: number, trait: str
     case 'attente-message':
     case 'attente-condition': {
       // Les pointillés de la notation : l'événement n'interrompt pas le travail sur le bord duquel il est posé.
-      const pointilles = estUnBordACote(genre) ? { strokeDasharray: `${(h * 0.32).toFixed(2)} ${(h * 0.2).toFixed(2)}`, strokeLinecap: 'butt' as const } : {};
+      const trace = estUnBordACote(genre) ? pointilles(h) : {};
       return (
         <g fill={fond} stroke={trait} strokeWidth={e} strokeLinecap="round" strokeLinejoin="round">
-          <circle r={h} {...pointilles} />
-          <circle r={h * 0.8} {...pointilles} />
+          <circle r={h} {...trace} />
+          <circle r={h * 0.8} {...trace} />
           {genre === 'attente-message' || genre === 'bordure-message' || genre === 'bordure-message-a-cote' ? <Enveloppe h={h} /> : genre === 'attente-condition' || genre === 'bordure-condition' || genre === 'bordure-condition-a-cote' ? <FeuilleLignee h={h} /> : <Horloge h={h} />}
         </g>
       );
@@ -263,8 +300,10 @@ const dessin = (genre: GenreDeNoeud, l: number, h: number, e: number, trait: str
     case 'activite-ecran':
     case 'activite-manuelle':
     case 'activite-reglee':
+    case 'activite-envoi':
+    case 'activite-reception':
     case 'activite-logicielle': {
-      // Le marqueur de la notation, dans le coin supérieur gauche : un personnage, une main, un engrenage ou une table.
+      // Le marqueur de la notation, dans le coin supérieur gauche : un personnage, une main, un engrenage, une table ou une enveloppe, pleine pour envoyer, vide pour recevoir.
       // Dans une vignette, il grossit pour rester lisible ; sur le schéma, il reste discret.
       const r = h < 14 ? h * 0.5 : Math.min(h * 0.32, 9);
       return (
@@ -277,6 +316,10 @@ const dessin = (genre: GenreDeNoeud, l: number, h: number, e: number, trait: str
               <Main r={r} />
             ) : genre === 'activite-reglee' ? (
               <Table r={r} />
+            ) : genre === 'activite-envoi' ? (
+              <Enveloppe h={r * 2} pleine={trait} creux={fond} />
+            ) : genre === 'activite-reception' ? (
+              <Enveloppe h={r * 2} />
             ) : (
               <>
                 <polygon points={engrenage(r)} />
@@ -350,13 +393,17 @@ const GABARITS: Record<GenreDeNoeud, readonly [number, number]> = {
   'fin-message': [10, 10],
   'fin-arret': [10, 10],
   'fin-erreur': [10, 10],
+  'fin-escalade': [10, 10],
   'envoi-message': [11, 11],
   escalade: [11, 11],
+  jalon: [11, 11],
   activite: [15, 10],
   'activite-ecran': [15, 10],
   'activite-manuelle': [15, 10],
   'activite-logicielle': [15, 10],
   'activite-reglee': [15, 10],
+  'activite-envoi': [15, 10],
+  'activite-reception': [15, 10],
   appel: [15, 10],
   'attente-echeance': [11, 11],
   'attente-message': [11, 11],
@@ -374,6 +421,7 @@ const GABARITS: Record<GenreDeNoeud, readonly [number, number]> = {
   'bordure-erreur': [11, 11],
   'bordure-relance': [11, 11],
   'bordure-escalade': [11, 11],
+  'bordure-escalade-arret': [11, 11],
   'bordure-message': [11, 11],
   'bordure-message-a-cote': [11, 11],
   'bordure-condition': [11, 11],
@@ -381,6 +429,7 @@ const GABARITS: Record<GenreDeNoeud, readonly [number, number]> = {
   'sous-processus': [15, 10],
   'debut-du-sous-processus': [10, 10],
   'fin-du-sous-processus': [10, 10],
+  ...pourChaqueMoment(() => [7.5, 7.5] as const),
 };
 
 /** Le symbole en vignette, pour une ligne du récit ou un choix de menu. Purement décoratif. */
@@ -423,6 +472,14 @@ export const Vignette = ({
       </svg>
     );
   }
+  // Son cercle seul ressemblerait à celui qui commence le processus : la vignette garde son cadre pointillé.
+  if (estUnMoment(genre))
+    return (
+      <svg width={taille} height={taille} viewBox="-17 -17 34 34" aria-hidden="true" className="shrink-0">
+        <rect x={-16} y={-12} width={32} height={24} rx={4} fill="var(--feuille, #fff)" stroke={choisi ? 'var(--accent, #000)' : 'var(--sym-trait, #000)'} strokeWidth={1.6} strokeDasharray="0.1 3.3" strokeLinecap="round" />
+        <Symbole genre={genre} l={l} h={h} choisi={choisi} />
+      </svg>
+    );
   return (
     <svg width={taille} height={taille} viewBox="-17 -17 34 34" aria-hidden="true" className="shrink-0">
       <Symbole genre={genre} l={l} h={h} choisi={choisi} repetition={repetition} />
@@ -525,6 +582,9 @@ export const VignetteParDefaut = ({ taille = 32, choisi = false }: { taille?: nu
   );
 };
 
+/** « appel-repete-tant-que » porte le marqueur « tant-que ». */
+const modeDeLaCle = (cle: CleDeLegende): ModeDeRepetition | undefined => MODES_DE_REPETITION.find((m) => cle.endsWith(m));
+
 /** La vignette d'une entrée de légende : un symbole, le rectangle qui porte un marqueur, ou une piscine, un flux de message. */
 export const VignetteDeCle = ({ cle, taille, choisi }: { cle: CleDeLegende; taille?: number; choisi?: boolean }) =>
   cle === 'document' ? (
@@ -537,12 +597,12 @@ export const VignetteDeCle = ({ cle, taille, choisi }: { cle: CleDeLegende; tail
     <VignetteParDefaut {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
   ) : cle === 'piscine' || cle === 'flux-de-message' ? (
     <VignetteDeCollaboration cle={cle} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
-  ) : cle === 'appel-repete-en-meme-temps' || cle === 'appel-repete-a-la-suite' ? (
-    <Vignette genre="appel" repetition={cle === 'appel-repete-a-la-suite' ? 'a-la-suite' : 'en-meme-temps'} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
-  ) : cle === 'cadre-repete-en-meme-temps' || cle === 'cadre-repete-a-la-suite' ? (
-    <Vignette genre="debut-du-sous-processus" repetition={cle === 'cadre-repete-a-la-suite' ? 'a-la-suite' : 'en-meme-temps'} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
-  ) : cle === 'repetition-en-meme-temps' || cle === 'repetition-a-la-suite' ? (
-    <Vignette genre="activite" repetition={cle === 'repetition-a-la-suite' ? 'a-la-suite' : 'en-meme-temps'} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
+  ) : cle === 'appel-repete-en-meme-temps' || cle === 'appel-repete-a-la-suite' || cle === 'appel-repete-tant-que' ? (
+    <Vignette genre="appel" repetition={modeDeLaCle(cle)} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
+  ) : cle === 'cadre-repete-en-meme-temps' || cle === 'cadre-repete-a-la-suite' || cle === 'cadre-repete-tant-que' ? (
+    <Vignette genre="debut-du-sous-processus" repetition={modeDeLaCle(cle)} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
+  ) : cle === 'repetition-en-meme-temps' || cle === 'repetition-a-la-suite' || cle === 'repetition-tant-que' ? (
+    <Vignette genre="activite" repetition={modeDeLaCle(cle)} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
   ) : (
     <Vignette genre={cle} {...(taille ? { taille } : {})} {...(choisi ? { choisi } : {})} />
   );

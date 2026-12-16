@@ -14,7 +14,13 @@ export type { GenerateurId, Id };
  * ou une règle écrite, que l'on applique telle quelle : les mêmes données donnent toujours le même résultat.
  */
 export const EXECUTANTS = ['personne', 'ecran', 'main', 'logiciel', 'regle'] as const;
-export type Executant = (typeof EXECUTANTS)[number];
+/**
+ * Deux travaux qui consistent à échanger avec quelqu'un du dehors : envoyer, ou recevoir. Ce sont des activités comme
+ * les autres, qui peuvent tarder, échouer, se répéter. On n'y vient pas par « On fait un travail », mais par le message :
+ * « On envoie », « On attend une réponse », puis « un vrai travail ».
+ */
+export const ECHANGES = ['envoi', 'reception'] as const;
+export type Executant = (typeof EXECUTANTS)[number] | (typeof ECHANGES)[number];
 
 export interface Activite {
   readonly id: Id;
@@ -25,6 +31,8 @@ export interface Activite {
   /** Le couloir : la personne qui agit, ou le logiciel nommé (« Logiciel de paie »). */
   readonly acteur: string;
   readonly executant: Executant;
+  /** Pour un envoi ou une réception : avec qui on l'échange, hors du processus. Absent : personne de nommé. */
+  readonly partenaire?: Partenaire;
   /**
    * Ce qui peut interrompre le travail en cours, et ce qu'on fait alors. Absent : rien de prévu.
    * Au plus un imprévu de chaque nature.
@@ -55,6 +63,10 @@ export interface DocumentDEtape {
 
 export type SensDuDocument = 'lu' | 'produit';
 
+/** Cette étape est-elle un travail d'envoi ou de réception ? */
+export const estUnEchange = (etape: { readonly type: string; readonly executant?: Executant }): boolean =>
+  etape.type === 'activite' && (ECHANGES as readonly (Executant | undefined)[]).includes(etape.executant);
+
 /**
  * « Au-delà de 5 000 €, double signature » : une précision libre sur une étape. C'est l'annotation textuelle de BPMN,
  * le crochet ouvert relié au symbole par des pointillés. Elle ne change rien au déroulement : elle s'adresse au lecteur.
@@ -75,13 +87,17 @@ export const memeDocument = (a: string, b: string): boolean => a.trim().replace(
  * ce sont toutes ses étapes qu'on refait : « pour chaque établissement, on extrait, on calcule, on contrôle ».
  * `quoi` nomme l'élément ; `mode` dit si on les traite l'un après l'autre ou tous en même temps.
  * Le processus ne continue qu'une fois tous les éléments traités.
+ *
+ * « On relance le client tant que le dossier est incomplet » : la boucle standard de BPMN. `quoi` dit alors la condition ;
+ * le travail est fait une première fois, puis recommence tant qu'elle est vraie.
  */
 export interface Repetition {
   readonly quoi: string;
   readonly mode: ModeDeRepetition;
 }
 
-export type ModeDeRepetition = 'a-la-suite' | 'en-meme-temps';
+export const MODES_DE_REPETITION = ['a-la-suite', 'en-meme-temps', 'tant-que'] as const;
+export type ModeDeRepetition = (typeof MODES_DE_REPETITION)[number];
 
 /**
  * Ce qui peut arriver pendant une activité : le temps qui passe sans qu'elle soit faite (`delai`),
@@ -89,8 +105,9 @@ export type ModeDeRepetition = 'a-la-suite' | 'en-meme-temps';
  * C'est l'événement de bordure de BPMN, minuterie ou erreur.
  *
  * Un sous-processus, lui, peut rattraper un problème qu'une de ses étapes fait remonter (`escalade`) : c'est
- * l'escalade de bordure de BPMN, non interruptive. Comme une relance, son chemin part à côté pendant que le
- * sous-processus continue, et s'achève sur sa propre fin.
+ * l'escalade de bordure de BPMN. Le plus souvent, comme une relance, son chemin part à côté pendant que le
+ * sous-processus continue, et s'achève sur sa propre fin. Elle peut aussi l'arrêter (`arrete`) : l'étape qui fait remonter
+ * le problème est alors la dernière de son chemin, tout ce qui était en cours s'arrête, et l'on suit le chemin du bord.
  *
  * Il peut aussi rattraper son propre échec (`echec`) : un de ses chemins s'est achevé sur « le sous-processus échoue »
  * (voir `Fin`). C'est l'erreur de bordure de BPMN posée sur un sous-processus : comme celle d'une activité, elle
@@ -139,6 +156,8 @@ export interface Imprevu {
   readonly repete?: true;
   /** Pour un message ou une condition seulement : on s'en occupe à côté, sans arrêter le travail. Absent : il l'interrompt. */
   readonly sansInterrompre?: true;
+  /** Pour une escalade seulement : le problème qui remonte arrête le sous-processus. Absent : on le traite à côté. */
+  readonly arrete?: true;
   /** Pour un message seulement : qui l'envoie, hors du processus. Voir `Partenaire`. */
   readonly partenaire?: Partenaire;
 }
@@ -150,15 +169,19 @@ export const arreteOuPas = (nature: NatureDImprevu): nature is 'message' | 'cond
 
 /**
  * Un délai, un échec, ou un message ou une condition qui arrête le travail, interrompt l'activité ; une relance, un
- * message ou une condition traités à côté la laissent continuer, une escalade le sous-processus.
+ * message ou une condition traités à côté la laissent continuer. Une escalade laisse continuer le sous-processus, sauf si
+ * elle dit qu'elle l'arrête.
  */
-export const interrompt = (imprevu: Pick<Imprevu, 'nature'> & { readonly sansInterrompre?: true }): boolean =>
-  imprevu.nature === 'delai' || imprevu.nature === 'echec' || (arreteOuPas(imprevu.nature) && !imprevu.sansInterrompre);
+export const interrompt = (imprevu: Pick<Imprevu, 'nature' | 'sansInterrompre' | 'arrete'>): boolean =>
+  imprevu.nature === 'delai' || imprevu.nature === 'echec' || (arreteOuPas(imprevu.nature) && !imprevu.sansInterrompre) || (imprevu.nature === 'escalade' && imprevu.arrete === true);
 
 /**
  * « Le montant dépasse ma délégation » : dans un sous-processus, on fait remonter un problème à qui en répond, sans
  * tout arrêter. C'est l'événement intermédiaire d'escalade émis de BPMN. Le sous-processus continue ; son bord,
  * s'il prévoit une escalade, la rattrape et lance à côté ce qu'on fait alors. Le libellé dit le problème.
+ *
+ * Si ce bord dit que le problème arrête le sous-processus (`Imprevu.arrete`), l'étape est la dernière de son chemin : c'est
+ * l'événement de fin escalade de BPMN. Rien ne le dit sur l'étape : c'est le sous-processus qui l'entoure qui en décide.
  */
 export interface Escalade {
   readonly id: Id;
@@ -166,6 +189,20 @@ export interface Escalade {
   readonly notes?: readonly NoteDEtape[];
   readonly type: 'escalade';
   readonly libelle: string;
+  readonly acteur: string;
+}
+
+/**
+ * « Commande validée » : une étape clé est franchie. Rien ne se fait et personne n'est prévenu : le lecteur sait où l'on
+ * en est. C'est l'événement intermédiaire simple de BPMN, le double cercle vide. Le libellé dit l'état atteint.
+ */
+export interface Jalon {
+  readonly id: Id;
+  /** Les précisions écrites sur l'étape : une règle de gestion, un détail. Absent : aucune. */
+  readonly notes?: readonly NoteDEtape[];
+  readonly type: 'jalon';
+  readonly libelle: string;
+  /** Le couloir où l'on place l'étape clé. */
   readonly acteur: string;
 }
 
@@ -401,9 +438,31 @@ export interface SousProcessus {
    * cet ordre (voir `dansLOrdreDuCadre`). Absent : rien de prévu.
    */
   readonly imprevus?: readonly Imprevu[];
+  /**
+   * Ce qui le lance, quand ce n'est pas la suite du récit : un événement qui peut arriver à tout moment du processus.
+   * Seuls ceux de `Processus.aToutMoment` en ont un ; toujours dépliés, faits une fois, sans rien de prévu sur leur bord.
+   */
+  readonly evenement?: EvenementATOutMoment;
 }
 
-export type Etape = Activite | Attente | Envoi | Escalade | Decision | Course | Parallele | Inclusive | Reprise | Appel | SousProcessus;
+/**
+ * Ce qui peut arriver n'importe quand pendant le processus : un message, une date ou un délai, une condition qui devient
+ * vraie. Le libellé du sous-processus le dit en clair (« le client annule »).
+ */
+export interface EvenementATOutMoment {
+  readonly nature: NatureDAttente;
+  /** On traite à côté, le processus continue. Absent : tout ce qui est en cours s'arrête, et le processus finit là. */
+  readonly sansInterrompre?: true;
+  /** Pour un message : qui l'envoie, hors du processus. */
+  readonly partenaire?: Partenaire;
+}
+
+/** Ce qu'on fait si un événement arrive, à tout moment du processus. Le sous-processus d'événement de BPMN. */
+export type ATOutMoment = SousProcessus & { readonly evenement: EvenementATOutMoment };
+
+export const estATOutMoment = (etape: Etape): etape is ATOutMoment => etape.type === 'sous-processus' && etape.evenement !== undefined;
+
+export type Etape = Activite | Attente | Envoi | Escalade | Jalon | Decision | Course | Parallele | Inclusive | Reprise | Appel | SousProcessus;
 /** Les étapes sur le bord desquelles un imprévu peut se poser. */
 export type EtapeABords = Activite | SousProcessus | Appel;
 export const aDesBords = (etape: Etape): etape is EtapeABords => etape.type === 'activite' || etape.type === 'sous-processus' || etape.type === 'appel';
@@ -476,6 +535,8 @@ export interface Processus {
   readonly partenaireDuResultat?: Partenaire;
   readonly beneficiaire: string;
   readonly etapes: readonly Etape[];
+  /** Ce qu'on fait si tel événement arrive, à n'importe quel moment : hors de la suite des étapes. Absent : rien de prévu. */
+  readonly aToutMoment?: readonly ATOutMoment[];
   /** Les cas réels rejoués sur ce processus, du plus ancien au plus récent. */
   readonly rejeux: readonly Rejeu[];
   /** Les conseils du coach écartés avec un motif ; absent : aucun. */
@@ -537,6 +598,8 @@ export const creerBase = (gen: GenerateurId, sens: SensDuDocument, nom = ''): Do
 export const creerNote = (gen: GenerateurId, texte = ''): NoteDEtape => ({ id: gen('note'), texte });
 
 export const creerEnvoi = (gen: GenerateurId, acteur = '', libelle = ''): Envoi => ({ id: gen('env'), type: 'envoi', libelle, acteur });
+
+export const creerJalon = (gen: GenerateurId, acteur = '', libelle = ''): Jalon => ({ id: gen('jal'), type: 'jalon', libelle, acteur });
 
 export const creerEscalade = (gen: GenerateurId, acteur = '', libelle = ''): Escalade => ({ id: gen('esc'), type: 'escalade', libelle, acteur });
 
@@ -618,6 +681,12 @@ export const creerSousProcessus = (gen: GenerateurId, acteur = '', libelle = '',
   libelle,
   acteur,
   chemins: [{ id: gen('ch'), etapes }],
+});
+
+/** Ce qui peut arriver à tout moment, neuf : un message, qui arrête tout, le cas le plus courant (« le client annule »). */
+export const creerATOutMoment = (gen: GenerateurId, acteur = '', libelle = '', evenement: EvenementATOutMoment = { nature: 'message' }, etapes: readonly Etape[] = []): ATOutMoment => ({
+  ...creerSousProcessus(gen, acteur, libelle, etapes),
+  evenement,
 });
 
 export const creerAppel = (gen: GenerateurId, acteur = '', processusId: Id | null = null): Appel => ({
@@ -713,6 +782,28 @@ export const echecsDuCadre = (sousProcessus: SousProcessus): Chemin[] => {
   return trouves;
 };
 
+/** Un problème que fait remonter une étape de ce sous-processus l'arrête-t-il ? C'est l'escalade de son bord qui le dit. */
+export const escaladeArrete = (sousProcessus: Pick<SousProcessus, 'imprevus'>): boolean => (sousProcessus.imprevus ?? []).some((i) => i.nature === 'escalade' && interrompt(i));
+
+/**
+ * Les étapes qui font remonter un problème au bord de ce sous-processus. Comme un échec, une escalade ne remonte que
+ * jusqu'au cadre qui l'entoure : celles d'un sous-processus emboîté n'en sont pas, celles des chemins de son bord, si.
+ */
+export const escaladesDuCadre = (sousProcessus: SousProcessus): Escalade[] => {
+  const trouvees: Escalade[] = [];
+  const pile: (readonly Etape[])[] = [sousProcessus.chemins[0]?.etapes ?? []];
+  while (pile.length)
+    for (const etape of pile.pop() as readonly Etape[]) {
+      if (etape.type === 'escalade') trouvees.push(etape);
+      for (const chemin of etape.type === 'sous-processus' ? (etape.imprevus ?? []) : cheminsDe(etape)) pile.push(chemin.etapes);
+    }
+  return trouvees;
+};
+
+/** Tout ce que raconte le processus : la suite de ses étapes, puis ce qui peut arriver à tout moment. */
+export const toutesLesEtapes = (processus: Pick<Processus, 'etapes' | 'aToutMoment'>): readonly Etape[] =>
+  processus.aToutMoment ? [...processus.etapes, ...processus.aToutMoment] : processus.etapes;
+
 /** Visite chaque étape, à toute profondeur, dans l'ordre du récit. */
 export const parcourir = (
   etapes: readonly Etape[],
@@ -739,17 +830,18 @@ export const acteurs = (processus: Processus): string[] => {
       for (const chemin of etape.type === 'sous-processus' ? (etape.imprevus ?? []) : cheminsDe(etape)) visiter(chemin.etapes);
     }
   };
-  visiter(processus.etapes);
+  visiter(toutesLesEtapes(processus));
   return vus;
 };
 
 /** Les partenaires nommés dans le récit, hors du processus, dans l'ordre de première apparition. */
 export const partenaires = (processus: Processus): string[] => {
   const noms: (string | undefined)[] = [processus.partenaireDuDeclencheur];
-  parcourir(processus.etapes, (etape) => {
-    if (etape.type === 'envoi' || etape.type === 'attente') noms.push(etape.partenaire);
+  parcourir(toutesLesEtapes(processus), (etape) => {
+    if (etape.type === 'envoi' || etape.type === 'attente' || etape.type === 'activite') noms.push(etape.partenaire);
     if (etape.type === 'course') noms.push(...etape.chemins.map((c) => c.partenaire));
     if (aDesBords(etape)) noms.push(...(etape.imprevus ?? []).map((i) => i.partenaire));
+    if (estATOutMoment(etape)) noms.push(etape.evenement.partenaire);
   });
   noms.push(processus.partenaireDuResultat);
   return [...new Set(noms.flatMap((nom) => (nom?.trim() ? [nom.trim()] : [])))];
@@ -763,7 +855,7 @@ export const nomsDeBases = (processus: Processus): string[] => nomsDesPieces(pro
 
 const nomsDesPieces = (processus: Processus, garder: (d: DocumentDEtape) => boolean): string[] => {
   const noms: string[] = [];
-  parcourir(processus.etapes, (etape) => {
+  parcourir(toutesLesEtapes(processus), (etape) => {
     if (etape.type !== 'activite') return;
     for (const d of etape.documents ?? []) if (garder(d) && d.nom.trim() && !noms.some((n) => memeDocument(n, d.nom))) noms.push(d.nom.trim());
   });
@@ -773,7 +865,7 @@ const nomsDesPieces = (processus: Processus, garder: (d: DocumentDEtape) => bool
 /** Les processus appelés par ce récit, avec répétitions, dans l'ordre du récit. */
 export const appels = (processus: Processus): Id[] => {
   const cibles: Id[] = [];
-  parcourir(processus.etapes, (etape) => {
+  parcourir(toutesLesEtapes(processus), (etape) => {
     if (etape.type === 'appel' && etape.processusId !== null) cibles.push(etape.processusId);
   });
   return cibles;

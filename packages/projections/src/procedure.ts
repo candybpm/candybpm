@@ -7,7 +7,7 @@
  * processus exporté, comme dans le fichier BPMN.
  */
 
-import { acteurs, estUneBase, rejeuAJour, type Atelier, type Etape, type Fin, type Id, type NatureDuDeclencheur, type Processus } from '@atelier/domaine';
+import { acteurs, escaladeArrete, estUneBase, interrompt, rejeuAJour, type Atelier, type Etape, type Fin, type Id, type ModeDeRepetition, type NatureDAttente, type NatureDuDeclencheur, type Processus } from '@atelier/domaine';
 import { processusDiffuses } from './diffusion-bpmn';
 import type { Langue } from './lecture';
 
@@ -23,12 +23,18 @@ interface Mots {
   readonly acteurs: string;
   readonly etapes: string;
   readonly aucuneEtape: string;
+  readonly aToutMoment: string;
+  /** Ce qui peut arriver à tout moment, et ce que cela change. `deQui` vide : on ne sait pas qui envoie le message. */
+  readonly siATOutMoment: (nature: NatureDAttente, quoi: string, deQui: string, aCote: boolean, acteur: string) => string;
+  readonly apresLeMoment: (aCote: boolean) => string;
   readonly fait: (acteur: string, quoi: string) => string;
   /** Une personne la fait dans un logiciel, ou sans aucun logiciel. */
   readonly faitALEcran: (acteur: string, quoi: string) => string;
   readonly faitALaMain: (acteur: string, quoi: string) => string;
   /** Une règle écrite donne le résultat. */
   readonly faitSelonLaRegle: (acteur: string, quoi: string) => string;
+  readonly faitUnEnvoi: (acteur: string, quoi: string) => string;
+  readonly faitUneReception: (acteur: string, quoi: string) => string;
   /** Une activité qu'un logiciel fait seul. */
   readonly faitSeul: (logiciel: string, quoi: string) => string;
   readonly attendEcheance: (acteur: string, quoi: string) => string;
@@ -38,8 +44,13 @@ interface Mots {
   readonly envoie: (acteur: string, quoi: string) => string;
   /** Dans un sous-processus : on fait remonter un problème, et l'on continue. */
   readonly faitRemonter: (acteur: string, quoi: string) => string;
+  /** Le même problème, dans un sous-processus qu'il arrête. */
+  readonly faitRemonterEtArrete: (acteur: string, quoi: string) => string;
+  /** Une étape clé est franchie : rien ne se fait. */
+  readonly franchit: (quoi: string) => string;
   /** Sous un sous-processus qui rattrape les escalades : ce qu'on fait quand un problème remonte. */
   readonly siRemonte: (quoi: string) => string;
+  readonly siRemonteEtArrete: (quoi: string) => string;
   readonly remonteeTraitee: string;
   /** Le processus s'achève en envoyant un message. */
   readonly finParMessage: string;
@@ -113,9 +124,9 @@ interface Mots {
   readonly siRelanceRepetee: (quoi: string) => string;
   readonly relanceRepeteeFaite: string;
   /** Une activité refaite pour chaque élément d'une liste. */
-  readonly pourChaque: (quoi: string, enMemeTemps: boolean) => string;
+  readonly pourChaque: (quoi: string, mode: ModeDeRepetition) => string;
   /** Un sous-processus dont toutes les étapes sont refaites pour chaque élément d'une liste. */
-  readonly pourChaqueDuCadre: (quoi: string, enMemeTemps: boolean) => string;
+  readonly pourChaqueDuCadre: (quoi: string, mode: ModeDeRepetition) => string;
   readonly enMemeTemps: string;
   /** Les documents d'une activité, sous elle : ce qu'on lit, ce qu'on produit. */
   readonly lit: (nom: string) => string;
@@ -155,16 +166,25 @@ const MOTS: Record<Langue, Mots> = {
     acteurs: 'Acteurs',
     etapes: 'Étapes',
     aucuneEtape: 'Aucune étape n’est encore racontée.',
+    aToutMoment: 'À tout moment',
+    siATOutMoment: (nature, q, de, aCote, a) =>
+      `${{ message: 'Si ce message arrive', echeance: 'Si ce moment est atteint', condition: 'Si cette condition devient vraie' }[nature]} (${q})${de && `, envoyé par ${de} hors du processus`}, où qu’on en soit, ${aCote ? 'on le traite à côté, sans rien arrêter' : 'tout s’arrête'} ; **${a}** s’en charge :`,
+    apresLeMoment: (aCote) => (aCote ? 'c’est traité ; le processus, lui, a continué.' : 'le processus finit là.'),
     fait: (a, q) => `**${a}** : ${q}.`,
     faitALEcran: (a, q) => `**${a}** (à l’écran) : ${q}.`,
     faitALaMain: (a, q) => `**${a}** (à la main, sans logiciel) : ${q}.`,
     faitSelonLaRegle: (a, q) => `**${a}** (en appliquant la règle) : ${q}.`,
+    faitUnEnvoi: (a, q) => `**${a}** (travail d’envoi) : ${q}.`,
+    faitUneReception: (a, q) => `**${a}** (travail de réception) : ${q}.`,
     faitSeul: (a, q) => `**${a}** (logiciel, sans intervention) : ${q}.`,
     attendEcheance: (a, q) => `**${a}** attend une date ou un délai : ${q}.`,
     attendMessage: (a, q) => `**${a}** attend une réponse : ${q}.`,
     attendCondition: (a, q) => `**${a}** attend que cette condition soit vraie : ${q}.`,
     envoie: (a, q) => `**${a}** envoie un message, sans attendre de réponse : ${q}.`,
+    franchit: (q) => `Étape clé franchie : **${q}**.`,
     faitRemonter: (a, q) => `**${a}** fait remonter un problème, et l’on continue sans attendre : ${q}.`,
+    faitRemonterEtArrete: (a, q) => `**${a}** fait remonter un problème, et le sous-processus s’arrête là : ${q}.`,
+    siRemonteEtArrete: (q) => `Quand une étape fait remonter un problème${q ? ` (${q})` : ''}, on arrête là le sous-processus :`,
     siRemonte: (q) => `Quand une étape fait remonter un problème${q ? ` (${q})` : ''}, on le traite à côté, sans arrêter le sous-processus :`,
     remonteeTraitee: 'le problème est traité ; le sous-processus, lui, a continué.',
     finParMessage: ' (et l’on envoie un message en s’arrêtant)',
@@ -227,8 +247,8 @@ const MOTS: Record<Langue, Mots> = {
 
     siRelanceRepetee: (q) => `Tant que ce n’est pas fini, on relance à chaque délai (${q}), sans l’abandonner :`,
     relanceRepeteeFaite: 'cette relance s’arrête là ; une autre repartira au prochain délai si le travail n’est toujours pas fini.',
-    pourChaqueDuCadre: (q, ensemble) => `Les étapes ci-dessous sont refaites pour chaque ${q}, ${ensemble ? 'tous en même temps' : 'l’un après l’autre'} ; on poursuit quand tous sont faits.`,
-    pourChaque: (q, ensemble) => `Pour chaque ${q}, ${ensemble ? 'tous en même temps' : 'l’un après l’autre'} ; on poursuit quand tous sont faits.`,
+    pourChaqueDuCadre: (q, mode) => mode === 'tant-que' ? `Les étapes ci-dessous sont faites une première fois, puis refaites tant que : ${q}. On poursuit dès que ce n’est plus vrai.` : `Les étapes ci-dessous sont refaites pour chaque ${q}, ${mode === 'en-meme-temps' ? 'tous en même temps' : 'l’un après l’autre'} ; on poursuit quand tous sont faits.`,
+    pourChaque: (q, mode) => mode === 'tant-que' ? `À refaire tant que : ${q}. On poursuit dès que ce n’est plus vrai.` : `Pour chaque ${q}, ${mode === 'en-meme-temps' ? 'tous en même temps' : 'l’un après l’autre'} ; on poursuit quand tous sont faits.`,
     enMemeTemps: 'En même temps :',
     lit: (n) => `S’appuie sur le document : ${n}.`,
     produit: (n) => `Produit le document : ${n}.`,
@@ -259,16 +279,25 @@ const MOTS: Record<Langue, Mots> = {
     acteurs: 'Actors',
     etapes: 'Steps',
     aucuneEtape: 'No step has been told yet.',
+    aToutMoment: 'At any time',
+    siATOutMoment: (nature, q, de, aCote, a) =>
+      `${{ message: 'If this message arrives', echeance: 'If this time is reached', condition: 'If this condition becomes true' }[nature]} (${q})${de && `, sent by ${de} outside the process`}, wherever things stand, ${aCote ? 'handle it alongside, without stopping anything' : 'everything stops'}; **${a}** takes care of it:`,
+    apresLeMoment: (aCote) => (aCote ? 'this is handled; the process itself went on.' : 'the process ends there.'),
     fait: (a, q) => `**${a}**: ${q}.`,
     faitALEcran: (a, q) => `**${a}** (on screen): ${q}.`,
     faitALaMain: (a, q) => `**${a}** (by hand, no software): ${q}.`,
     faitSelonLaRegle: (a, q) => `**${a}** (applying the rule): ${q}.`,
+    faitUnEnvoi: (a, q) => `**${a}** (sending work): ${q}.`,
+    faitUneReception: (a, q) => `**${a}** (receiving work): ${q}.`,
     faitSeul: (a, q) => `**${a}** (software, no one steps in): ${q}.`,
     attendEcheance: (a, q) => `**${a}** waits for a date or a delay: ${q}.`,
     attendMessage: (a, q) => `**${a}** waits for an answer: ${q}.`,
     attendCondition: (a, q) => `**${a}** waits for this condition to be true: ${q}.`,
     envoie: (a, q) => `**${a}** sends a message, with no answer awaited: ${q}.`,
+    franchit: (q) => `Milestone reached: **${q}**.`,
     faitRemonter: (a, q) => `**${a}** escalates an issue, and work goes on without waiting: ${q}.`,
+    faitRemonterEtArrete: (a, q) => `**${a}** escalates an issue, and the sub-process stops there: ${q}.`,
+    siRemonteEtArrete: (q) => `When a step escalates an issue${q ? ` (${q})` : ''}, the sub-process stops there:`,
     siRemonte: (q) => `When a step escalates an issue${q ? ` (${q})` : ''}, it is handled alongside, without stopping the sub-process:`,
     remonteeTraitee: 'the issue is handled; the sub-process itself went on.',
     finParMessage: ' (and a message is sent on stopping)',
@@ -330,8 +359,8 @@ const MOTS: Record<Langue, Mots> = {
     conditionDuCadreTraitee: 'it has been dealt with; the sub-process itself goes on.',
     siRelanceRepetee: (q) => `As long as it is not done, follow up at every delay (${q}), without dropping it:`,
     relanceRepeteeFaite: 'this follow-up stops there; another will fire at the next delay if the work is still not done.',
-    pourChaqueDuCadre: (q, together) => `The steps below are done again for each ${q}, ${together ? 'all at the same time' : 'one after the other'}; go on when all are done.`,
-    pourChaque: (q, together) => `For each ${q}, ${together ? 'all at the same time' : 'one after the other'}; go on when all are done.`,
+    pourChaqueDuCadre: (q, mode) => mode === 'tant-que' ? `The steps below are done once, then again as long as: ${q}. Go on as soon as this is no longer true.` : `The steps below are done again for each ${q}, ${mode === 'en-meme-temps' ? 'all at the same time' : 'one after the other'}; go on when all are done.`,
+    pourChaque: (q, mode) => mode === 'tant-que' ? `Do it again as long as: ${q}. Go on as soon as this is no longer true.` : `For each ${q}, ${mode === 'en-meme-temps' ? 'all at the same time' : 'one after the other'}; go on when all are done.`,
     enMemeTemps: 'At the same time:',
     lit: (n) => `Relies on the document: ${n}.`,
     produit: (n) => `Produces the document: ${n}.`,
@@ -375,6 +404,8 @@ const rediger = (
   nomDe: (id: Id) => string | null,
   /** Dans un sous-processus : son acteur, qui fait tout ce qu'il contient. */
   impose?: string,
+  /** Dans un sous-processus qu'un problème qui remonte arrête : l'étape qui le fait remonter le dit. */
+  escaladeFinit = false,
 ): { lignes: string[]; acteur: string } => {
   const lignes: string[] = [];
   let acteur = acteurHerite;
@@ -388,7 +419,7 @@ const rediger = (
       lignes.push(`${puce}${m.enMemeTemps}`);
       etape.chemins.forEach((chemin, k) => {
         lignes.push(`${sous}- ${m.chemin(k + 1)}`);
-        const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose);
+        const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
         lignes.push(...(suite.lignes.length ? suite.lignes : [`${sous}  ${m.onReprend}`]));
       });
       lignes.push(`${sous}${m.rejoignent}`);
@@ -399,8 +430,8 @@ const rediger = (
     const qui = dit(acteur, m);
     switch (etape.type) {
       case 'activite':
-        lignes.push(puce + { personne: m.fait, ecran: m.faitALEcran, main: m.faitALaMain, logiciel: m.faitSeul, regle: m.faitSelonLaRegle }[etape.executant](qui, dit(etape.libelle, m)));
-        if (etape.repetition) lignes.push(`${sous}- ${m.pourChaque(dit(etape.repetition.quoi, m), etape.repetition.mode === 'en-meme-temps')}`);
+        lignes.push(puce + { personne: m.fait, ecran: m.faitALEcran, main: m.faitALaMain, logiciel: m.faitSeul, regle: m.faitSelonLaRegle, envoi: m.faitUnEnvoi, reception: m.faitUneReception }[etape.executant](qui, dit(etape.libelle, m) + (etape.partenaire?.trim() ? (etape.executant === 'envoi' ? m.aPartenaire : m.dePartenaire)(dit(etape.partenaire, m)) : '')));
+        if (etape.repetition) lignes.push(`${sous}- ${m.pourChaque(dit(etape.repetition.quoi, m), etape.repetition.mode)}`);
         for (const doc of etape.documents ?? []) lignes.push(`${sous}- ${(estUneBase(doc) ? (doc.sens === 'lu' ? m.consulte : m.metAJour) : doc.sens === 'lu' ? m.lit : m.produit)(dit(doc.nom, m))}`);
         // Chaque imprévu se lit sous l'activité qu'il interrompt, comme une réponse sous sa question.
         for (const imprevu of etape.imprevus ?? []) {
@@ -414,7 +445,7 @@ const rediger = (
                 ? m.siRelanceRepetee
                 : { delai: m.siTropLong, echec: m.siEchec, relance: m.siRelance, escalade: m.siRemonte }[imprevu.nature];
           lignes.push(`${sous}- ${si(dit(imprevu.libelle, m))}`);
-          const suite = rediger(imprevu.etapes, acteur, `${sous}  `, m, nomDe, impose);
+          const suite = rediger(imprevu.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           lignes.push(...suite.lignes);
           const issue =
             imprevu.nature === 'relance'
@@ -442,13 +473,16 @@ const rediger = (
       case 'envoi':
         lignes.push(puce + m.envoie(qui, dit(etape.libelle, m) + (etape.partenaire?.trim() ? m.aPartenaire(dit(etape.partenaire, m)) : '')));
         break;
+      case 'jalon':
+        lignes.push(puce + m.franchit(dit(etape.libelle, m)));
+        break;
       case 'escalade':
-        lignes.push(puce + m.faitRemonter(qui, dit(etape.libelle, m)));
+        lignes.push(puce + (escaladeFinit ? m.faitRemonterEtArrete : m.faitRemonter)(qui, dit(etape.libelle, m)));
         break;
       case 'appel': {
         const appele = etape.processusId ? nomDe(etape.processusId) : null;
         lignes.push(puce + (appele === null ? m.lanceAChoisir(qui) : `${m.lance(qui, appele)} (${m.decritPlusBas}).`));
-        if (etape.repetition) lignes.push(`${sous}- ${m.pourChaque(dit(etape.repetition.quoi, m), etape.repetition.mode === 'en-meme-temps')}`);
+        if (etape.repetition) lignes.push(`${sous}- ${m.pourChaque(dit(etape.repetition.quoi, m), etape.repetition.mode)}`);
         // Ce qu'on fait s'il échoue, s'il tarde ou si un message arrive se lit ici, chez celui qui appelle, et non dans la procédure du processus appelé.
         for (const imprevu of etape.imprevus ?? []) {
           const repete = imprevu.repete === true;
@@ -460,7 +494,7 @@ const rediger = (
             : imprevu.nature === 'message' ? m.siMessageDeLAppel(quoi, imprevu.partenaire?.trim() ? dit(imprevu.partenaire, m) : '', aCote)
             : m.siLAppeleEchoue(quoi);
           lignes.push(`${sous}- ${si}`);
-          const suite = rediger(imprevu.etapes, acteur, `${sous}  `, m, nomDe, impose);
+          const suite = rediger(imprevu.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           const issue = imprevu.nature === 'relance' ? m.relanceDeLAppelFaite(repete) : aCote ? m.messageDeLAppelTraite : imprevu.fin === null ? m.onReprend : seTermine(imprevu.fin, m);
           lignes.push(...suite.lignes, `${sous}  ${suite.lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`);
         }
@@ -469,8 +503,8 @@ const rediger = (
       case 'sous-processus': {
         // Ses étapes se lisent en retrait, toutes chez son acteur : il en répond.
         lignes.push(puce + m.mene(qui, etape.libelle.trim() ? echapperMarkdown(etape.libelle.trim().replace(/\s+/g, ' ')) : m.aPreciser, etape.replie === true));
-        if (etape.repetition) lignes.push(`${sous}- ${m.pourChaqueDuCadre(dit(etape.repetition.quoi, m), etape.repetition.mode === 'en-meme-temps')}`);
-        const contenu = rediger(etape.chemins[0]?.etapes ?? [], acteur, sous, m, nomDe, acteur);
+        if (etape.repetition) lignes.push(`${sous}- ${m.pourChaqueDuCadre(dit(etape.repetition.quoi, m), etape.repetition.mode)}`);
+        const contenu = rediger(etape.chemins[0]?.etapes ?? [], acteur, sous, m, nomDe, acteur, escaladeArrete(etape));
         lignes.push(...contenu.lignes, `${sous}${m.finDuSousProcessus}`);
         // Ce qu'on fait quand un problème remonte, quand un message arrive, quand une condition devient vraie, quand il traîne, prend trop de temps ou échoue : hors du cadre, chacun avec son « Qui ? ».
         for (const imprevu of etape.imprevus ?? []) {
@@ -483,11 +517,11 @@ const rediger = (
             : imprevu.nature === 'message'
               ? (imprevu.sansInterrompre ? m.siMessageACoteDuCadre : m.siMessageDuCadre)(dit(imprevu.libelle, m), imprevu.partenaire?.trim() ? dit(imprevu.partenaire, m) : '')
             : imprevu.nature === 'condition' ? (imprevu.sansInterrompre ? m.siConditionACoteDuCadre : m.siConditionDuCadre)(dit(imprevu.libelle, m))
-            : m.siRemonte(nomme);
+            : (interrompt(imprevu) ? m.siRemonteEtArrete : m.siRemonte)(nomme);
           lignes.push(`${sous}- ${si}`);
-          const suite = rediger(imprevu.etapes, acteur, `${sous}  `, m, nomDe, impose);
+          const suite = rediger(imprevu.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           const issue =
-            imprevu.nature === 'escalade' ? m.remonteeTraitee
+            imprevu.nature === 'escalade' && !interrompt(imprevu) ? m.remonteeTraitee
             : imprevu.nature === 'relance' ? m.relanceDuCadreFaite(repete)
             : imprevu.nature === 'message' && imprevu.sansInterrompre ? m.messageDuCadreTraite
             : imprevu.nature === 'condition' && imprevu.sansInterrompre ? m.conditionDuCadreTraitee
@@ -499,7 +533,7 @@ const rediger = (
       case 'reprise': {
         const [corps, correction] = etape.chemins;
         lignes.push(puce + m.aRefaire);
-        const fait = rediger(corps?.etapes ?? [], acteur, sous, m, nomDe, impose);
+        const fait = rediger(corps?.etapes ?? [], acteur, sous, m, nomDe, impose, escaladeFinit);
         lignes.push(...fait.lignes);
         // Le contrôle est l'étape qui suit le corps ; ses deux réponses en dessous.
         const rang = `${(corps?.etapes.length ?? 0) + 1}. `;
@@ -507,7 +541,7 @@ const rediger = (
         const question = etape.libelle.trim() ? echapperMarkdown(etape.libelle.trim().replace(/\s+/g, ' ')) : `_${m.aPreciser}_`;
         lignes.push(`${sous}${rang}${m.verifie(qui, question)}`);
         lignes.push(`${sousControle}- ${m.poursuit(dit(etape.sortie, m))}`);
-        const corrige = rediger(correction?.etapes ?? [], acteur, `${sousControle}  `, m, nomDe, impose);
+        const corrige = rediger(correction?.etapes ?? [], acteur, `${sousControle}  `, m, nomDe, impose, escaladeFinit);
         if (!corrige.lignes.length) lignes.push(`${sousControle}- ${m.recommence(dit(etape.retour, m))} ${m.refaire}`);
         else {
           lignes.push(`${sousControle}- ${m.recommence(dit(etape.retour, m))}`, ...corrige.lignes);
@@ -520,7 +554,7 @@ const rediger = (
         for (const chemin of etape.chemins) {
           const deQui = chemin.nature === 'message' && chemin.partenaire?.trim() ? m.dePartenaire(dit(chemin.partenaire, m)) : '';
           lignes.push(`${sous}- ${chemin.nature === 'condition' ? m.siVraiEnPremier(dit(chemin.libelle, m)) : m.siArriveEnPremier(dit(chemin.libelle, m) + deQui)}`);
-          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose);
+          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           lignes.push(...suite.lignes);
           const issue = chemin.fin === null ? m.onReprend : seTermine(chemin.fin, m);
           lignes.push(`${sous}  ${suite.lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`);
@@ -531,7 +565,7 @@ const rediger = (
         lignes.push(puce + m.selonLeCas(qui, question));
         for (const chemin of etape.chemins) {
           lignes.push(`${sous}- ${chemin.parDefaut ? m.autresCas(chemin.condition.trim() && dit(chemin.condition, m)) : m.siCondition(dit(chemin.condition, m))}`);
-          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose);
+          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           lignes.push(...(suite.lignes.length ? suite.lignes : [`${sous}  ${m.onReprend.charAt(0).toUpperCase()}${m.onReprend.slice(1)}`]));
         }
         lignes.push(`${sous}${m.rejoignentPris}`);
@@ -542,7 +576,7 @@ const rediger = (
         lignes.push(puce + m.seDemande(qui, question));
         for (const chemin of etape.chemins) {
           lignes.push(`${sous}- ${chemin.parDefaut ? m.autresCas(chemin.reponse.trim() && dit(chemin.reponse, m)) : m.siReponse(dit(chemin.reponse, m))}`);
-          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose);
+          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           lignes.push(...suite.lignes);
           const issue = chemin.fin === null ? m.onReprend : seTermine(chemin.fin, m);
           lignes.push(`${sous}  ${suite.lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`);
@@ -554,6 +588,28 @@ const rediger = (
   });
   return { lignes, acteur };
 };
+
+/** Ce qui peut arriver à tout moment, après la suite des étapes : chaque événement, qui s'en charge, et ce qu'il fait. */
+const momentsDe = (processus: Processus, m: Mots, nomDe: (id: Id) => string | null): string[] =>
+  processus.aToutMoment
+    ? [
+        '',
+        `## ${m.aToutMoment}`,
+        '',
+        ...processus.aToutMoment.flatMap((moment) => {
+          const { nature, sansInterrompre, partenaire } = moment.evenement;
+          const aCote = sansInterrompre === true;
+          const { lignes } = rediger(moment.chemins[0]?.etapes ?? [], moment.acteur, '  ', m, nomDe, moment.acteur);
+          const issue = m.apresLeMoment(aCote);
+          return [
+            `- ${m.siATOutMoment(nature, dit(moment.libelle, m), nature === 'message' && partenaire?.trim() ? dit(partenaire, m) : '', aCote, dit(moment.acteur, m))}`,
+            ...(moment.notes ?? []).map((n) => `  - ${m.note(dit(n.texte, m))}`),
+            ...lignes,
+            `  ${lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`,
+          ];
+        }),
+      ]
+    : [];
 
 const fiche = (processus: Processus, m: Mots, nomDe: (id: Id) => string | null, appele: boolean, image: string | null): string => {
   const lesActeurs = acteurs(processus).map((a) => echapperMarkdown(a));
@@ -583,6 +639,7 @@ const fiche = (processus: Processus, m: Mots, nomDe: (id: Id) => string | null, 
     ...(lignes.length ? lignes : [m.aucuneEtape]),
     '',
     m.fin(dit(processus.resultat, m)),
+    ...momentsDe(processus, m, nomDe),
     ...rejoues(processus, m),
   ].join('\n');
 };

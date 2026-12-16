@@ -88,7 +88,7 @@ describe('à l’écran, ou à la main ?', () => {
   it('une étape encore vide quitte le couloir de la personne pour un logiciel, et y revient', () => {
     const gen = compteur();
     const p = processusAvec(gen, [creerActivite(gen, 'Accueil')]);
-    const dire = (q: typeof p, mot: Executant) => {
+    const dire = (q: typeof p, mot: Exclude<Executant, 'envoi' | 'reception'>) => {
       const r = changerDeMot(q, q.etapes[0]!.id, mot, gen, 'Accueil');
       if (!r.ok) throw new Error(r.refus.motif);
       return r.valeur;
