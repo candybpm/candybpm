@@ -34,6 +34,7 @@ import {
   type NatureDAttente,
   type Processus,
   type ModeDeRepetition,
+  autresReponses,
 } from './recit';
 
 export type Geste = 'faire' | 'attendre' | 'prevenir' | 'separer' | 'recommencer' | 'regrouper';
@@ -295,7 +296,7 @@ const perdues = (avant: Etape, apres: Etape): Perte[] => {
   const chemins = cheminsDe(avant);
   const entrees =
     avant.type === 'reprise'
-      ? [avant.sortie, avant.retour]
+      ? [avant.sortie, avant.retour, ...autresReponses(avant).map((c) => c.reponse)]
       : avant.type === 'decision' || avant.type === 'inclusive' || avant.type === 'course'
         ? avant.chemins.map((c) => ('reponse' in c ? c.reponse : 'condition' in c ? c.condition : c.libelle))
         : [];

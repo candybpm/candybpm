@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import {
+  autresReponses,
   accepteLImprevu,
   acteurs,
   aDesBords,
@@ -16,6 +17,9 @@ import {
   motDeLaListe,
   instantOuTravail,
   estUnEchange,
+  estUnRenvoi,
+  etapesARejoindre,
+  finNommee,
   peutSeDire,
   type Atelier,
   type ATOutMoment,
@@ -25,6 +29,7 @@ import {
   type CheminDeDecision,
   type CheminInclusif,
   type Fin,
+  type Issue as IssueDeChemin,
   type Geste,
   type Mot,
   type Perte,
@@ -48,6 +53,7 @@ import { chercherUnGeste, genreDeLEscalade, genreDuBord, genreDuMoment, GENRE_DE
 import { Conseil, type SurEcarter } from './Conseil';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
+import { nommerLEtape } from '../textes/dire';
 import type { Textes } from '../textes/fr';
 import { Vignette, VignetteDeBase, VignetteDeDocument, VignetteDeNote, VignetteParDefaut } from './Symbole';
 import type { NomDIcone } from './icones-lucide';
@@ -70,7 +76,7 @@ export interface Gestes {
   readonly retirerChemin: (cheminId: Id) => void;
   readonly reformulerChemin: (
     cheminId: Id,
-    mots: { reponse?: string; condition?: string; libelle?: string; nature?: NatureDAttente; fin?: Fin | null; repete?: boolean; sansInterrompre?: boolean; partenaire?: string; parDefaut?: boolean },
+    mots: { reponse?: string; condition?: string; libelle?: string; nature?: NatureDAttente; fin?: IssueDeChemin | null; repete?: boolean; sansInterrompre?: boolean; partenaire?: string; parDefaut?: boolean },
   ) => void;
   /** Prévoit ce qu'on fait si une activité prend trop de temps ou échoue. */
   readonly ajouterImprevu: (etapeId: Id, nature: NatureDImprevu) => void;
@@ -247,9 +253,16 @@ export const Texte = ({
 /**
  * Le focus vient-il du clavier ? Choisir une étape déplie ses conseils au-dessus de ce qu'on vise : fait à l'appui
  * de la souris, ce dépliement déplace le bouton avant qu'on le relâche, et le clic se perd. À la souris, l'étape se
- * choisit donc au clic, une fois le geste fait ; au clavier (et dans un champ, où l'on écrit), dès le focus.
+ * choisit donc au clic, une fois le geste fait ; au clavier, dès le focus. Un champ où l'on écrit se dit toujours
+ * « focus-visible », même à la souris : tant que le bouton y est enfoncé, on attend le clic aussi.
  */
+let appuiDansUnChamp = false;
+const suivreLAppui = (e: Event): void => {
+  appuiDansUnChamp = e.type === 'mousedown' && e.target instanceof Element && e.target.matches('input, textarea');
+};
+const GESTES_SUIVIS = ['mousedown', 'mouseup', 'dragend', 'keydown'] as const;
 const parLeClavier = (cible: EventTarget): boolean => {
+  if (appuiDansUnChamp) return false;
   try {
     return !(cible instanceof Element) || cible.matches(':focus-visible');
   } catch {
@@ -377,7 +390,7 @@ const Ensuite = ({
   if (auBoutDuFil)
     return (
       <div onKeyDown={refermer}>
-        <button type="button" aria-expanded={ouvert} onClick={() => ouvrir(!ouvert)} className={`group/suite ${GRILLE} w-full items-center text-left`}>
+        <button type="button" data-guide="ensuite" aria-expanded={ouvert} onClick={() => ouvrir(!ouvert)} className={`group/suite ${GRILLE} w-full items-center text-left`}>
           <span className="grid justify-center">
             <span
               className={`grid h-7 w-7 place-items-center rounded-full border-[1.5px] border-dashed text-[15px] leading-none transition-all ${
@@ -464,7 +477,7 @@ const Qui = ({ etape, ctx }: { etape: Exclude<Etape, { type: 'parallele' }>; ctx
       </span>
     );
   return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+    <span className="rappel inline-flex min-w-0 max-w-full items-center gap-2" data-question={etape.acteur ? qui : undefined}>
       <Pastille teinte={teinteDe(ctx.teintes, etape.acteur)} />
       <Blanc
         valeur={etape.acteur}
@@ -496,6 +509,7 @@ const Phrase = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
         <>
           <Chapeau>
             <Qui etape={etape} ctx={ctx} />
+            <span data-fait={etape.executant}>{t.recit.fait[etape.executant]}</span>
           </Chapeau>
           <Texte
             valeur={etape.libelle}
@@ -694,7 +708,7 @@ const CHAUD = 'bg-chaud-doux';
 
 /**
  * Une reprise se raconte dans l'ordre où elle se vit : ce qu'on fait, le contrôle, la réponse
- * qui poursuit, et celle qui fait corriger puis recommencer.
+ * qui poursuit, celle qui fait corriger puis recommencer, et les autres, qui sortent de la boucle.
  */
 const LaReprise = ({ etape, ctx }: { etape: Extract<Etape, { type: 'reprise' }>; ctx: Contexte }) => {
   const { gestes, t } = ctx;
@@ -743,6 +757,7 @@ const LaReprise = ({ etape, ctx }: { etape: Extract<Etape, { type: 'reprise' }>;
           {t.recit.onRecommence}
         </p>
       </div>
+      <LesChemins etape={etape} chemins={autresReponses(etape)} depuis={2} invite={t.recit.autreReponse} ctx={ctx} />
     </div>
   );
 };
@@ -817,7 +832,8 @@ const LeChemin = ({ etape, chemin, rang, ctx }: { etape: Etape; chemin: Chemin; 
       <EnteteDeBranche
         retirer={
           <>
-            {(deDecision || inclusif) && <Sinon actif={parDefaut} t={t} surChange={(actif) => gestes.reformulerChemin(chemin.id, { parDefaut: actif })} />}
+            {/* Au contrôle d'une boucle, « sinon » ne se dit pas : la réponse qui poursuit tient déjà ce rôle. */}
+            {(deDecision || inclusif) && etape.type !== 'reprise' && <Sinon actif={parDefaut} t={t} surChange={(actif) => gestes.reformulerChemin(chemin.id, { parDefaut: actif })} />}
             <Outil nom={t.recit.retirerChemin} signe="x" inactif={seul} surClic={() => gestes.retirerChemin(chemin.id)} />
           </>
         }
@@ -885,12 +901,53 @@ const LeChemin = ({ etape, chemin, rang, ctx }: { etape: Etape; chemin: Chemin; 
   );
 };
 
-/** Ce qui se passe au bout d'un chemin de décision ou d'un secours : on reprend la suite, ou le processus se termine sur une issue nommée. */
+/** Des chemins l'un sous l'autre, et de quoi en ajouter un. `depuis` : le rang du premier dans son étape. */
+const LesChemins = ({ etape, chemins, depuis = 0, invite, ctx }: { etape: Etape; chemins: readonly Chemin[]; depuis?: number; invite: string; ctx: Contexte }) => (
+  <div className="min-w-0">
+    {chemins.length > 0 && (
+      <ul className="mb-2 grid min-w-0 gap-2">
+        {chemins.map((chemin, i) => (
+          <LeChemin key={chemin.id} etape={etape} chemin={chemin} rang={depuis + i} ctx={ctx} />
+        ))}
+      </ul>
+    )}
+    <button
+      type="button"
+      onClick={() => ctx.gestes.ajouterChemin(etape.id)}
+      className="rounded-full px-2 py-0.5 text-[12.5px] font-medium text-accent transition-colors hover:bg-accent-doux"
+    >
+      {invite}
+    </button>
+  </div>
+);
+
+/** Ce qui se passe au bout d'un chemin : on reprend la suite, le processus se termine sur une issue nommée, ou, pour une question, une course ou le contrôle d'une boucle, on rejoint une étape écrite ailleurs. */
 const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> | Imprevu | CheminDeCourse; ctx: Contexte }) => {
   const { gestes, t } = ctx;
   const nom = `issue-${chemin.id}`;
-  const termine = chemin.fin !== null;
-  const fin = chemin.fin;
+  // « On rejoint » ne s'écrit dans le récit qu'une fois l'étape choisie : d'ici là, le chemin garde ce qu'il avait.
+  const [enChoix, setEnChoix] = useState(false);
+  const possibles = useMemo(() => etapesARejoindre(ctx.processus, chemin.id), [ctx.processus, chemin.id]);
+  const visee = estUnRenvoi(chemin.fin) ? chemin.fin.rejoint : null;
+  const rejoint = enChoix || visee !== null;
+  const rejoindre = (id: string): void => {
+    setEnChoix(false);
+    gestes.reformulerChemin(chemin.id, { fin: { rejoint: id } });
+  };
+  const changerLaFin = (nouvelle: Fin | null): void => {
+    setEnChoix(false);
+    if (nouvelle !== null || chemin.fin !== null) gestes.reformulerChemin(chemin.id, { fin: nouvelle });
+  };
+  const fin = enChoix ? null : finNommee(chemin.fin);
+  const termine = fin !== null;
+  // Rangées par chemin : deux étapes du même nom se distinguent par l'endroit où elles sont écrites.
+  const rejoignables = new Set(possibles.map((p) => p.etape.id));
+  const parChemin = new Map<string, Etape[]>();
+  for (const { etape, chemin: ou, porteur } of rejoint ? possibles : []) {
+    const reponse = ou && ('reponse' in ou ? ou.reponse : 'libelle' in ou ? ou.libelle : '').trim();
+    const titre = porteur ? [nommerLEtape(t, porteur), reponse].filter(Boolean).join(' → ') : t.recit.dansLaSuite;
+    parChemin.set(titre, [...(parChemin.get(titre) ?? []), etape]);
+  }
   const dedans = ctx.chez !== undefined;
   // Dans un sous-processus, une fin ordinaire n'arrêterait que lui (BPMN) : on ne la propose pas, on laisse défaire celle qui y serait.
   // On y propose à la place l'échec : le sous-processus s'arrête, et son cadre le rattrape au-dehors.
@@ -899,7 +956,7 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
   const echoue = fin?.echec === true;
   // Dans une branche menée en même temps que d'autres, une fin arrête tout d'office : la jonction n'attend plus personne.
   const nouvelle: Fin = ctx.enMemeTemps ? { libelle: '', arreteTout: true } : { libelle: '' };
-  const option = 'flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent';
+  const option = 'flex cursor-pointer whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent';
   return (
     <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-1.5 text-[12.5px]">
       <legend className="float-left mr-0.5 text-encre-douce">{'reponse' in chemin
@@ -909,27 +966,65 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
           : chemin.nature === 'echeance' || chemin.nature === 'message' || chemin.nature === 'condition'
             ? t.recit.apresEvenement(chemin.libelle)
             : t.recit.apresSecours}</legend>
-      <span className="inline-flex rounded-full bg-feuille p-0.5 ring-1 ring-trait">
-        <label className={`${option} ${termine ? 'text-encre-douce hover:text-encre' : 'bg-accent-doux font-medium text-accent'}`}>
-          <input type="radio" name={nom} className="sr-only" checked={!termine} onChange={() => gestes.reformulerChemin(chemin.id, { fin: null })} />
+      <span className="inline-flex max-w-full flex-wrap rounded-[1.1rem] bg-feuille p-0.5 ring-1 ring-trait">
+        <label className={`${option} ${termine || rejoint ? 'text-encre-douce hover:text-encre' : 'bg-accent-doux font-medium text-accent'}`}>
+          <input type="radio" name={nom} className="sr-only" checked={!termine && !rejoint} onChange={() => changerLaFin(null)} />
           <Icone nom="arrow-down" taille={13} />
           {t.recit.onReprend}
         </label>
         {finPossible && (
           <label className={`${option} ${termine && !echoue ? 'bg-chaud-doux font-medium text-chaud' : 'text-encre-douce hover:text-encre'}`}>
-            <input type="radio" name={nom} className="sr-only" checked={termine && !echoue} onChange={() => (!termine || echoue) && gestes.reformulerChemin(chemin.id, { fin: nouvelle })} />
+            <input type="radio" name={nom} className="sr-only" checked={termine && !echoue} onChange={() => (!termine || echoue) && changerLaFin(nouvelle)} />
             <Vignette genre={(fin ?? nouvelle).arreteTout ? 'fin-arret' : 'fin'} taille={15} />
             {t.recit.onTermine}
           </label>
         )}
         {echecPossible && (
           <label data-echoue className={`${option} ${echoue ? 'bg-chaud-doux font-medium text-chaud' : 'text-encre-douce hover:text-encre'}`}>
-            <input type="radio" name={nom} className="sr-only" checked={echoue} onChange={() => !echoue && gestes.reformulerChemin(chemin.id, { fin: { libelle: fin?.libelle ?? '', echec: true } })} />
+            <input type="radio" name={nom} className="sr-only" checked={echoue} onChange={() => !echoue && changerLaFin({ libelle: fin?.libelle ?? '', echec: true })} />
             <Vignette genre="fin-erreur" taille={15} />
             {t.recit.onEchoue}
           </label>
         )}
+        {(rejoint || possibles.length > 0) && (
+          <label data-rejoint className={`${option} ${rejoint ? 'bg-accent-doux font-medium text-accent' : 'text-encre-douce hover:text-encre'}`}>
+            <input
+              type="radio"
+              name={nom}
+              className="sr-only"
+              checked={rejoint}
+              onChange={() => {
+                const [seule, autre] = possibles;
+                if (seule && !autre) rejoindre(seule.etape.id);
+                else setEnChoix(true);
+              }}
+            />
+            <Vignette genre="jonction-aiguillage" taille={15} />
+            {t.recit.onRejoint}
+          </label>
+        )}
       </span>
+      {rejoint && (
+        <select
+          aria-label={t.recit.etapeRejointe}
+          value={visee !== null && rejoignables.has(visee) ? visee : ''}
+          autoFocus={enChoix}
+          onChange={(e) => e.target.value && rejoindre(e.target.value)}
+          className="blanc max-w-full min-w-0 cursor-pointer truncate pr-1 text-[13.5px] font-medium text-encre"
+        >
+          <option value="">{t.recit.rejoindreLaquelle}</option>
+          {[...parChemin].map(([ou, etapes]) => (
+            <optgroup key={ou} label={ou}>
+              {etapes.map((etape) => (
+                <option key={etape.id} value={etape.id}>
+                  {nommerLEtape(t, etape)}
+                  {acteurDe(etape).trim() ? ` (${acteurDe(etape).trim()})` : ''}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      )}
       {fin !== null && (
         <Blanc
           valeur={fin.libelle}
@@ -1662,18 +1757,12 @@ const Ligne = ({ etape, rang, total, conteneur, ctx, acteurDAvant }: { etape: Et
       {chemins.length > 0 && (
         <div className={`${SOUS} mt-2 min-w-0`}>
           {etape.type === 'inclusive' && <p className="mb-1.5 px-1.5 text-[12.5px] leading-snug text-encre-douce">{t.recit.inclusiveAide}</p>}
-          <ul className="grid min-w-0 gap-2">
-            {chemins.map((chemin, i) => (
-              <LeChemin key={chemin.id} etape={etape} chemin={chemin} rang={i} ctx={ctx} />
-            ))}
-          </ul>
-          <button
-            type="button"
-            onClick={() => gestes.ajouterChemin(etape.id)}
-            className="mt-2 rounded-full px-2 py-0.5 text-[12.5px] font-medium text-accent transition-colors hover:bg-accent-doux"
-          >
-            {etape.type === 'decision' ? t.recit.autreReponse : etape.type === 'course' ? t.recit.autreEvenement : etape.type === 'inclusive' ? t.recit.autreCondition : t.recit.autreTravail}
-          </button>
+          <LesChemins
+            etape={etape}
+            chemins={chemins}
+            invite={etape.type === 'decision' ? t.recit.autreReponse : etape.type === 'course' ? t.recit.autreEvenement : etape.type === 'inclusive' ? t.recit.autreCondition : t.recit.autreTravail}
+            ctx={ctx}
+          />
         </div>
       )}
       {choisie && (
@@ -2015,6 +2104,18 @@ export const Recit = (props: Proprietes) => {
     const mesure = new ResizeObserver(([e]) => e && recit.current?.style.setProperty('--entete', `${Math.ceil(e.borderBoxSize[0]?.blockSize ?? 0)}px`));
     mesure.observe(entete.current);
     return () => mesure.disconnect();
+  }, []);
+  // Le récit sait aussi que la souris est enfoncée : il ne se laisse alors plus glisser par le navigateur (styles.css).
+  useEffect(() => {
+    const suivre = (e: Event) => {
+      suivreLAppui(e);
+      recit.current?.toggleAttribute('data-appui', e.type === 'mousedown');
+    };
+    for (const geste of GESTES_SUIVIS) document.addEventListener(geste, suivre, true);
+    return () => {
+      for (const geste of GESTES_SUIVIS) document.removeEventListener(geste, suivre, true);
+      appuiDansUnChamp = false;
+    };
   }, []);
   return (
     <div ref={recit} data-recit data-acteur-montre={ctx.acteurMontre ?? undefined}>

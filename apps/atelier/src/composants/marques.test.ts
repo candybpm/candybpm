@@ -23,7 +23,7 @@ describe('les cadres sur la capture', () => {
     const gestes: string[] = [];
     const pinceau = { fillRect: () => gestes.push(`aplat ${String(pinceau.fillStyle)}`), strokeRect: () => gestes.push('contour'), fillStyle: '' };
     const cadre = { x: 0, y: 0, largeur: 10, hauteur: 10 };
-    peindreLesMarques(pinceau as unknown as CanvasRenderingContext2D, [{ ...cadre, outil: 'entourer' }, { ...cadre, outil: 'masquer' }], 3);
+    peindreLesMarques(pinceau as unknown as CanvasRenderingContext2D, [{ ...cadre, outil: 'entourer' }, { ...cadre, outil: 'masquer' }], 3, '#e6096b');
 
     expect(gestes).toEqual(['aplat #111827', 'contour']);
   });

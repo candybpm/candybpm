@@ -6,7 +6,7 @@ import { Icone } from './Icone';
  * Confirmer un geste qu'on ne veut pas faire par mégarde : il faut taper le mot demandé
  * (« SUPPRIMER », ou « DELETE » en anglais). Échap ou « Annuler » referment sans rien faire.
  */
-export const Confirmer = ({ titre, explication, surConfirmer, surAnnuler }: { titre: string; explication: string; surConfirmer: () => void; surAnnuler: () => void }) => {
+export const Confirmer = ({ titre, explication, bouton, surConfirmer, surAnnuler }: { titre: string; explication: string; /** À la place de « Supprimer définitivement », quand on peut revenir en arrière. */ bouton?: string | undefined; surConfirmer: () => void; surAnnuler: () => void }) => {
   const t = useTextes();
   const [mot, ecrire] = useState('');
   const idTitre = useId();
@@ -61,7 +61,7 @@ export const Confirmer = ({ titre, explication, surConfirmer, surAnnuler }: { ti
             className="flex items-center gap-1.5 rounded-lg bg-chaud px-3 py-1.5 text-[13.5px] font-medium text-feuille transition-opacity hover:opacity-90 disabled:opacity-35"
           >
             <Icone nom="trash-2" taille={15} />
-            {t.confirmer.supprimer}
+            {bouton ?? t.confirmer.supprimer}
           </button>
         </div>
       </form>

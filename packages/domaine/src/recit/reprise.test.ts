@@ -60,12 +60,14 @@ describe('le bloc de reprise', () => {
     expect(apres.chemins.map((c) => c.etapes.map((e) => (e.type === 'activite' ? e.libelle : '')))).toEqual([['Rédiger'], ['Corriger']]);
   });
 
-  it('garde ses deux chemins : on n’en ajoute ni n’en retire', () => {
+  it('garde son travail et ses corrections ; ce qu’on ajoute est une autre réponse du contrôle', () => {
     const gen = compteur();
     const r = creerReprise(gen);
     const p = processusAvec(gen, [r]);
 
-    expect(ajouterChemin(p, r.id, gen)).toMatchObject({ ok: false, refus: { motif: 'etape-sans-chemins' } });
+    const avec = trouverEtape(reussi(ajouterChemin(p, r.id, gen)).etapes, r.id) as Reprise;
+    expect(avec.chemins.slice(0, 2)).toEqual(r.chemins);
+    expect(avec.chemins[2]).toMatchObject({ reponse: '', etapes: [], fin: null });
     expect(retirerChemin(p, r.chemins[1]!.id)).toMatchObject({ ok: false, refus: { motif: 'chemins-fixes', etapeId: r.id } });
   });
 

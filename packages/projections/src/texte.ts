@@ -46,3 +46,7 @@ export const couperSansDeborder = (texte: string, parLigne: number, lignes: numb
  * fait que la place réservée contient toujours le texte dessiné.
  */
 export const largeurDuTexte = (ligne: string, taille: number, gras = false): number => ligne.length * taille * (gras ? 0.62 : 0.56);
+
+/** Coupe un texte aux mots, à une largeur donnée, sans limite de lignes : ce que font les outils qui ouvrent l'export. */
+export const couperEnLargeur = (texte: string, largeur: number, taille: number): string[] =>
+  couperSansDeborder(texte, Math.floor(largeur / largeurDuTexte('m', taille)), Infinity);

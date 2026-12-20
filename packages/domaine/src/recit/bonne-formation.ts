@@ -42,13 +42,17 @@
  * est dehors, dans le processus qui l'entoure, et n'est pas soumis aux règles de son
  * contenu.
  *
+ * - renvoi-impossible : un chemin rejoint une étape qui n'existe plus, qui est sur un autre
+ *   fil, ou qui ramène à lui. Voir `renvois.ts`.
+ *
  * Un échec arrête tout ce qui est en cours dans son sous-processus, comme une fin qui
  * arrête tout le fait du processus : il se pose dans une branche « en même temps », et
  * les règles de ces blocs le traitent comme elle. Un problème qui remonte fait de même quand
  * le bord de son sous-processus dit qu'il l'arrête : rien ne suit l'étape qui le lance.
  */
 
-import { cheminsDe, echecsDuCadre, escaladeArrete, escaladesDuCadre, estATOutMoment, interrompt, parcourir, toutesLesEtapes, type Etape, type Fin, type Id, type Processus, type SousProcessus } from './recit';
+import { autresReponses, cheminsDe, echecsDuCadre, escaladeArrete, escaladesDuCadre, estATOutMoment, finNommee, interrompt, parcourir, toutesLesEtapes, type Etape, type Id, type Issue, type Processus, type SousProcessus } from './recit';
+import { etapesRejointes, examinerLesRenvois, type RenvoiImpossible } from './renvois';
 
 export type Constat =
   | { readonly code: 'etape-inatteignable'; readonly etapeId: Id; /** Ce qui s'arrête avant elle est un problème qui remonte, et arrête le sous-processus. */ readonly apresEscalade?: true }
@@ -62,7 +66,8 @@ export type Constat =
   | { readonly code: 'escalade-jamais-lancee'; readonly etapeId: Id }
   | { readonly code: 'echec-hors-sous-processus'; readonly cheminId: Id }
   | { readonly code: 'echec-non-rattrape'; readonly cheminId: Id; readonly sousProcessusId: Id }
-  | { readonly code: 'echec-jamais-lance'; readonly etapeId: Id };
+  | { readonly code: 'echec-jamais-lance'; readonly etapeId: Id }
+  | ({ readonly code: 'renvoi-impossible' } & RenvoiImpossible);
 
 /*
  * Dans ce qui suit, `escaladeFinit` dit si ces étapes sont dans un sous-processus qu'un problème qui remonte arrête : une
@@ -70,7 +75,22 @@ export type Constat =
  */
 
 /** Vrai si, une fois cette suite d'étapes entamée, on n'en ressort jamais par la suite normale. */
-const suiteNeRendJamaisLaMain = (etapes: readonly Etape[], escaladeFinit: boolean): boolean => etapes.some((e) => neRendJamaisLaMain(e, escaladeFinit));
+const suiteNeRendJamaisLaMain = (etapes: readonly Etape[], escaladeFinit: boolean, cibles: ReadonlySet<Id>): boolean => {
+  let arretee = false;
+  for (const etape of etapes) {
+    // Ce qui suit un arrêt reprend vie si un chemin écrit ailleurs le rejoint, ou rejoint une étape qu'il contient.
+    if (arretee && !contientUneCible(etape, cibles)) continue;
+    arretee = neRendJamaisLaMain(etape, escaladeFinit, cibles);
+  }
+  return arretee;
+};
+
+/** Un chemin rejoint-il cette étape, ou une étape de ses chemins ? */
+const contientUneCible = (etape: Etape, cibles: ReadonlySet<Id>): boolean => {
+  let trouvee = false;
+  if (cibles.size) parcourir([etape], (e) => void (trouvee ||= cibles.has(e.id)));
+  return trouvee;
+};
 
 /** Vrai si cette suite d'étapes, une fois entamée, finit toujours sur une fin qui arrête tout. */
 const suiteArreteToujoursTout = (etapes: readonly Etape[], escaladeFinit: boolean): boolean => etapes.some((e) => arreteToujoursTout(e, escaladeFinit));
@@ -78,39 +98,45 @@ const suiteArreteToujoursTout = (etapes: readonly Etape[], escaladeFinit: boolea
 const arreteToujoursTout = (etape: Etape, escaladeFinit: boolean): boolean => {
   if (etape.type === 'escalade') return escaladeFinit;
   if (etape.type === 'decision' || etape.type === 'course')
-    return etape.chemins.length > 0 && etape.chemins.every((c) => (c.fin !== null && arreteTout(c.fin)) || suiteArreteToujoursTout(c.etapes, escaladeFinit));
+    return etape.chemins.length > 0 && etape.chemins.every((c) => arreteTout(c.fin) || suiteArreteToujoursTout(c.etapes, escaladeFinit));
   if (etape.type === 'parallele' || etape.type === 'inclusive') return etape.chemins.length > 0 && etape.chemins.every((c) => suiteArreteToujoursTout(c.etapes, escaladeFinit));
   if (etape.type === 'reprise') return suiteArreteToujoursTout(etape.chemins[0]?.etapes ?? [], escaladeFinit);
   return false;
 };
 
-const neRendJamaisLaMain = (etape: Etape, escaladeFinit: boolean): boolean => {
+const neRendJamaisLaMain = (etape: Etape, escaladeFinit: boolean, cibles: ReadonlySet<Id>): boolean => {
   if (etape.type === 'escalade') return escaladeFinit;
   // Une course, comme une décision, ne suit qu'un de ses chemins : elle s'arrête si tous s'arrêtent.
   if (etape.type === 'decision' || etape.type === 'course')
-    return etape.chemins.length > 0 && etape.chemins.every((c) => c.fin !== null || suiteNeRendJamaisLaMain(c.etapes, escaladeFinit));
+    return etape.chemins.length > 0 && etape.chemins.every((c) => c.fin !== null || suiteNeRendJamaisLaMain(c.etapes, escaladeFinit, cibles));
   // Un parallèle ne rend jamais la main seulement si aucun de ses chemins n'arrive à la jonction.
   // Un seul chemin perdu est un autre défaut, signalé à part : fin-dans-parallele.
   // Une passerelle inclusive suit au moins un chemin, peut-être tous : elle ne rend jamais la main si aucun n'arrive.
   // Un chemin qui arrête toujours tout ne mène pas à la jonction : elle ne l'attend pas, et les autres la franchissent.
   if (etape.type === 'parallele' || etape.type === 'inclusive')
-    return etape.chemins.length > 0 && etape.chemins.every((c) => suiteNeRendJamaisLaMain(c.etapes, escaladeFinit));
-  // Une reprise ne rend la main qu'en sortant du contrôle : si son corps s'arrête toujours, jamais.
-  if (etape.type === 'reprise') return suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? [], escaladeFinit);
+    return etape.chemins.length > 0 && etape.chemins.every((c) => suiteNeRendJamaisLaMain(c.etapes, escaladeFinit, cibles));
+  // Une reprise ne rend la main qu'en sortant du contrôle. Si son corps s'arrête toujours, il faut qu'un chemin écrit
+  // ailleurs rejoigne une étape d'une autre réponse, et que celle-ci reprenne la suite.
+  if (etape.type === 'reprise')
+    return (
+      suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? [], escaladeFinit, cibles) &&
+      autresReponses(etape).every((c) => c.fin !== null || !c.etapes.some((e) => contientUneCible(e, cibles)) || suiteNeRendJamaisLaMain(c.etapes, escaladeFinit, cibles))
+    );
   // Un sous-processus dont le contenu ne rend jamais la main peut encore la rendre par un chemin qui l'interrompt : son échec, son délai.
   if (etape.type === 'sous-processus') {
     const secours = (etape.imprevus ?? []).filter(interrompt);
-    return suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? [], escaladeArrete(etape)) && secours.every((i) => i.fin !== null || suiteNeRendJamaisLaMain(i.etapes, escaladeFinit));
+    return suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? [], escaladeArrete(etape), cibles) && secours.every((i) => i.fin !== null || suiteNeRendJamaisLaMain(i.etapes, escaladeFinit, cibles));
   }
   return false;
 };
 
 /** Une fin qui arrête tout ce qui est en cours autour d'elle : celle du processus, ou l'échec de son sous-processus. */
-const arreteTout = (fin: Fin): boolean => fin.arreteTout === true || fin.echec === true;
+const arreteTout = (issue: Issue | null): boolean => finNommee(issue)?.arreteTout === true || finNommee(issue)?.echec === true;
 
 export const verifierBonneFormation = (processus: Processus): Constat[] => {
   const constats: Constat[] = [];
   const vus = new Set<Id>();
+  const cibles = etapesRejointes(toutesLesEtapes(processus));
   const sousProcessusDe = new Map<Id, Extract<Etape, { type: 'sous-processus' }>>();
   parcourir(toutesLesEtapes(processus), (e) => {
     if (e.type === 'sous-processus' && !estATOutMoment(e)) sousProcessusDe.set(e.id, e);
@@ -130,6 +156,8 @@ export const verifierBonneFormation = (processus: Processus): Constat[] => {
       noter(etape.id);
       if (etape.type === 'activite') for (const d of etape.documents ?? []) noter(d.id);
       for (const n of etape.notes ?? []) noter(n.id);
+      // Rejointe par un chemin écrit ailleurs, une étape se fait même si la suite s'est arrêtée avant elle.
+      if (atteignable && cibles.has(etape.id)) vivant = true;
       if (atteignable && !vivant) constats.push({ code: 'etape-inatteignable', etapeId: etape.id, ...apresEscalade });
       if (etape.type === 'escalade' && !sousProcessusDe.has(sousProcessus ?? '')) constats.push({ code: 'escalade-hors-sous-processus', etapeId: etape.id });
       if (etape.type === 'sous-processus' && (etape.imprevus ?? []).some((i) => i.nature === 'escalade') && !escaladesDuCadre(etape).length)
@@ -138,14 +166,15 @@ export const verifierBonneFormation = (processus: Processus): Constat[] => {
         constats.push({ code: 'echec-jamais-lance', etapeId: etape.id });
       const dedans = etape.type === 'parallele' || etape.type === 'inclusive' ? etape : parallele;
       // Le contrôle d'une reprise suit son corps : si le corps s'arrête toujours, il n'est jamais atteint.
-      const controleMort = etape.type === 'reprise' && suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? [], escaladeFinit);
+      const controleMort = etape.type === 'reprise' && suiteNeRendJamaisLaMain(etape.chemins[0]?.etapes ?? [], escaladeFinit, cibles);
       if (controleMort && atteignable && vivant) constats.push({ code: 'controle-inatteignable', etapeId: etape.id });
       for (const [rang, chemin] of cheminsDe(etape).entries()) {
         noter(chemin.id);
         // Seul le contenu d'un sous-processus est dedans ; le chemin d'un imprévu posé sur son bord est dehors.
         const enfoui = etape.type === 'sous-processus' && rang === 0 ? etape.id : sousProcessus;
         // Une fin qui arrête tout emporte les autres chemins : la jonction n'attend plus personne.
-        if ('fin' in chemin && chemin.fin !== null && !arreteTout(chemin.fin) && dedans !== null)
+        const fin = 'fin' in chemin ? finNommee(chemin.fin) : null;
+        if (fin !== null && !arreteTout(fin) && dedans !== null)
           constats.push(
             dedans.type === 'inclusive'
               ? { code: 'fin-dans-inclusive', cheminId: chemin.id, inclusiveId: dedans.id }
@@ -153,31 +182,33 @@ export const verifierBonneFormation = (processus: Processus): Constat[] => {
           );
         if ((etape.type === 'parallele' || etape.type === 'inclusive') && suiteArreteToujoursTout(chemin.etapes, escaladeFinit))
           constats.push({ code: 'arret-certain-en-meme-temps', cheminId: chemin.id, blocId: etape.id });
-        if ('fin' in chemin && chemin.fin !== null && !chemin.fin.echec && enfoui !== null)
+        if (fin !== null && !fin.echec && enfoui !== null)
           constats.push({ code: 'fin-dans-sous-processus', cheminId: chemin.id, sousProcessusId: enfoui });
-        if ('fin' in chemin && chemin.fin?.echec) {
+        if (fin?.echec) {
           const cadre = enfoui === null ? undefined : sousProcessusDe.get(enfoui);
           if (!cadre) constats.push({ code: 'echec-hors-sous-processus', cheminId: chemin.id });
           else if (!(cadre.imprevus ?? []).some((i) => i.nature === 'echec')) constats.push({ code: 'echec-non-rattrape', cheminId: chemin.id, sousProcessusId: cadre.id });
         }
         // Les étapes d'un chemin sous une étape déjà inatteignable ne sont pas
         // signalées une à une : le constat porte sur la première, la cause.
-        visiter(chemin.etapes, dedans, vivant && !(controleMort && rang === 1), enfoui);
+        visiter(chemin.etapes, dedans, vivant && !(controleMort && rang >= 1), enfoui);
       }
-      if (neRendJamaisLaMain(etape, escaladeFinit)) {
+      const rejointeDedans = !vivant && contientUneCible(etape, cibles);
+      if (neRendJamaisLaMain(etape, escaladeFinit, cibles)) {
         if (vivant && etape.type === 'escalade') apresEscalade = { apresEscalade: true };
         vivant = false;
-      }
+      } else if (atteignable && rejointeDedans) vivant = true;
     }
   };
 
   visiter(processus.etapes, null, true);
   // Ce qui peut arriver à tout moment ne suit rien : on y entre toujours, et il n'a pas de bord qui rattrape.
   for (const moment of processus.aToutMoment ?? []) visiter([moment], null, true);
+  for (const r of examinerLesRenvois(processus).impossibles) constats.push({ code: 'renvoi-impossible', ...r });
   return constats;
 };
 
 /** Le contenu de ce sous-processus, une fois entamé, peut-il finir normalement ? Faux si tous ses chemins s'arrêtent. */
-export const rendLaMain = (sousProcessus: SousProcessus): boolean => !suiteNeRendJamaisLaMain(sousProcessus.chemins[0]?.etapes ?? [], escaladeArrete(sousProcessus));
+export const rendLaMain = (sousProcessus: SousProcessus): boolean => !suiteNeRendJamaisLaMain(sousProcessus.chemins[0]?.etapes ?? [], escaladeArrete(sousProcessus), etapesRejointes(sousProcessus.chemins[0]?.etapes ?? []));
 
 export const estBienForme = (processus: Processus): boolean => verifierBonneFormation(processus).length === 0;

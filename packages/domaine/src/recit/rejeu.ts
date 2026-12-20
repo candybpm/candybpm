@@ -9,19 +9,21 @@
 import { hacher } from '../partage/hachage';
 import type { Id } from '../partage/identite';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
-import type { Processus, Rejeu } from './recit';
+import { parcourir, toutesLesEtapes, type Processus, type Rejeu } from './recit';
 
 /** Ce que l'appelant fournit ; l'empreinte est posée par le domaine. */
 export type RejeuAGarder = Omit<Rejeu, 'empreinte'>;
 
 /**
  * L'empreinte du récit : déclencheur, résultat et étapes, sans les identifiants, pour
- * qu'une copie renumérotée garde ses rejeux.
+ * qu'une copie renumérotée garde ses rejeux. L'étape que rejoint un chemin y figure donc par son rang dans le récit.
  */
 export const empreinte = (processus: Processus): string => {
+  const rangs = new Map<Id, number>();
+  parcourir(toutesLesEtapes(processus), (e) => void rangs.set(e.id, rangs.size));
   const texte = JSON.stringify(
     { declencheur: processus.declencheur, resultat: processus.resultat, etapes: processus.etapes, ...(processus.aToutMoment ? { aToutMoment: processus.aToutMoment } : {}) },
-    (cle, valeur: unknown) => (cle === 'id' ? undefined : valeur),
+    (cle, valeur: unknown) => (cle === 'id' ? undefined : cle === 'rejoint' ? (rangs.get(valeur as Id) ?? null) : valeur),
   );
   return hacher(texte);
 };

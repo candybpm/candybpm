@@ -5,7 +5,7 @@
  */
 
 import { ECHANGES, estUnEchange, EXECUTANTS, MODES_DE_REPETITION } from '../recit/recit';
-import type { ATOutMoment, Atelier, Chemin, CheminDeCourse, CheminInclusif, CibleDeConseil, ConseilEcarte, DocumentDEtape, NatureDAttente, Etape, Executant, Fin, NoteDEtape, Imprevu, Processus, Rejeu, Repetition } from '../recit/recit';
+import type { ATOutMoment, Atelier, Chemin, CheminDeCourse, CheminDeDecision, CheminInclusif, CibleDeConseil, ConseilEcarte, DocumentDEtape, NatureDAttente, Etape, Executant, Fin, Issue, NoteDEtape, Imprevu, Processus, Rejeu, Repetition } from '../recit/recit';
 import { arreteOuPas, interrompt } from '../recit/recit';
 
 type Champs = Record<string, unknown>;
@@ -53,6 +53,9 @@ const fin = (v: unknown): Fin | null => {
   return { libelle: v.libelle, ...(v.arreteTout ? { arreteTout: true as const } : {}), ...(v.echec ? { echec: true as const } : {}) };
 };
 
+/** Au bout d'un chemin de question ou de course : une fin, ou l'étape qu'on rejoint, jamais les deux. Une cible absente du récit n'est pas mal formée : la bonne formation la signale. */
+const issueDeChemin = (v: unknown): Issue | null => (objet(v) && 'rejoint' in v ? (texte(v.rejoint) && Object.keys(v).length === 1 ? { rejoint: v.rejoint } : null) : fin(v));
+
 /** Le chemin par défaut se dit `true`, ou ne se dit pas : toute autre valeur est un fichier mal formé. */
 const parDefaut = (v: unknown): { parDefaut?: true } | null => (v === undefined ? {} : v === true ? { parDefaut: true } : null);
 
@@ -67,7 +70,7 @@ const chemin = (decision: boolean) => (v: unknown): Chemin | null => {
   const defaut = parDefaut(v.parDefaut);
   if (!texte(v.reponse) || !defaut) return null;
   if (v.fin === null) return { id: v.id, reponse: v.reponse, etapes, fin: null, ...defaut };
-  const issue = fin(v.fin);
+  const issue = issueDeChemin(v.fin);
   return issue ? { id: v.id, reponse: v.reponse, etapes, fin: issue, ...defaut } : null;
 };
 
@@ -134,7 +137,7 @@ const cheminDeCourse = (v: unknown): CheminDeCourse | null => {
   if (!avec) return null;
   const base = { id: v.id as string, nature, libelle: v.libelle as string, etapes, ...avec };
   if (v.fin === null) return { ...base, fin: null };
-  const issue = fin(v.fin);
+  const issue = issueDeChemin(v.fin);
   return issue ? { ...base, fin: issue } : null;
 };
 
@@ -220,8 +223,11 @@ const etapeSansNotes = (v: unknown): Etape | null => {
       return chemins && unSeulDefaut(chemins) && textes(v, 'libelle', 'acteur') ? { id, type: 'inclusive', libelle: v.libelle as string, acteur: v.acteur as string, chemins } : null;
     }
     case 'reprise': {
-      const chemins = liste(v.chemins, chemin(false));
-      return chemins && chemins.length === 2 && textes(v, 'libelle', 'acteur', 'sortie', 'retour')
+      // Le travail et les corrections, puis les autres réponses du contrôle, s'il en a : sans chemin par défaut.
+      const boucle = Array.isArray(v.chemins) ? liste(v.chemins.slice(0, 2), chemin(false)) : null;
+      const autres = Array.isArray(v.chemins) ? liste(v.chemins.slice(2), chemin(true)) : null;
+      const chemins = boucle?.length === 2 && autres?.every((c) => !('parDefaut' in c)) ? [...boucle, ...(autres as CheminDeDecision[])] : null;
+      return chemins && textes(v, 'libelle', 'acteur', 'sortie', 'retour')
         ? { id, type: 'reprise', libelle: v.libelle as string, acteur: v.acteur as string, sortie: v.sortie as string, retour: v.retour as string, chemins }
         : null;
     }

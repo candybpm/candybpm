@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { useTextes } from '../textes/langue';
 import { Icone } from './Icone';
-import { cadreEntre, peindreLesMarques, pousser, type Cadre, type Marque, type Outil, type Point } from './marques';
+import { cadreEntre, couleurDuTrait, peindreLesMarques, pousser, type Cadre, type Marque, type Outil, type Point } from './marques';
 
 const FLECHES: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const OUTILS: readonly Outil[] = ['entourer', 'masquer'];
@@ -23,7 +23,7 @@ export const Capture = ({ photo, toile }: { photo: HTMLCanvasElement; toile: Ref
     const pinceau = toile.current?.getContext('2d');
     if (!pinceau) return;
     pinceau.drawImage(photo, 0, 0);
-    peindreLesMarques(pinceau, enCours ? [...marques, { ...enCours, outil }] : marques, Math.max(3, photo.width / 400));
+    peindreLesMarques(pinceau, enCours ? [...marques, { ...enCours, outil }] : marques, Math.max(3, photo.width / 400), couleurDuTrait());
   });
 
   const poser = (cadre: Cadre | null) => {
@@ -63,7 +63,7 @@ export const Capture = ({ photo, toile }: { photo: HTMLCanvasElement; toile: Ref
             onClick={() => choisirOutil(o)}
             className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium ${outil === o ? 'bg-accent-doux text-accent' : 'text-encre-douce hover:bg-creux hover:text-encre'}`}
           >
-            <span aria-hidden="true" className="h-3 w-4 rounded-[3px]" style={o === 'masquer' ? { background: 'currentColor' } : { border: '2px solid #e6096b' }} />
+            <span aria-hidden="true" className="h-3 w-4 rounded-[3px]" style={o === 'masquer' ? { background: 'currentColor' } : { border: '2px solid var(--sucre)' }} />
             {t.avis[o]}
           </button>
         ))}

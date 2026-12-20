@@ -4,9 +4,12 @@
  * Un fichier BPMN est un graphe ; le récit est fait de blocs emboîtés. On relit le graphe en partant du début, et l'on
  * suit chaque flèche. Une passerelle qui divise ouvre un bloc, dont chaque chemin court jusqu'à la jonction où ils se
  * retrouvent, ou jusqu'à une fin. Une flèche qui revient en arrière dessine une reprise, si elle part d'un contrôle qui
- * choisit entre refaire et poursuivre. Un schéma « bien rangé » se relit ainsi en entier. Un schéma emmêlé (des chemins
- * qui se retrouvent en des points différents, une boucle qui ne part pas d'un contrôle) n'a pas d'équivalent en récit :
- * le processus est refusé, avec la raison.
+ * choisit entre refaire et poursuivre, et peut avoir d'autres réponses. Un schéma « bien rangé » se relit ainsi en entier.
+ *
+ * Quand les chemins d'un choix se retrouvent en des points différents, l'étape où ils arrivent n'est écrite qu'une fois :
+ * un chemin y mène, les autres la rejoignent (« on rejoint »). Une fin où arrivent plusieurs chemins se recopie au bout de
+ * chacun. Ce qui reste emmêlé (des branches menées en même temps, un secours ou une boucle qui se croisent) n'a pas
+ * d'équivalent en récit : le processus est refusé, avec la raison.
  *
  * Ce que le récit ne sait pas dire (un signal, une compensation, un stock de données) n'est jamais perdu sans le dire :
  * un élément qu'on ne sait pas traduire devient l'étape la plus proche, marquée d'une note « à revoir », ou il est laissé
@@ -17,7 +20,7 @@
  * Pur calcul : les identifiants viennent de l'appelant, comme partout dans le cœur.
  */
 
-import { accepteLImprevu, aDesBords, arreteOuPas, avecCheminsChanges, dansLOrdreDuCadre, estATOutMoment, interrompt, profondeurDuRecit, PROFONDEUR_MAX_DU_RECIT } from '@atelier/domaine';
+import { accepteLImprevu, aDesBords, arreteOuPas, avecCheminsChanges, dansLOrdreDuCadre, estATOutMoment, estUnRenvoi, examinerLesRenvois, interrompt, profondeurDuRecit, PROFONDEUR_MAX_DU_RECIT } from '@atelier/domaine';
 import type {
   Activite,
   Appel,
@@ -34,6 +37,7 @@ import type {
   GenerateurId,
   Id,
   Imprevu,
+  Issue,
   NatureDImprevu,
   NoteDEtape,
   Processus,
@@ -49,7 +53,7 @@ import { descendants, enfantsNommes, lireXml, type ElementXml } from './xml';
 
 /** Pourquoi un processus du fichier n'a pas pu se relire en récit. */
 export type RaisonDuRefus =
-  /** Des chemins partis d'une même ouverture se retrouvent en des points différents. */
+  /** Des chemins se retrouvent en des points différents, là où le récit ne peut pas dire « on rejoint ». */
   | 'jonctions-croisees'
   /** Une flèche revient en arrière sans partir d'un contrôle qui choisit entre refaire et poursuivre. */
   | 'boucle-libre'
@@ -170,22 +174,79 @@ const nomDe = (element: ElementXml): string => (element.attributs.name ?? '').tr
 
 /** Le graphe d'un processus ou d'un sous-processus : ses nœuds, ses entrées, et quelles flèches reviennent en arrière. */
 interface Niveau {
-  readonly noeuds: ReadonlyMap<string, Noeud>;
+  readonly noeuds: Map<string, Noeud>;
   readonly entrees: readonly Noeud[];
   /** Les flèches qui reviennent vers un nœud encore ouvert quand on parcourt le graphe depuis son entrée. */
   readonly retours: ReadonlySet<string>;
   /** Les éléments que le niveau contient sans savoir les dire. */
   readonly etrangers: readonly ElementXml[];
+  /** Les bouts de chemin qui rejoignent un nœud écrit ailleurs : le nœud ajouté au bout, et celui qu'il vise. */
+  readonly renvois: Map<string, Noeud>;
+  /** Les fins recopiées au bout des chemins, et ce qui y menait : on les a dites, même sans plus y passer. */
+  readonly recopies: Set<string>;
 }
+
+const ajouter = (niveau: Niveau, balise: string, element: ElementXml = { nom: balise, attributs: {}, enfants: [], texte: '', vocabulaire: { prefixe: '', espace: '' }, etrangers: [] }): Noeud => {
+  const n: Noeud = { id: `${AJOUTE}${niveau.noeuds.size}`, balise, nom: nomDe(element), element, entrants: [], sortants: [], bords: [] };
+  niveau.noeuds.set(n.id, n);
+  return n;
+};
+
+/** Mène une flèche ailleurs, en gardant son rang parmi celles qui sortent du même nœud. */
+const detourner = (niveau: Niveau, f: Flux, cible: Noeud): Flux => {
+  const neuf: Flux = { ...f, vers: cible.id };
+  const sortants = niveau.noeuds.get(f.de)?.sortants;
+  sortants?.splice(sortants.indexOf(f), 1, neuf);
+  const entrants = niveau.noeuds.get(f.vers)?.entrants;
+  entrants?.splice(entrants.indexOf(f), 1);
+  cible.entrants.push(neuf);
+  return neuf;
+};
+
+/** Réunit des flèches qui vont au même nœud en une jonction posée juste avant lui ; rend cette jonction. */
+const regrouper = (niveau: Niveau, fleches: readonly Flux[], cible: Noeud): Noeud => {
+  const jonction = ajouter(niveau, 'exclusiveGateway');
+  for (const f of fleches) detourner(niveau, f, jonction);
+  const suite: Flux = { id: jonction.id, de: jonction.id, vers: cible.id, nom: '' };
+  jonction.sortants.push(suite);
+  cible.entrants.push(suite);
+  return jonction;
+};
+
+/** Les nœuds que la lecture ajoute portent un identifiant qu'aucun fichier ne peut écrire. */
+const AJOUTE = '\u0000';
+/** Un renvoi vise d'abord un nœud du fichier ; il trouve son étape une fois tout le niveau écrit. */
+const VERS_LE_NOEUD = '\u0000>';
+
+/** Le nom d'un lien : celui de sa définition, ou à défaut celui de l'événement. */
+const nomDuLien = (e: ElementXml): string => (enfantsNommes(e, 'linkEventDefinition')[0]?.attributs.name ?? '').trim() || nomDe(e);
+
+/**
+ * Les liens d'un niveau : le rond d'où l'on part mène à celui du même nom, plus loin sur la page. C'est une flèche qu'on
+ * n'a pas tracée ; on la suit. Un lien sans son pareil, ou dont deux ronds se disputent l'arrivée, reste ce qu'il est.
+ */
+const liensDe = (conteneur: ElementXml): ReadonlyMap<string, string> => {
+  const desLiens = (balise: string): ElementXml[] => enfantsNommes(conteneur, balise).filter((e) => definitionDe(e) === 'link' && nomDuLien(e) !== '');
+  const arrivees = desLiens('intermediateCatchEvent');
+  return new Map(
+    desLiens('intermediateThrowEvent').flatMap((depart): [string, string][] => {
+      const [arrivee, autre] = arrivees.filter((a) => nomDuLien(a) === nomDuLien(depart));
+      return arrivee && !autre ? [[depart.attributs.id ?? '', arrivee.attributs.id ?? '']] : [];
+    }),
+  );
+};
 
 const lireNiveau = (conteneur: ElementXml): Niveau => {
   const noeuds = new Map<string, Noeud>();
   const etrangers: ElementXml[] = [];
   // Un élément inconnu que des flèches relient est un nœud du flux : il deviendra l'étape la plus proche.
   const relies = new Set(enfantsNommes(conteneur, 'sequenceFlow').flatMap((f) => [f.attributs.sourceRef, f.attributs.targetRef]));
+  const liens = liensDe(conteneur);
+  // Un rond de lien suivi ne fait rien de lui-même : il se traverse, comme un losange où rien ne se choisit.
+  const traverses = new Set([...liens].flat());
   for (const e of conteneur.enfants) {
     const id = e.attributs.id;
-    if (id && (NOEUDS_DE_FLUX.has(e.nom) || (relies.has(id) && !A_PART.has(e.nom)))) noeuds.set(id, { id, balise: e.nom, nom: nomDe(e), element: e, entrants: [], sortants: [], bords: [] });
+    if (id && (NOEUDS_DE_FLUX.has(e.nom) || (relies.has(id) && !A_PART.has(e.nom)))) noeuds.set(id, { id, balise: traverses.has(id) ? 'exclusiveGateway' : e.nom, nom: nomDe(e), element: e, entrants: [], sortants: [], bords: [] });
     else if (!A_PART.has(e.nom) && !DEFINITIONS.includes(e.nom)) etrangers.push(e);
   }
   for (const f of enfantsNommes(conteneur, 'sequenceFlow')) {
@@ -193,6 +254,11 @@ const lireNiveau = (conteneur: ElementXml): Niveau => {
     const flux: Flux = { id: f.attributs.id ?? '', de: f.attributs.sourceRef ?? '', vers: f.attributs.targetRef ?? '', nom };
     noeuds.get(flux.de)?.sortants.push(flux);
     noeuds.get(flux.vers)?.entrants.push(flux);
+  }
+  for (const [de, vers] of liens) {
+    const flux: Flux = { id: `${AJOUTE}${de}`, de, vers, nom: '' };
+    noeuds.get(de)?.sortants.push(flux);
+    noeuds.get(vers)?.entrants.push(flux);
   }
   // Les chemins d'une ouverture, dans l'ordre où l'élément liste ses flèches sortantes ; à défaut, celui du fichier.
   for (const n of noeuds.values()) {
@@ -231,7 +297,7 @@ const lireNiveau = (conteneur: ElementXml): Niveau => {
       pile.push({ noeud: cible, suivants: suivantsDe(cible), i: 0 });
     }
   }
-  return { noeuds, entrees, retours, etrangers };
+  return { noeuds, entrees, retours, etrangers, renvois: new Map(), recopies: new Set() };
 };
 
 /* ---------- La traduction ---------- */
@@ -242,16 +308,23 @@ class Emmele extends Error {
   }
 }
 
+/** Le graphe vient d'être retouché en amont de ce qu'on a déjà suivi : on reprend la lecture du niveau. */
+class ARelire extends Error {}
+/** Un schéma si emmêlé qu'il faudrait le reprendre plus souvent ne donnerait pas un récit qu'on lit. */
+const RELECTURES_MAX = 200;
+
 /** Comment s'arrête un chemin qu'on suit. */
 type Arret =
   /** Il arrive à un événement de fin. */
   | { readonly sorte: 'fin'; readonly noeud: Noeud }
   /** Il arrive là où d'autres chemins le rejoignent, sans y entrer : c'est au bloc ouvert de le franchir. */
-  | { readonly sorte: 'jonction'; readonly noeud: Noeud }
+  | { readonly sorte: 'jonction'; readonly noeud: Noeud; readonly flux: Flux }
+  /** Il rejoint une étape écrite ailleurs. */
+  | { readonly sorte: 'renvoi'; readonly noeud: Noeud }
   /** Il revient en arrière, vers l'entrée d'une reprise. */
   | { readonly sorte: 'retour'; readonly noeud: Noeud }
   /** Il a trouvé le contrôle de la reprise qu'on parcourt : de quoi la bâtir, puis la suite déjà suivie. */
-  | { readonly sorte: 'controle'; readonly controle: Noeud; readonly corrections: Etape[]; readonly sortie: Flux; readonly retour: Flux; readonly apres: Parcours }
+  | { readonly sorte: 'controle'; readonly controle: Noeud; readonly corrections: Etape[]; readonly sortie: Flux; readonly retour: Flux; readonly autres: readonly CheminDeDecision[]; readonly apres: Parcours }
   /** Tous ses chemins se sont arrêtés plus tôt : il ne va nulle part. */
   | { readonly sorte: 'termine' };
 
@@ -263,7 +336,7 @@ interface Parcours {
 /** Ce qu'une étape ou un bloc rend : ses étapes, puis où reprendre ; ou, s'il ne rend pas la main, comment il s'arrête. */
 type Bloc = { readonly etapes: Etape[]; readonly suite: { readonly flux: Flux } | { readonly noeud: Noeud } } | (Parcours & { readonly suite?: undefined });
 
-const continue_ = (p: Parcours): boolean => p.arret.sorte !== 'fin' && p.arret.sorte !== 'termine';
+const continue_ = (p: Parcours): boolean => p.arret.sorte !== 'fin' && p.arret.sorte !== 'termine' && p.arret.sorte !== 'renvoi';
 
 interface Contexte {
   readonly niveau: Niveau;
@@ -303,7 +376,15 @@ interface Lecteur {
   readonly appels: Map<Id, string>;
   /** L'élément du fichier d'où vient chaque élément du récit. */
   readonly origines: Map<Id, string>;
+  /** Le graphe de chaque sous-processus déjà lu, avec ses retouches : une relecture de ce qui l'entoure le retrouve. */
+  readonly niveaux: Map<ElementXml, Niveau>;
 }
+
+const niveauDe = (l: Lecteur, conteneur: ElementXml): Niveau => {
+  const niveau = l.niveaux.get(conteneur) ?? lireNiveau(conteneur);
+  l.niveaux.set(conteneur, niveau);
+  return niveau;
+};
 
 /** Un identifiant neuf, dont on retient de quel élément du fichier il vient. */
 const tirer = (l: Lecteur, prefixe: string, dOu: string): Id => {
@@ -371,11 +452,36 @@ const NATURE_DU_BORD: Readonly<Record<string, { readonly interrompt: NatureDImpr
   escalation: { interrompt: 'escalade', aCote: 'escalade' },
 };
 
+interface NiveauTraduit {
+  readonly etapes: Etape[];
+  readonly moments: ATOutMoment[];
+  readonly debut: Noeud | null;
+  readonly fin: Noeud | null;
+}
+
+/** Traduit un niveau, en reprenant la lecture chaque fois que le graphe a dû être retouché en amont. */
+const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => string, cadre: CadreLu | null = null, racine = false): NiveauTraduit => {
+  const [remarques, origines, appels] = [l.remarques.length, new Map(l.origines), new Map(l.appels)];
+  for (let relectures = 0; relectures < RELECTURES_MAX; relectures += 1)
+    try {
+      return traduireUneFois(l, niveau, acteurDe, cadre, racine);
+    } catch (e) {
+      if (!(e instanceof ARelire)) throw e;
+      // Rien de la lecture abandonnée ne reste.
+      l.remarques.length = remarques;
+      for (const [memoire, avant] of [[l.origines, origines], [l.appels, appels]] as const) {
+        memoire.clear();
+        for (const [id, dOu] of avant) memoire.set(id, dOu);
+      }
+    }
+  throw new Emmele('jonctions-croisees');
+};
+
 /**
  * `cadre` : le niveau est le contenu d'un sous-processus. Une fin erreur y fait échouer le sous-processus, une fin escalade y
  * fait remonter un problème ; ailleurs, rien ne les rattrape, et elles deviennent des fins ordinaires, approchées.
  */
-const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => string, cadre: CadreLu | null = null, racine = false): { etapes: Etape[]; moments: ATOutMoment[]; debut: Noeud | null; fin: Noeud | null } => {
+const traduireUneFois = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => string, cadre: CadreLu | null, racine: boolean): NiveauTraduit => {
   const finDe = (n: Noeud): Fin => {
     const def = definitionDe(n.element);
     if (def === 'terminate') return { libelle: n.nom, arreteTout: true };
@@ -389,6 +495,8 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
   const arreteLeCadre = (n: Noeud): boolean => (cadre !== null && definitionDe(n.element) === 'error') || (faitRemonter(n) && cadre?.escaladeFinit === true);
   /** Les nœuds dont on a tiré quelque chose : les autres seront signalés, rien ne se perd sans le dire. */
   const vus = new Set<string>();
+  /** Où le récit en est quand on entre dans chaque nœud : l'étape qui s'y écrit est celle qu'un renvoi rejoint. */
+  const places = new Map<string, { readonly etapes: readonly Etape[]; readonly rang: number }>();
 
   /** Une flèche qui, en ne suivant que des flèches vers l'avant, revient vers cette entrée de reprise. */
   const revientA = (depart: Flux, entree: Noeud): boolean => {
@@ -410,7 +518,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
 
   /**
    * La dernière fin, dans l'ordre du fichier, qu'on atteint depuis ce nœud en allant vers l'avant ; aucune si le fil
-   * revient vers une reprise qui l'entoure : il s'achève en y revenant.
+   * revient vers une reprise qui l'entoure : il s'achève en y revenant. Celle d'un chemin mené à côté n'est jamais la sienne.
    */
   const ordre = new Map([...niveau.noeuds.keys()].map((id, i) => [id, i]));
   const derniereFinDepuis = (depart: Noeud): Noeud | null => {
@@ -420,7 +528,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     while (file.length) {
       const n = file.pop() as Noeud;
       if (n.balise === 'endEvent' && !arreteLeCadre(n) && (!derniere || (ordre.get(n.id) ?? 0) > (ordre.get(derniere.id) ?? 0))) derniere = n;
-      for (const suivant of [...n.sortants.filter((f) => !niveau.retours.has(f.id)).map((f) => niveau.noeuds.get(f.vers)), ...n.bords])
+      for (const suivant of [...n.sortants.filter((f) => !niveau.retours.has(f.id)).map((f) => niveau.noeuds.get(f.vers)), ...n.bords.filter(annuleLeTravail)])
         if (suivant && !vus.has(suivant.id)) {
           vus.add(suivant.id);
           file.push(suivant);
@@ -453,8 +561,15 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     // Revenir tout de suite vers une reprise plus large, c'est en sortir.
     if (niveau.retours.has(f.id)) return f.vers !== boucle.entree.id;
     const loin = portee(f);
+    // Rejoindre une étape écrite ailleurs, c'est en sortir aussi : on ne le fait jamais depuis le corps d'une reprise.
+    if ([...loin].some((id) => niveau.renvois.has(id))) return true;
     const finDehors = boucle.dehors.finDuFil;
-    if (finDehors) return loin.has(finDehors.id);
+    // Un chemin qui rejoint une étape d'ailleurs peut finir avant cette fin-là : si aucune sortie n'y mène, elle ne dit rien.
+    const yMene = (n: Noeud): boolean => {
+      const sorties = n.sortants.filter((x) => !revientA(x, boucle.entree));
+      return n.balise === 'exclusiveGateway' && sorties.length > 0 && n.sortants.length - sorties.length === 1 && sorties.some((x) => finDehors !== null && portee(x).has(finDehors.id));
+    };
+    if (finDehors && [...portee({ id: '', de: '', vers: boucle.entree.id, nom: '' })].some((id) => yMene(niveau.noeuds.get(id) as Noeud))) return loin.has(finDehors.id);
     const versPlusLarge = [...loin].some((id) => niveau.noeuds.get(id)?.sortants.some((x) => niveau.retours.has(x.id) && x.vers !== boucle.entree.id && !loin.has(x.vers)));
     if (versPlusLarge) return true;
     const traverse = niveau.retours.has(retour.id) ? new Set<string>() : portee(retour);
@@ -468,11 +583,38 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
 
   const arrivees = (n: Noeud): number => n.entrants.filter((f) => !niveau.retours.has(f.id)).length;
 
+  /** Une passerelle qui divise ; celle qui n'a qu'un chemin le dit elle-même. */
+  const ouvreUnBloc = (n: Noeud): boolean => PASSERELLES.has(n.balise) && (n.sortants.length > 1 || n.balise === 'eventBasedGateway' || n.element.attributs.gatewayDirection === 'Diverging');
+
   /** Là où des chemins se retrouvent : une passerelle qui rassemble, ou une étape où arrivent plusieurs flèches. */
   const estUneJonction = (n: Noeud): boolean => {
     // Une jonction exclusive où n'arrive qu'une flèche ne rassemble rien : elle se traverse.
-    if (PASSERELLES.has(n.balise)) return n.sortants.length <= 1 && (arrivees(n) > 1 || (n.element.attributs.gatewayDirection === 'Converging' && n.balise !== 'exclusiveGateway'));
-    return arrivees(n) > 1;
+    // Une passerelle qui rassemble et divise à la fois rassemble d'abord : on ne la lit qu'une fois.
+    return arrivees(n) > 1 || (PASSERELLES.has(n.balise) && n.sortants.length <= 1 && n.element.attributs.gatewayDirection === 'Converging' && n.balise !== 'exclusiveGateway');
+  };
+
+  /** La fin où ce nœud mène sans rien faire d'autre, et les nœuds traversés pour y aller. */
+  const finDirecte = (depart: Noeud): { readonly fin: Noeud; readonly par: readonly string[] } | null => {
+    const par: string[] = [];
+    let n: Noeud | undefined = depart;
+    while (n && !par.includes(n.id)) {
+      par.push(n.id);
+      if (n.balise === 'endEvent') return faitRemonter(n) ? null : { fin: n, par };
+      const [sortie]: Flux[] = n.sortants;
+      if (n.balise !== 'exclusiveGateway' || n.sortants.length !== 1 || !sortie || niveau.retours.has(sortie.id)) return null;
+      n = niveau.noeuds.get(sortie.vers);
+    }
+    return null;
+  };
+
+  /** Un chemin arrêté là où d'autres arrivent aussi, et qui n'y trouve qu'une fin : il a la sienne, la même. */
+  const avecSaFin = <P extends Parcours>(p: P): P => {
+    const directe = p.arret.sorte === 'jonction' ? finDirecte(p.arret.noeud) : null;
+    if (p.arret.sorte !== 'jonction' || !directe) return p;
+    const copie = ajouter(niveau, 'endEvent', directe.fin.element);
+    detourner(niveau, p.arret.flux, copie);
+    for (const id of directe.par) niveau.recopies.add(id);
+    return { ...p, arret: { sorte: 'fin', noeud: copie } };
   };
 
   /** Suit un chemin depuis une flèche, ou depuis un nœud où l'on entre sans s'arrêter à sa jonction. */
@@ -492,13 +634,21 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
         const cible = niveau.noeuds.get(f.vers);
         if (!cible) return { etapes, arret: { sorte: 'termine' } };
         if (niveau.retours.has(f.id)) return { etapes, arret: { sorte: 'retour', noeud: cible } };
+        const vise = niveau.renvois.get(cible.id);
+        if (vise) return { etapes, arret: { sorte: 'renvoi', noeud: vise } };
         // L'entrée d'une reprise : une seule flèche y arrive par l'avant, une autre y revient d'un contrôle plus loin.
         const entreeDeReprise = cible.entrants.some((x) => niveau.retours.has(x.id));
-        if (!entreeDeReprise && estUneJonction(cible)) return { etapes, arret: { sorte: 'jonction', noeud: cible } };
-        if (entreeDeReprise && arrivees(cible) > 1) throw new Emmele('boucle-libre');
+        if (!entreeDeReprise && estUneJonction(cible)) return { etapes, arret: { sorte: 'jonction', noeud: cible, flux: f } };
+        if (entreeDeReprise && arrivees(cible) > 1) {
+          // Plusieurs chemins mènent à la reprise : ils se retrouvent juste avant elle.
+          if (PASSERELLES.has(cible.balise) && cible.balise !== 'exclusiveGateway') throw new Emmele('boucle-libre');
+          const avant = regrouper(niveau, cible.entrants.filter((x) => !niveau.retours.has(x.id)), cible);
+          return { etapes, arret: { sorte: 'jonction', noeud: avant, flux: avant.entrants.find((x) => x.id === f.id && x.de === f.de) as Flux } };
+        }
         n = cible;
       }
       vus.add(n.id);
+      places.set(n.id, { etapes, rang: etapes.length });
       const bloc: Bloc =
         'flux' in ici && n.entrants.some((x) => niveau.retours.has(x.id))
           ? repriser(ctx, n)
@@ -506,7 +656,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
             ? faitRemonter(n)
               ? { etapes: [escaladeDe(n, acteurDe(n.id))], arret: arreteLeCadre(n) ? { sorte: 'termine' } : { sorte: 'fin', noeud: n } }
               : { etapes: [], arret: { sorte: 'fin', noeud: n } }
-            : PASSERELLES.has(n.balise) && (n.sortants.length > 1 || n.balise === 'eventBasedGateway' || n.element.attributs.gatewayDirection === 'Diverging')
+            : ouvreUnBloc(n)
               ? ouvrir(ctx, n)
               : PASSERELLES.has(n.balise)
                 ? n.sortants[0]
@@ -521,33 +671,201 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
 
   /**
    * Après les chemins d'un bloc : si aucun ne continue, le bloc s'arrête là ; sinon ils doivent tous arriver à une même
-   * jonction, où n'arrive rien d'autre, et l'on reprend en y entrant.
+   * jonction, et l'on reprend en y entrant. S'il y arrive aussi d'autres chemins, ceux du bloc se retrouvent juste avant :
+   * un seul d'entre eux est suivi (`unSeul`), ou la jonction ne mène qu'à une fin.
    */
-  const rejoindre = (vivants: readonly Parcours[], tete: Etape[]): Bloc => {
+  const rejoindre = (vivants: readonly Parcours[], tete: Etape[], unSeul = false): Bloc => {
     if (!vivants.length) return { etapes: tete, arret: { sorte: 'termine' } };
-    const jonctions = new Set(vivants.map((v) => (v.arret.sorte === 'jonction' ? v.arret.noeud : null)));
-    const [jonction] = [...jonctions];
-    if (jonctions.size !== 1 || !jonction || arrivees(jonction) !== vivants.length) throw new Emmele('jonctions-croisees');
-    return { etapes: tete, suite: { noeud: jonction } };
+    const fleches = vivants.flatMap((v) => (v.arret.sorte === 'jonction' ? [v.arret] : []));
+    const jonction = fleches[0]?.noeud;
+    if (!jonction || fleches.length !== vivants.length || fleches.some((a) => a.noeud !== jonction)) throw new Emmele('jonctions-croisees');
+    if (arrivees(jonction) === vivants.length) return { etapes: tete, suite: { noeud: jonction } };
+    if (jonction.balise === 'parallelGateway' || !(unSeul || finDirecte(jonction))) throw new Emmele('jonctions-croisees');
+    return { etapes: tete, suite: { noeud: regrouper(niveau, fleches.map((a) => a.flux), jonction) } };
+  };
+
+  /** Cette flèche s'arrête là, et rejoint le nœud où elle allait. */
+  const renvoyer = (f: Flux, noeud: Noeud): void => {
+    const bout = ajouter(niveau, 'renvoi');
+    detourner(niveau, f, bout);
+    niveau.renvois.set(bout.id, noeud);
+  };
+
+  /** Les nœuds d'où l'on arrive à celui-ci en allant vers l'avant ; un événement de bord vient de son étape. */
+  const avant = (n: Noeud): Noeud[] => [...n.entrants.filter((f) => !niveau.retours.has(f.id)).map((f) => f.de), ...(n.balise === 'boundaryEvent' ? [n.element.attributs.attachedToRef ?? ''] : [])].flatMap((id) => niveau.noeuds.get(id) ?? []);
+
+  /** Le dernier nœud par où passent tous les chemins qui mènent à celui-ci : ce qui a ouvert le bloc qu'il referme. */
+  const passageOblige = (cible: Noeud): Noeud | undefined => {
+    const enArriere = new Set<Noeud>();
+    const pile = avant(cible);
+    while (pile.length) {
+      const n = pile.pop() as Noeud;
+      if (enArriere.has(n)) continue;
+      enArriere.add(n);
+      pile.push(...avant(n));
+    }
+    // Un nœud est obligé si, sans lui, on ne remonte plus à aucune entrée. Le dernier est celui que tous les autres précèdent.
+    const oblige = (n: Noeud): boolean => {
+      const vu = new Set<Noeud>([n]);
+      const file = avant(cible);
+      while (file.length) {
+        const x = file.pop() as Noeud;
+        if (vu.has(x)) continue;
+        vu.add(x);
+        const amont = avant(x);
+        if (!amont.length) return false;
+        file.push(...amont);
+      }
+      return true;
+    };
+    const obliges = [...enArriere].filter(oblige);
+    return obliges.find((n) => {
+      const devant = new Set<Noeud>();
+      const file = avant(n);
+      while (file.length) {
+        const x = file.pop() as Noeud;
+        if (devant.has(x)) continue;
+        devant.add(x);
+        file.push(...avant(x));
+      }
+      return obliges.every((o) => o === n || devant.has(o));
+    });
+  };
+
+  const estUnChoix = (n: Noeud): boolean => ouvreUnBloc(n) && (n.balise === 'exclusiveGateway' || n.balise === 'eventBasedGateway');
+
+  /**
+   * En remontant cette flèche, ce qu'on trouve d'abord : un choix, ou la jonction de plusieurs de ses chemins. Un bloc
+   * refermé (une étape et ses secours, des branches menées en même temps, une reprise) se franchit d'un pas.
+   */
+  const choixEnAmont = (f: Flux): Noeud | null => {
+    let fleche: Flux | undefined = f;
+    let suivant: Noeud | undefined = niveau.noeuds.get(f.de);
+    let franchi: Noeud | undefined;
+    // Les blocs d'une seule branche dont on a passé la fermeture : leur ouverture se franchit aussi.
+    let aOuvrir = 0;
+    while (suivant) {
+      let ici: Noeud = suivant;
+      if (arrivees(ici) === 1 && !ouvreUnBloc(ici) && PASSERELLES.has(ici.balise) && estUneJonction(ici)) aOuvrir += 1;
+      if (ici !== franchi && ouvreUnBloc(ici) && !estUnChoix(ici)) {
+        if (!aOuvrir) return null;
+        aOuvrir -= 1;
+      } else if (ici !== franchi && ouvreUnBloc(ici)) {
+        const [controle, sortie] = [ici, fleche];
+        const entree = [...niveau.noeuds.values()].find((e) => e.entrants.some((x) => niveau.retours.has(x.id)) && controle.sortants.some((x) => x !== sortie && revientA(x, e)) && !(sortie && revientA(sortie, e)) && portee({ id: '', de: '', vers: e.id, nom: '' }).has(controle.id));
+        // Un contrôle d'où l'on sort par plusieurs réponses est un choix comme un autre.
+        if (!entree || controle.sortants.filter((x) => !revientA(x, entree)).length > 1) return controle;
+        franchi = entree;
+        ici = entree;
+      }
+      if (arrivees(ici) > 1) {
+        const ouverture = passageOblige(ici);
+        if (!ouverture) return null;
+        if (estUnChoix(ouverture)) return ici;
+        franchi = ouverture;
+        suivant = ouverture;
+        fleche = undefined;
+      } else {
+        fleche = ici.entrants.find((x) => !niveau.retours.has(x.id));
+        suivant = fleche ? niveau.noeuds.get(fleche.de) : undefined;
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Fait rejoindre ce nœud par une flèche venue d'un choix. Si des chemins s'y étaient retrouvés avant, ce qu'ils ont en
+   * commun s'écrit dans le premier, et les autres le rejoignent : la relecture trouvera la flèche au bout d'un seul chemin.
+   */
+  const couper = (f: Flux, noeud: Noeud): void => {
+    const n = choixEnAmont(f);
+    if (!n || arrivees(n) < 2 || (f.de === n.id && estUnChoix(n))) renvoyer(f, noeud);
+    else if (f.de === n.id && n.id.startsWith(AJOUTE)) for (const x of [...n.entrants]) couper(x, noeud);
+    else for (const x of n.entrants.filter((e) => !niveau.retours.has(e.id)).slice(1)) renvoyer(x, n);
+  };
+
+  /**
+   * Les chemins d'un choix se retrouvent en des points différents : l'un de ces points devient la suite du bloc, et les
+   * chemins qui y vont continuent. Les autres chemins s'achèvent sur leur fin, ou rejoignent l'étape où ils arrivent ; si
+   * elle n'est écrite nulle part ailleurs, le premier la garde, et la lecture est à reprendre.
+   */
+  const departager = (vivants: readonly Parcours[], finDuFil: Noeud | null): { readonly suivis: readonly Parcours[]; readonly autres: ReadonlyMap<Parcours, Arret> } => {
+    const groupes = new Map<Noeud, Parcours[]>();
+    for (const p of vivants) if (p.arret.sorte === 'jonction' || p.arret.sorte === 'fin') groupes.set(p.arret.noeud, [...(groupes.get(p.arret.noeud) ?? []), p]);
+    const estUneFin = (n: Noeud): boolean => finDirecte(n) !== null;
+    const enAvant = new Map([...groupes.keys()].map((n) => [n, portee({ id: '', de: '', vers: n.id, nom: '' })]));
+    const precede = (n: Noeud): number => [...groupes.keys()].filter((autre) => autre !== n && enAvant.get(n)?.has(autre.id)).length;
+    const meneALaFin = (n: Noeud): boolean => finDuFil !== null && (n === finDuFil || enAvant.get(n)?.has(finDuFil.id) === true);
+    // La suite : celle qui mène à la fin du fil, plutôt une étape qu'une fin, celle qui mène aux autres, puis celle où arrivent le plus de chemins.
+    const [suite] = [...groupes.keys()].sort((a, b) => Number(meneALaFin(b)) - Number(meneALaFin(a)) || Number(estUneFin(a)) - Number(estUneFin(b)) || precede(b) - precede(a) || (groupes.get(b)?.length ?? 0) - (groupes.get(a)?.length ?? 0));
+    const autres = new Map<Parcours, Arret>();
+    let aRelire = false;
+    for (const [noeud, siens] of groupes) {
+      if (noeud === suite) continue;
+      if (estUneFin(noeud)) {
+        for (const p of siens) autres.set(p, avecSaFin(p).arret);
+        continue;
+      }
+      if (PASSERELLES.has(noeud.balise) && noeud.balise !== 'exclusiveGateway') throw new Emmele('jonctions-croisees');
+      const ecritAilleurs = arrivees(noeud) > siens.length;
+      aRelire ||= !ecritAilleurs;
+      for (const p of ecritAilleurs ? siens : siens.slice(1)) {
+        if (p.arret.sorte !== 'jonction') continue;
+        renvoyer(p.arret.flux, noeud);
+        autres.set(p, { sorte: 'renvoi', noeud });
+      }
+    }
+    if (aRelire) throw new ARelire();
+    return { suivis: vivants.filter((p) => !autres.has(p)), autres };
   };
 
   /**
    * Après un choix (décision, course, imprévu) : un seul chemin qui continue n'a pas de jonction, la suite s'y raccorde
    * directement ; on sort ses étapes du bloc, la suite les suit. Plusieurs se retrouvent à une jonction.
    */
-  const apresUnChoix = (ctx: Contexte, parcours: readonly Parcours[], bloc: (chemin: (p: Parcours) => { etapes: Etape[]; fin: Fin | null }) => Etape): Bloc => {
+  const apresUnChoix = (ctx: Contexte, parcours: readonly Parcours[], bloc: (chemin: (p: Parcours) => { etapes: Etape[]; fin: Issue | null }) => Etape): Bloc => {
     // Un chemin qui arrive à la fin du fil va où va la suite : il n'a pas de fin à lui.
     const verLaFin = (p: Parcours): boolean => p.arret.sorte === 'fin' && p.arret.noeud === ctx.finDuFil;
-    const vivants = parcours.filter((p) => continue_(p) || verLaFin(p));
-    const fin = (p: Parcours): Fin | null => (p.arret.sorte === 'fin' && !vivants.includes(p) ? finDe(p.arret.noeud) : null);
+    let vivants: readonly Parcours[] = parcours.filter((p) => continue_(p) || verLaFin(p));
+    let autres: ReadonlyMap<Parcours, Arret> = new Map();
+    if (vivants.length > 1 && !vivants.every(verLaFin)) {
+      if (vivants.some((v) => v.arret.sorte !== 'jonction' && !verLaFin(v))) throw new Emmele(vivants.some((v) => v.arret.sorte === 'jonction' || verLaFin(v)) ? 'jonctions-croisees' : 'boucle-libre');
+      if (new Set(vivants.map((v) => ('noeud' in v.arret ? v.arret.noeud : null))).size > 1) ({ suivis: vivants, autres } = departager(vivants, ctx.finDuFil));
+    }
+    const issue = (p: Parcours): Issue | null => {
+      const arret = autres.get(p) ?? p.arret;
+      if (arret.sorte === 'renvoi') return { rejoint: `${VERS_LE_NOEUD}${arret.noeud.id}` };
+      return arret.sorte === 'fin' && !vivants.includes(p) ? finDe(arret.noeud) : null;
+    };
     if (vivants.length === 1) {
       const seul = vivants[0] as Parcours;
-      return { etapes: [bloc((p) => ({ etapes: p === seul ? [] : p.etapes, fin: fin(p) })), ...seul.etapes], arret: seul.arret };
+      return { etapes: [bloc((p) => ({ etapes: p === seul ? [] : p.etapes, fin: issue(p) })), ...seul.etapes], arret: seul.arret };
     }
-    const tete = [bloc((p) => ({ etapes: p.etapes, fin: fin(p) }))];
+    const tete = [bloc((p) => ({ etapes: p.etapes, fin: issue(p) }))];
     if (vivants.length && vivants.every(verLaFin)) return { etapes: tete, arret: vivants[0]?.arret ?? { sorte: 'termine' } };
-    if (vivants.some((v) => v.arret.sorte !== 'jonction')) throw new Emmele(vivants.some((v) => v.arret.sorte === 'jonction' || verLaFin(v)) ? 'jonctions-croisees' : 'boucle-libre');
-    return rejoindre(vivants, tete);
+    return rejoindre(vivants, tete, true);
+  };
+
+  /**
+   * Un fil qui ne peut pas dire sa fin (mené à côté, ou arrêtant son sous-processus) et qui y arrive après un choix : ce
+   * que les chemins ont en commun s'écrit dans l'un d'eux, qui garde la fin. Sinon elle se perdrait sans le dire.
+   */
+  const garderSaFin = (arret: Arret): void => {
+    if (arret.sorte !== 'fin') return;
+    const derniere = arret.noeud.entrants.find((f) => !niveau.retours.has(f.id));
+    const n = derniere && arrivees(arret.noeud) === 1 ? choixEnAmont(derniere) : null;
+    if (!n || arrivees(n) < 2 || estUnChoix(n)) return;
+    const directe = finDirecte(n);
+    for (const f of n.entrants.filter((x) => !niveau.retours.has(x.id)).slice(1))
+      if (directe) detourner(niveau, f, ajouter(niveau, 'endEvent', directe.fin.element));
+      else renvoyer(f, n);
+    throw new ARelire();
+  };
+
+  /** Ce que seul un chemin de choix peut faire : rejoindre une étape écrite ailleurs. */
+  const sansRenvoi = <P extends Parcours>(p: P): P => {
+    if (p.arret.sorte === 'renvoi') throw new Emmele('jonctions-croisees');
+    return p;
   };
 
   /** Un flux par défaut que le récit ne peut pas dire ici : on le note, plutôt que de le perdre en silence. */
@@ -555,23 +873,69 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     if (n.element.attributs.default) noter(l, 'ignore', 'default', n.nom);
   };
 
+  /**
+   * Les réponses qui sortent d'une boucle se lisent comme les chemins d'une question. L'une poursuit : rien n'y est écrit,
+   * ses étapes sont la suite. Les autres gardent les leurs, puis reprennent la suite, s'arrêtent ou rejoignent une étape.
+   */
+  const sortir = (dehors: Contexte, sorties: readonly Flux[]): { readonly sortie: Flux; readonly autres: readonly CheminDeDecision[]; readonly apres: Parcours } => {
+    const lus = sorties.map((flux) => ({ flux, parcours: suivre(dehors, { flux }, dehors.aCote) }));
+    const [premier] = lus as [(typeof lus)[number], ...typeof lus];
+    if (lus.length === 1) return { sortie: premier.flux, autres: [], apres: premier.parcours };
+    let dits: CheminDeDecision[] = [];
+    const bloc = apresUnChoix(dehors, lus.map((x) => x.parcours), (chemin) => {
+      dits = lus.map(({ flux, parcours }) => ({ id: '', reponse: flux.nom, ...chemin(parcours) }));
+      return { id: '', type: 'parallele', chemins: [] };
+    });
+    const rendre = (i: number, apres: Parcours) => ({
+      sortie: (lus[i] as (typeof lus)[number]).flux,
+      autres: dits.flatMap((c, j) => (j === i ? [] : [{ ...c, id: tirer(l, 'ch', (lus[j] as (typeof lus)[number]).flux.id) }])),
+      apres,
+    });
+    const continuent = lus.flatMap(({ parcours: { arret } }, i) => (dits[i]?.fin === null && arret.sorte !== 'termine' ? [i] : []));
+    // Toutes s'arrêtent ou vont ailleurs : la première qui s'arrête tient lieu de suite.
+    if (!continuent.length) {
+      const i = Math.max(0, lus.findIndex((x) => x.parcours.arret.sorte !== 'renvoi'));
+      return rendre(i, (lus[i] as (typeof lus)[number]).parcours);
+    }
+    const direct = continuent.find((i) => !dits[i]?.etapes.length);
+    if (direct !== undefined) {
+      const [, ...dabord] = bloc.etapes;
+      const reste = bloc.suite ? suivre(dehors, bloc.suite, dehors.aCote) : { etapes: [], arret: bloc.arret };
+      return rendre(direct, { etapes: [...dabord, ...reste.etapes], arret: reste.arret });
+    }
+    // Chacune fait quelque chose avant de retrouver les autres : la première garde la suite, les autres l'y rejoignent.
+    const fleches = continuent.map((i) => {
+      const { arret } = (lus[i] as (typeof lus)[number]).parcours;
+      const f = arret.sorte === 'jonction' ? niveau.noeuds.get(arret.flux.de)?.sortants.find((x) => x.id === arret.flux.id) : undefined;
+      const la = f && niveau.noeuds.get(f.vers);
+      if (!f || !la || (PASSERELLES.has(la.balise) && la.balise !== 'exclusiveGateway')) throw new Emmele('jonctions-croisees');
+      return { f, la };
+    });
+    for (const { f, la } of [...fleches.slice(1), ...fleches.slice(0, 1)]) {
+      const directe = finDirecte(la);
+      if (directe) {
+        for (const id of directe.par) niveau.recopies.add(id);
+        detourner(niveau, f, ajouter(niveau, 'endEvent', directe.fin.element));
+      } else if (f !== fleches[0]?.f) renvoyer(f, la);
+    }
+    throw new ARelire();
+  };
+
   /** Une passerelle qui divise : décision, parallèle, selon le cas ou course ; ou le contrôle d'une reprise. */
   const ouvrir = (ctx: Contexte, n: Noeud): Bloc => {
     const acteur = acteurDe(n.id);
-    // Le contrôle de la reprise qu'on parcourt : un de ses chemins y revient, l'autre en sort.
+    // Le contrôle de la reprise qu'on parcourt : un de ses chemins y revient, les autres en sortent.
     const boucle = ctx.boucle;
     if (boucle && !boucle.enCorrection && n.balise === 'exclusiveGateway') {
       const [retours, sorties] = [n.sortants.filter((f) => revientA(f, boucle.entree)), n.sortants.filter((f) => !revientA(f, boucle.entree))];
       const [retour] = retours;
-      const [sortie] = sorties;
-      // L'autre chemin doit sortir de la boucle vers la suite du fil : celui d'une décision du corps finit à part.
-      if (retours.length === 1 && sorties.length === 1 && retour && sortie && sortDeLaBoucle(sortie, retour, boucle)) {
+      // Un autre chemin doit sortir de la boucle vers la suite du fil : ceux d'une décision du corps finissent à part.
+      if (retours.length === 1 && retour && sorties.some((f) => sortDeLaBoucle(f, retour, boucle))) {
         defautIgnore(n);
         const corrections = suivre({ ...ctx, boucle: { ...boucle, enCorrection: true } }, { flux: retour });
         if (corrections.arret.sorte !== 'retour' || corrections.arret.noeud !== boucle.entree) throw new Emmele('boucle-libre');
         // Après la sortie, c'est le fil d'avant la boucle qui continue.
-        const apres = suivre(boucle.dehors, { flux: sortie }, boucle.dehors.aCote);
-        return { etapes: [], arret: { sorte: 'controle', controle: n, corrections: corrections.etapes, sortie, retour, apres } };
+        return { etapes: [], arret: { sorte: 'controle', controle: n, corrections: corrections.etapes, retour, ...sortir(boucle.dehors, sorties) } };
       }
     }
     const approche = n.balise === 'complexGateway' ? n.element : null;
@@ -588,6 +952,10 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     if (revient.some(({ parcours: { arret } }) => arret.sorte === 'retour' && arret.noeud !== ctx.boucle?.entree)) throw new Emmele('boucle-libre');
 
     if (n.balise === 'parallelGateway' || n.balise === 'inclusiveGateway' || n.balise === 'complexGateway') {
+      chemins.forEach((c) => sansRenvoi(c.parcours));
+      // Des branches qui ne se retrouvent pas toutes : celles qui n'ont plus devant elles qu'une fin partagée y vont.
+      const enVie = chemins.filter((c) => continue_(c.parcours));
+      if (new Set(enVie.map((c) => ('noeud' in c.parcours.arret ? c.parcours.arret.noeud : null))).size > 1) for (const c of enVie) c.parcours = avecSaFin(c.parcours);
       // Une branche menée en même temps n'a pas de fin à elle : celle qui en a une rejoint les autres, à revoir.
       for (const c of chemins) if (c.parcours.arret.sorte === 'fin') noter(l, 'approche', c.parcours.arret.noeud.element);
       if (revient.length || chemins.some((c) => c.parcours.arret.sorte === 'controle')) throw new Emmele('boucle-libre');
@@ -664,7 +1032,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       corps = { etapes: [...premier.etapes, ...(premier.suite ? reste.etapes : [])], arret: reste.arret };
     }
     if (corps.arret.sorte !== 'controle') throw new Emmele('boucle-libre');
-    const { controle, corrections, sortie, retour, apres } = corps.arret;
+    const { controle, corrections, sortie, retour, autres, apres } = corps.arret;
     const reprise: Etape = {
       id: tirer(l, 'rep', controle.id),
       ...notesPour(l, controle.id),
@@ -676,6 +1044,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       chemins: [
         { id: tirer(l, 'ch', sortie.id), etapes: corps.etapes },
         { id: tirer(l, 'ch', retour.id), etapes: corrections },
+        ...autres,
       ],
     };
     // La suite, après la sortie du contrôle, a déjà été suivie : elle vient derrière la reprise.
@@ -698,7 +1067,9 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
     if (!exact) noter(l, 'approche', b.element);
     const sortie = b.sortants[0];
     const aCote = nature === 'relance' || ((nature === 'escalade' || arreteOuPas(nature)) && !annule);
-    const parcours: Parcours = sortie ? suivre(ctx, { flux: sortie }, aCote) : { etapes: [], arret: { sorte: 'termine' } };
+    const suivi: Parcours = sortie ? sansRenvoi(suivre(ctx, { flux: sortie }, aCote)) : { etapes: [], arret: { sorte: 'termine' } };
+    const parcours = aCote ? avecSaFin(suivi) : suivi;
+    if (aCote && parcours.arret.sorte === 'fin' && (parcours.arret.noeud.nom || definitionDe(parcours.arret.noeud.element))) garderSaFin(parcours.arret);
     const cycle = descendants(b.element, 'timeCycle')[0];
     const imprevu: Imprevu = {
       id: tirer(l, 'ch', b.id),
@@ -719,34 +1090,62 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
   const etape = (ctx: Contexte, n: Noeud): Bloc => {
     const faite = etapeSeule(n, acteurDe(n.id));
     const imprevus: Imprevu[] = [];
-    const secours: Parcours[] = [];
+    let secours: (Parcours & { readonly imprevuId: Id })[] = [];
     for (const b of n.bords) {
       const lu = faite ? imprevuDe(ctx, b, faite, imprevus) : (vus.add(b.id), noter(l, 'ignore', b.element), null);
       if (!lu) continue;
       imprevus.push(lu.imprevu);
-      if (interrompt(lu.imprevu) && continue_(lu.parcours)) secours.push(lu.parcours);
+      if (interrompt(lu.imprevu) && continue_(lu.parcours)) secours.push({ ...lu.parcours, imprevuId: lu.imprevu.id });
     }
-    // Le bord d'un sous-processus se dit dans l'ordre du récit, quel que soit celui du fichier.
-    const ranges = faite?.type === 'sous-processus' ? dansLOrdreDuCadre(imprevus) : imprevus;
-    const tete = faite ? [ranges.length && aDesBords(faite) ? { ...faite, imprevus: ranges } : faite] : [];
+    const avecImprevus = (siens: Imprevu[]): Etape[] => {
+      // Le bord d'un sous-processus se dit dans l'ordre du récit, quel que soit celui du fichier.
+      const ranges = faite?.type === 'sous-processus' ? dansLOrdreDuCadre(siens) : siens;
+      return faite ? [ranges.length && aDesBords(faite) ? { ...faite, imprevus: ranges } : faite] : [];
+    };
+    /** Les secours arrêtés devant une fin que d'autres partagent s'y achèvent ; restent ceux qui continuent. */
+    const acheverLesSecours = (): Etape[] => {
+      const finis = new Map<Id, Fin>();
+      secours = secours.filter((s) => {
+        const { arret } = avecSaFin(s);
+        if (arret.sorte === 'fin') finis.set(s.imprevuId, finDe(arret.noeud));
+        return arret.sorte !== 'fin';
+      });
+      return avecImprevus(imprevus.map((i) => (finis.has(i.id) ? { ...i, fin: finis.get(i.id) as Fin } : i)));
+    };
+    const tete = avecImprevus(imprevus);
     // Plusieurs flèches qui sortent d'une étape partent toutes : un parallèle qui ne dit pas son nom.
     if (n.sortants.length > 1) {
       noter(l, 'approche', `${n.balise} · sorties-multiples`, n.nom);
       defautIgnore(n);
+      const debut = acheverLesSecours();
       if (secours.length) throw new Emmele('jonctions-croisees');
-      const branches = n.sortants.map((f) => suivre(ctx, { flux: f }));
+      const branches = n.sortants.map((f) => sansRenvoi(suivre(ctx, { flux: f })));
       const parallele: Etape = { id: l.gen('par'), type: 'parallele', chemins: branches.map((p, i) => ({ id: tirer(l, 'ch', n.sortants[i]?.id ?? ''), etapes: p.etapes })) };
       const bloc = rejoindre(branches.filter(continue_), [parallele]);
-      return { ...bloc, etapes: [...tete, ...bloc.etapes] };
+      return { ...bloc, etapes: [...debut, ...bloc.etapes] };
     }
     const sortie = n.sortants[0];
     if (!secours.length) return sortie ? { etapes: tete, suite: { flux: sortie } } : { etapes: tete, arret: { sorte: 'termine' } };
     // Le travail n'aboutit jamais de lui-même (tous ses chemins échouent) : la suite est celle de ses secours.
-    if (!sortie) return secours.length === 1 ? { etapes: tete, arret: secours[0]!.arret } : rejoindre(secours, tete);
+    if (!sortie) return secours.length === 1 ? { etapes: tete, arret: secours[0]!.arret } : rejoindre(secours, tete, true);
     // Un secours qui reprend la suite rejoint le travail juste après lui, à une jonction qu'ils partagent.
     const normal: Parcours = suivre(ctx, { flux: sortie });
-    if (!continue_(normal) || normal.etapes.length) throw new Emmele('jonctions-croisees');
-    return rejoindre([normal, ...secours], tete);
+    const jonction = normal.arret.sorte === 'jonction' && !normal.etapes.length ? normal.arret.noeud : null;
+    const reprendLaSuite = (s: Parcours): boolean => jonction !== null && s.arret.sorte === 'jonction' && s.arret.noeud === jonction;
+    if (secours.every(reprendLaSuite)) return rejoindre([normal, ...secours], tete, true);
+    const reste = acheverLesSecours();
+    if (!secours.length) return { etapes: [...reste, ...normal.etapes], arret: normal.arret };
+    const ailleurs = secours.find((s) => !reprendLaSuite(s));
+    if (ailleurs) {
+      // Un secours ne rejoint pas une étape de lui-même. Un choix qu'il contient le peut ; sinon c'est lui qui la garde, et
+      // ce sont les autres qui l'y rejoignent. Le graphe retouché, on relit : un renvoi posé hors d'un choix sera refusé.
+      const { arret } = ailleurs;
+      if (arret.sorte !== 'jonction') throw new Emmele('jonctions-croisees');
+      if (choixEnAmont(arret.flux)) couper(arret.flux, arret.noeud);
+      else for (const f of arret.noeud.entrants.filter((x) => x !== arret.flux && !niveau.retours.has(x.id))) couper(f, arret.noeud);
+      throw new ARelire();
+    }
+    return rejoindre([normal, ...secours], reste, true);
   };
 
   const escaladeDe = (n: Noeud, acteur: string): Escalade => ({ id: tirer(l, 'esc', n.id), ...notesPour(l, n.id), type: 'escalade', libelle: n.nom, acteur });
@@ -800,7 +1199,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
         }
         const approche = n.balise === 'subProcess' ? null : n.element;
         if (approche) noter(l, 'approche', approche);
-        const dedans = lireNiveau(n.element);
+        const dedans = niveauDe(l, n.element);
         laisser(l, dedans.etrangers);
         const contenu = traduireNiveau(l, dedans, () => acteur, cadreDe(n)).etapes;
         return {
@@ -854,7 +1253,7 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
    * début, ou si celui-ci attend autre chose qu'un message, le temps ou une condition : le récit ne saurait pas le dire.
    */
   const aToutMoment = (n: Noeud, acteur: string): ATOutMoment | null => {
-    const dedans = lireNiveau(n.element);
+    const dedans = niveauDe(l, n.element);
     const [debut, second] = dedans.entrees;
     const def = debut?.balise === 'startEvent' ? definitionDe(debut.element) : null;
     const nature = def ? NATURES_DU_DEBUT[def] : undefined;
@@ -876,7 +1275,20 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
   if (debut) vus.add(debut.id);
   const depart = debut?.sortants[0];
   const parcours: Parcours = debut ? (depart ? suivre(ctx, { flux: depart }) : { etapes: [], arret: { sorte: 'termine' } }) : suivre(ctx, { noeud: entree });
+  sansRenvoi(parcours);
+  if (cadre && parcours.arret.sorte === 'fin' && (arreteLeCadre(parcours.arret.noeud) || definitionDe(parcours.arret.noeud.element) === 'terminate')) garderSaFin(parcours.arret);
   if (continue_(parcours)) throw new Emmele(parcours.arret.sorte === 'jonction' ? 'jonctions-croisees' : 'boucle-libre');
+  // Le graphe a été retouché : tout ce qu'on atteint depuis l'entrée doit être écrit, sinon on refuse plutôt que d'en perdre.
+  const atteints = new Set<string>();
+  const aVoir = [...niveau.noeuds.keys()].some((id) => id.startsWith(AJOUTE)) ? [entree] : [];
+  while (aVoir.length) {
+    const n = aVoir.pop() as Noeud;
+    if (atteints.has(n.id)) continue;
+    atteints.add(n.id);
+    if (!vus.has(n.id) && !n.id.startsWith(AJOUTE) && !niveau.recopies.has(n.id)) throw new Emmele('jonctions-croisees');
+    const rejoint = niveau.renvois.get(n.id);
+    aVoir.push(...n.sortants.flatMap((f) => niveau.noeuds.get(f.vers) ?? []), ...(rejoint ? [rejoint] : []));
+  }
   // Les sous-processus d'événement du processus : ce qui peut y arriver à tout moment. Dans un sous-processus, le récit dit
   // la même chose sur son bord, « et si… ? » : ils y sont signalés, comme ailleurs ce que le récit ne sait pas dire.
   const moments = racine
@@ -887,8 +1299,36 @@ const traduireNiveau = (l: Lecteur, niveau: Niveau, acteurDe: (id: string) => st
       })
     : [];
   // Ce que le parcours n'a jamais atteint : un second début, une île à part.
-  for (const n of niveau.noeuds.values()) if (!vus.has(n.id)) noter(l, 'ignore', n.element.attributs.triggeredByEvent === 'true' ? `${n.balise} · triggeredByEvent` : n.element, n.nom);
-  return { etapes: parcours.etapes, moments, debut, fin: parcours.arret.sorte === 'fin' ? parcours.arret.noeud : null };
+  for (const n of niveau.noeuds.values()) if (!vus.has(n.id) && !n.id.startsWith(AJOUTE) && !niveau.recopies.has(n.id)) noter(l, 'ignore', n.element.attributs.triggeredByEvent === 'true' ? `${n.balise} · triggeredByEvent` : n.element, n.nom);
+
+  /** L'étape qui s'écrit là où arrive un chemin : celle du nœud, ou la première qui le suit. */
+  const etapeEn = (depart: Noeud): Id => {
+    const deja = new Set<Noeud>();
+    let n: Noeud | undefined = depart;
+    while (n && !deja.has(n)) {
+      deja.add(n);
+      const place = places.get(n.id);
+      const etape = place?.etapes[place.rang];
+      if (etape) return etape.id;
+      // Rien ne s'y écrit : c'est plus loin, là où le chemin va, ou bien là où il renvoie lui-même.
+      n = niveau.renvois.get(n.id) ?? (n.sortants.length === 1 ? niveau.noeuds.get(n.sortants[0]?.vers ?? '') : undefined);
+    }
+    throw new Emmele('jonctions-croisees');
+  };
+  /** Chaque renvoi trouve son étape ; celui qui vise ce qui vient de toute façon après lui est la suite, et se tait. */
+  const relier = (etapes: readonly Etape[], apres: Id | null): Etape[] =>
+    etapes.map((e, i) => {
+      const suite = etapes[i + 1]?.id ?? apres;
+      return avecCheminsChanges(e, (c) => {
+        // Dans une boucle, seules les autres réponses disent où elles mènent : le travail et les corrections y restent.
+        const choix = e.type === 'decision' || e.type === 'course' || (e.type === 'reprise' && 'fin' in c);
+        const vise = choix && 'fin' in c && estUnRenvoi(c.fin) && c.fin.rejoint.startsWith(VERS_LE_NOEUD) ? niveau.noeuds.get(c.fin.rejoint.slice(VERS_LE_NOEUD.length)) : undefined;
+        const rejoint = vise ? etapeEn(vise) : null;
+        const tu = rejoint !== null && rejoint === suite;
+        return { ...c, etapes: relier(c.etapes, choix && (tu || !('fin' in c) || c.fin === null) ? suite : null), ...(rejoint === null ? {} : { fin: tu ? null : { rejoint } }) };
+      });
+    });
+  return { etapes: niveau.renvois.size ? relier(parcours.etapes, null) : parcours.etapes, moments, debut, fin: parcours.arret.sorte === 'fin' ? parcours.arret.noeud : null };
 };
 
 /* ---------- Le fichier ---------- */
@@ -988,13 +1428,14 @@ const importer = (source: string, gen: GenerateurId, langue: Langue): ImportBpmn
   for (const proc of internes) {
     const intitule = nomDe(participantDe.get(proc.attributs.id ?? '') ?? proc) || nomDe(proc);
     const nom = SANS_NOM.has(intitule) ? '' : intitule;
-    const l: Lecteur = { gen, langue, processus: nom, remarques: [], notesDe: notesDuProcessus(proc), partenaireDe: partenaires, donnees, basesReliees, replies, appels: new Map(), origines: new Map() };
+    const l: Lecteur = { gen, langue, processus: nom, remarques: [], notesDe: notesDuProcessus(proc), partenaireDe: partenaires, donnees, basesReliees, replies, appels: new Map(), origines: new Map(), niveaux: new Map() };
     const acteurs = couloirsDe(proc);
     const haut = lireNiveau(proc);
     laisser(l, haut.etrangers);
     try {
       const { etapes, moments, debut, fin } = traduireNiveau(l, haut, (id) => acteurs.get(id) ?? '', null, true);
       if (profondeurDuRecit([...etapes, ...moments]) > PROFONDEUR_MAX_DU_RECIT) throw new Emmele('trop-imbrique');
+      if (examinerLesRenvois({ etapes, aToutMoment: moments }).impossibles.length) throw new Emmele('jonctions-croisees');
       const doc = enfantsNommes(proc, 'documentation').flatMap((d) => texteDe(d).split('\n'));
       const ligne = (motif: RegExp): string => doc.map((d) => motif.exec(d.trim())?.[1]?.trim()).find((x) => x !== undefined) ?? '';
       const defDebut = debut ? definitionDe(debut.element) : null;
@@ -1003,7 +1444,7 @@ const importer = (source: string, gen: GenerateurId, langue: Langue): ImportBpmn
       if (debut && defDebut && !NATURES_DU_DEBUT[defDebut]) noter(l, 'approche', debut.element);
       if (fin && defFin && defFin !== 'message' && defFin !== 'terminate') noter(l, 'approche', fin.element);
       const deQui = debut && defDebut === 'message' ? partenaires.get(debut.id) : undefined;
-      const versQui = fin && defFin === 'message' ? partenaires.get(fin.id) : undefined;
+      const versQui = fin && defFin === 'message' ? partenaires.get(fin.element.attributs.id ?? '') : undefined;
       const processus: Processus = {
         id: tirer(l, 'proc', proc.attributs.id ?? ''),
         nom,

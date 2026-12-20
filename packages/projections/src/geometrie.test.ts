@@ -13,9 +13,9 @@ import {
   type Etape,
   type Processus,
 } from '@atelier/domaine';
-import { croisements, disposer, libellesDuSchema, lire, MESURES, projeterEnGrapheDeFlux, segmentDansBoite, traitLeLong, type Boite, type NotePlace, type Disposition, type GrapheDeFlux } from '@atelier/projections';
+import { croisements, disposer, libellesDuSchema, lire, MESURES, PONT, pontsDe, projeterEnGrapheDeFlux, segmentDansBoite, traitLeLong, type Boite, type NotePlace, type Disposition, type GrapheDeFlux } from '@atelier/projections';
 import { atelierExemple, compteur, processusAvec } from '../../../tests/appui/recits';
-import { recitsAuHasard } from '../../../tests/appui/hasard';
+import { avecDesRenvoisPossibles, recitsAuHasard } from '../../../tests/appui/hasard';
 
 /** Les symboles qui se recouvrent. Un événement de bordure est posé sur le bord de son activité : ce recouvrement-là est voulu. */
 const chevauchements = (d: Disposition, g?: GrapheDeFlux): string[] => {
@@ -343,6 +343,113 @@ describe('géométrie du schéma', () => {
     );
     expect(vus).toBeGreaterThan(15);
   });
+});
+
+describe('une étape que plusieurs chemins rejoignent', () => {
+  /** Les symboles étrangers pris dans un cadre. */
+  const prisDansUnCadre = (g: GrapheDeFlux, d: Disposition): string[] => {
+    const parId = new Map(g.noeuds.map((n) => [n.id, n]));
+    const dedans = (id: string, cadre: string): boolean => {
+      const n = parId.get(id);
+      if (n?.accroche === cadre) return true;
+      for (let c = n?.dans; c !== undefined; c = g.sousProcessus.find((s) => s.id === c)?.dans) if (c === cadre) return true;
+      return false;
+    };
+    return d.cadres.flatMap((c) =>
+      d.noeuds
+        .filter((n) => !dedans(n.id, c.id) && n.x + n.demiLargeur > c.x && n.x - n.demiLargeur < c.x + c.largeur && n.y + n.demiHauteur > c.y && n.y - n.demiHauteur < c.y + c.hauteur)
+        .map((n) => `${n.id} dans ${c.id}`),
+    );
+  };
+
+  it('le vélo : « Prévenir le client » est écrit une fois, et attend les deux questions qui y mènent', () => {
+    const gen = compteur();
+    const prevenir = creerActivite(gen, 'Vendeur', 'Prévenir le client');
+    const enStock = creerDecision(gen, 'Vendeur', 'Vélo en stock ?');
+    const conforme = creerDecision(gen, 'Atelier', 'Vélo conforme ?');
+    const g = projeterEnGrapheDeFlux(
+      processusAvec(gen, [
+        creerActivite(gen, 'Vendeur', 'Prendre la commande'),
+        { ...enStock, chemins: [creerCheminDeDecision(gen, 'Oui'), { ...creerCheminDeDecision(gen, 'Non', [prevenir]), fin: { libelle: 'Commande annulée' } }] },
+        creerActivite(gen, 'Atelier', 'Contrôler le vélo'),
+        { ...conforme, chemins: [creerCheminDeDecision(gen, 'Oui'), { ...creerCheminDeDecision(gen, 'Non'), fin: { rejoint: prevenir.id } }] },
+        creerActivite(gen, 'Vendeur', 'Remettre le vélo'),
+      ]),
+    );
+    const d = disposer(g);
+    const x = (id: string): number => d.noeuds.find((n) => n.id === id)!.x;
+
+    expect(g.noeuds.filter((n) => n.libelle === 'Prévenir le client')).toHaveLength(1);
+    expect(x(enStock.id)).toBeLessThan(x(conforme.id));
+    expect(x(conforme.id)).toBeLessThan(x(`${prevenir.id}:rencontre`));
+    expect(x(`${prevenir.id}:rencontre`)).toBeLessThan(x(prevenir.id));
+    expect(traversees(g, d)).toEqual([]);
+  });
+
+  it('propriété : elle se pose à droite de tous ceux qui y mènent, rien ne se recouvre, aucune flèche ne traverse un symbole', () => {
+    let eprouves = 0;
+    fc.assert(
+      fc.property(avecDesRenvoisPossibles, (processus) => {
+        const g = projeterEnGrapheDeFlux(processus);
+        if (!g.noeuds.some((n) => n.rencontre) || !ecrivable(processus)) return;
+        eprouves += 1;
+        const d = disposer(g);
+        const x = new Map(d.noeuds.map((n) => [n.id, n.x]));
+        const versLaGauche = g.arcs.filter((a) => g.noeuds.find((n) => n.id === a.vers)?.genre !== 'fusion-reprise' && (x.get(a.de) ?? 0) >= (x.get(a.vers) ?? 0)).map((a) => `${a.de} > ${a.vers}`);
+        expect({ versLaGauche, recouverts: chevauchements(d, g), traverses: traversees(g, d), pris: prisDansUnCadre(g, d) }).toEqual({ versLaGauche: [], recouverts: [], traverses: [], pris: [] });
+      }),
+      { seed: 20261219, numRuns: 2000 },
+    );
+    expect(eprouves).toBeGreaterThan(100);
+  }, 180_000);
+});
+
+describe('les ponts aux croisements', () => {
+  const arc = (id: string, ...points: [number, number][]) => ({ id, points, ancre: [0, 0] as const, signes: 4 });
+  const ponts = (...arcs: ReturnType<typeof arc>[]) => Object.fromEntries(pontsDe({ arcs, flux: [] }));
+  const couche = arc('couche', [0, 50], [200, 50]);
+
+  it('la flèche horizontale passe au-dessus de la verticale, qui ne bouge pas', () => {
+    expect(ponts(couche, arc('debout', [100, 0], [100, 100]))).toEqual({ couche: [{ y: 50, de: 100 - PONT.portee, a: 100 + PONT.portee }] });
+  });
+
+  it('deux flèches qui se rejoignent n’ont pas de pont : elles se touchent sans se couper', () => {
+    expect(ponts(couche, arc('rejoint', [100, 0], [100, 50], [200, 50]))).toEqual({});
+  });
+
+  it('deux croisements voisins partagent un pont plus large ; deux verticales confondues n’en font qu’un', () => {
+    expect(ponts(couche, arc('a', [100, 0], [100, 100]), arc('b', [100, 0], [100, 100]), arc('c', [108, 0], [108, 100]))).toEqual({ couche: [{ y: 50, de: 94, a: 114 }] });
+  });
+
+  it('pas de pont collé à un coin ou à une pointe', () => {
+    expect(ponts(couche, arc('a', [8, 0], [8, 100]), arc('b', [192, 0], [192, 100]))).toEqual({});
+  });
+
+  it('une flèche ne se saute pas elle-même, et saute aussi un message', () => {
+    expect(ponts(arc('seule', [0, 50], [200, 50], [200, 100], [100, 100], [100, 0]))).toEqual({});
+    const message = { id: 'm:message', noeud: 'm', partenaire: 'Client', emis: true, points: [[60, 0], [60, 100]] as const };
+    expect([...pontsDe({ arcs: [couche], flux: [message] }).keys()]).toEqual(['couche']);
+  });
+
+  it('propriété : chaque pont franchit bien une flèche, et un schéma sans croisement n’en a aucun', () => {
+    let vus = 0;
+    fc.assert(
+      fc.property(recitsAuHasard, (processus) => {
+        const d = disposer(projeterEnGrapheDeFlux(processus));
+        const tous = [...pontsDe(d)].flatMap(([id, siens]) => siens.map((p) => ({ id, ...p })));
+        vus += tous.length;
+        if (!croisements([...d.arcs, ...d.flux])) expect(tous).toEqual([]);
+        for (const p of tous) {
+          const franchies = [...d.arcs, ...d.flux].filter(
+            (t) => t.id !== p.id && t.points.slice(1).some(([x, y], i) => { const [x0, y0] = t.points[i]!; return x === x0 && x > p.de && x < p.a && Math.min(y0, y) < p.y && Math.max(y0, y) > p.y; }),
+          );
+          expect(franchies.length).toBeGreaterThan(0);
+        }
+      }),
+      { seed: 20261220, numRuns: 300 },
+    );
+    expect(vus).toBeGreaterThan(20);
+  }, 60_000);
 });
 
 describe('documents', () => {

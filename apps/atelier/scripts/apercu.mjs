@@ -12,11 +12,20 @@ const page = pathToFileURL(resolve(import.meta.dirname, '..', 'dist', 'index.htm
 const sortie = resolve(process.argv[2] ?? join(import.meta.dirname, '..', 'apercus'));
 mkdirSync(sortie, { recursive: true });
 
+/** Le guide ne s'impose qu'à la toute première visite : ici, il est dit déjà vu, pour que rien ne recouvre la page. */
+const guideDejaVu = () => {
+  try {
+    localStorage.setItem('atelier-de-processus:guide', '{"statut":"passe","etape":0,"processusId":null}');
+  } catch {
+    // Sans mémoire, la page s'ouvre sur le guide : le script le dira.
+  }
+};
 const navigateur = await chromium.launch();
 const requetes = [];
 const erreurs = [];
 for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-GB', true]]) {
   const contexte = await navigateur.newContext({ viewport: { width: 1480, height: 940 }, colorScheme: theme, locale: langue, deviceScaleFactor: 2 });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   onglet.on('request', (r) => !r.url().startsWith('file:') && !r.url().startsWith('data:') && requetes.push(r.url()));
   onglet.on('pageerror', (e) => erreurs.push(String(e)));
@@ -108,6 +117,7 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
 // personne, est remplacé par un dossier propre au navigateur ; la page est servie par Playwright, sans serveur.
 {
   const contexte = await navigateur.newContext({ viewport: { width: 1300, height: 800 }, locale: 'fr-FR' });
+  await contexte.addInitScript(guideDejaVu);
   await contexte.route('https://atelier.essai/**', (r) => r.fulfill({ path: resolve(import.meta.dirname, '..', 'dist', 'index.html'), contentType: 'text/html' }));
   await contexte.addInitScript(() => {
     window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Processus-partages', { create: true });
@@ -136,7 +146,8 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
     return noms;
   });
   await onglet.goto('https://atelier.essai/');
-  await onglet.getByRole('button', { name: 'Dossier…' }).click();
+  await onglet.locator('summary', { hasText: /^Fichier/ }).click();
+  await onglet.getByRole('button', { name: /^Dossier partagé…/ }).click();
   await attendre(() => document.body.textContent.includes('0 processus lu'), 'le dossier vide n’est pas lu');
   await onglet.getByRole('button', { name: 'Enregistrer' }).click();
   await attendre(() => document.body.textContent.includes('Enregistré'), 'l’enregistrement n’est pas confirmé');

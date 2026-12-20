@@ -30,6 +30,7 @@ export const Cadre = ({
   return (
     <section aria-label={t.cadre.zone} className="@container mt-5 rounded-[1.25rem] border border-trait bg-feuille px-5 pt-4 pb-4 shadow-feuille">
       <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.cadre.zone}</h2>
+      <div data-guide="nom">
       <Texte
         className="mt-1 text-[21px] font-semibold leading-tight tracking-tight text-encre"
         etiquette={t.cadre.nom}
@@ -37,6 +38,7 @@ export const Cadre = ({
         valeur={processus.nom}
         surChange={(nom) => surChange({ nom })}
       />
+      </div>
       {/* Étroit (320 px, zoom), l'invite passe au-dessus de sa réponse plutôt que de l'écraser (RGAA 10.11). */}
       <dl className="mt-2.5 grid grid-cols-1 items-baseline gap-x-3 gap-y-1 text-[14px] leading-relaxed @xs:grid-cols-[auto_minmax(0,1fr)]">
         {CHAMPS.map((champ) => {

@@ -269,12 +269,31 @@ export interface Fin {
   readonly echec?: true;
 }
 
-/** Chemin d'une décision. `fin` non nul : le processus s'arrête au bout de ce chemin. */
+/**
+ * Au bout d'un chemin, on rejoint une étape écrite ailleurs dans le récit, au lieu de l'écrire une seconde fois : « on
+ * rejoint : Prévenir le client ». En BPMN, la flèche mène à une jonction exclusive posée devant cette étape.
+ *
+ * Le renvoi se loge à la place d'une fin, et non à côté : une version de l'outil qui ne le connaît pas rejette le fichier,
+ * au lieu de croire que le chemin reprend la suite. Ce qui rend un renvoi possible est dit dans `renvois.ts`.
+ */
+export interface Renvoi {
+  readonly rejoint: Id;
+}
+
+/** Ce qui attend au bout d'un chemin qui ne reprend pas la suite : le processus s'arrête, ou l'on rejoint une étape. */
+export type Issue = Fin | Renvoi;
+
+export const estUnRenvoi = (issue: Issue | null): issue is Renvoi => issue !== null && 'rejoint' in issue;
+
+/** La fin nommée d'une issue ; nulle si l'on reprend la suite ou si l'on rejoint une étape. */
+export const finNommee = (issue: Issue | null): Fin | null => (issue === null || estUnRenvoi(issue) ? null : issue);
+
+/** Chemin d'une décision. `fin` nul : on reprend la suite. Sinon, le processus s'arrête au bout, ou l'on rejoint une étape. */
 export interface CheminDeDecision {
   readonly id: Id;
   readonly reponse: string;
   readonly etapes: readonly Etape[];
-  readonly fin: Fin | null;
+  readonly fin: Issue | null;
   /**
    * Le chemin suivi quand aucune autre réponse ne convient : le flux par défaut de BPMN, la flèche barrée d'un trait.
    * Un seul par décision. Absent : aucun chemin n'est désigné.
@@ -285,7 +304,7 @@ export interface CheminDeDecision {
 /**
  * Chemin d'une course : un événement attendu, et ce qu'on fait s'il arrive le premier.
  * « Si la réponse du client arrive en premier… », « Si 8 jours passent en premier… ».
- * `fin` non nul : le processus s'arrête au bout de ce chemin.
+ * `fin` non nul : le processus s'arrête au bout de ce chemin, ou l'on rejoint une étape.
  */
 export interface CheminDeCourse {
   readonly id: Id;
@@ -293,7 +312,7 @@ export interface CheminDeCourse {
   /** Ce qu'on attend, dit en clair : « réponse du client », « 8 jours », « le stock remonte ». */
   readonly libelle: string;
   readonly etapes: readonly Etape[];
-  readonly fin: Fin | null;
+  readonly fin: Issue | null;
   /** Pour un message : qui l'envoie, hors du processus. Ignoré pour une date, un délai ou une condition. */
   readonly partenaire?: Partenaire;
 }
@@ -375,6 +394,10 @@ export interface CheminDeReprise {
  * `chemins[0]` est le corps, refait à chaque tour ; `chemins[1]` les corrections, facultatives,
  * faites avant de recommencer. `libelle` est la question de contrôle ; `sortie` la réponse
  * qui poursuit, `retour` celle qui fait recommencer.
+ *
+ * Le contrôle peut avoir d'autres réponses (« Non : on rend le vélo en l'état ») : ce sont les chemins suivants, faits
+ * comme ceux d'une question. On y sort de la boucle : le chemin reprend la suite, s'arrête, ou rejoint une étape. Une
+ * version de l'outil qui ne les connaît pas rejette le fichier, au lieu de perdre une réponse.
  */
 export interface Reprise {
   readonly id: Id;
@@ -385,8 +408,11 @@ export interface Reprise {
   readonly acteur: string;
   readonly sortie: string;
   readonly retour: string;
-  readonly chemins: readonly CheminDeReprise[];
+  readonly chemins: readonly (CheminDeReprise | CheminDeDecision)[];
 }
+
+/** Les autres réponses du contrôle d'une reprise, après celle qui poursuit et celle qui fait recommencer. */
+export const autresReponses = (reprise: Reprise): readonly CheminDeDecision[] => reprise.chemins.slice(2).filter((c): c is CheminDeDecision => 'reponse' in c);
 
 /** Appel d'un autre processus de l'atelier. `processusId` nul : pas encore choisi. */
 export interface Appel {
@@ -775,7 +801,7 @@ export const echecsDuCadre = (sousProcessus: SousProcessus): Chemin[] => {
   while (pile.length) {
     for (const etape of pile.pop() as readonly Etape[])
       for (const chemin of etape.type === 'sous-processus' ? (etape.imprevus ?? []) : cheminsDe(etape)) {
-        if ('fin' in chemin && chemin.fin?.echec) trouves.push(chemin);
+        if ('fin' in chemin && finNommee(chemin.fin)?.echec) trouves.push(chemin);
         pile.push(chemin.etapes);
       }
   }

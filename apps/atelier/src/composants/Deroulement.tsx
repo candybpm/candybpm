@@ -169,7 +169,7 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
               <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">
                 {situation.pas.length > 1 ? t.derouler.pourAvancerChoix : t.derouler.pourAvancer}
               </p>
-              <ul key={journal.length} aria-label={t.derouler.ensuite} className="mt-1.5 grid gap-1.5">
+              <ul key={journal.length} data-guide="pas" aria-label={t.derouler.ensuite} className="mt-1.5 grid gap-1.5">
                 {situation.pas.map((pas, i) => (
                   <li key={`${pas.noeudId}>${pas.poses.join()}`}>
                     <button

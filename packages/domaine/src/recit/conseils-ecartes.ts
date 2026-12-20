@@ -39,7 +39,7 @@ export const empreinteDeLaCible = (processus: Processus, cible: CibleDeConseil):
       if (!etape) return null;
       // Les clés rangées : la même étape, relue d'un fichier ou construite geste par geste, a la même empreinte.
       return hacher(
-        JSON.stringify(ranger(etape), (cle, valeur: unknown) => (cle === 'id' ? undefined : cle === 'etapes' && Array.isArray(valeur) ? Math.min(valeur.length, 2) : valeur)),
+        JSON.stringify(ranger(etape), (cle, valeur: unknown) => (cle === 'id' ? undefined : cle === 'rejoint' ? true : cle === 'etapes' && Array.isArray(valeur) ? Math.min(valeur.length, 2) : valeur)),
       );
     }
   }

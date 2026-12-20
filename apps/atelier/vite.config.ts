@@ -13,11 +13,12 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 const dossierDuLogo = resolve(import.meta.dirname, '..', '..', 'logo');
 const enDonnees = (nom: string): string | null => {
   const chemin = resolve(dossierDuLogo, nom);
-  return existsSync(chemin) ? `data:image/png;base64,${readFileSync(chemin).toString('base64')}` : null;
+  return existsSync(chemin) ? `data:image/${nom.endsWith('.webp') ? 'webp' : 'png'};base64,${readFileSync(chemin).toString('base64')}` : null;
 };
-const jour = enDonnees('candyBPM-clair-64.png');
-const nuit = enDonnees('candyBPM-sombre-64.png');
-const anneau = enDonnees('candyBPM-anneau-64.png');
+// Allégés par scripts/logos.mjs ; à défaut, les PNG, plus lourds d'une trentaine de kilo-octets à eux deux.
+const jour = enDonnees('candyBPM-clair-48.webp') ?? enDonnees('candyBPM-clair-64.png');
+const nuit = enDonnees('candyBPM-sombre-48.webp') ?? enDonnees('candyBPM-sombre-64.png');
+const anneau = enDonnees('candyBPM-anneau-32.png') ?? enDonnees('candyBPM-anneau-64.png');
 const logo = jour && nuit ? { jour, nuit } : null;
 
 /** La version publiée (package.json à la racine) et le jour de la construction : la page les affiche dans « À propos ». */
@@ -56,9 +57,18 @@ const mentionsEnTete = (): Plugin => ({
   },
 });
 
+/** L'adresse de contact ne sort pas en clair (voir adaptateurs/avis.ts) : un outil qui la recomposerait arrête la construction. */
+const sansAdresseEnClair = (): Plugin => ({
+  name: 'sans-adresse-en-clair',
+  enforce: 'post',
+  writeBundle: ({ dir }) => {
+    if (dir && /@candybpm\.com/i.test(readFileSync(resolve(dir, 'index.html'), 'utf8'))) throw new Error('L’adresse de contact est en clair dans la page construite');
+  },
+});
+
 // Un seul fichier HTML en sortie : la page s'ouvre sans serveur et ne charge rien d'ailleurs (règle 6).
 export default defineConfig({
-  plugins: [react(), tailwindcss(), viteSingleFile(), iconeDeLOnglet(), versionEnTete(), mentionsEnTete()],
+  plugins: [react(), tailwindcss(), viteSingleFile(), iconeDeLOnglet(), versionEnTete(), mentionsEnTete(), sansAdresseEnClair()],
   define: { __LOGO__: JSON.stringify(logo), __VERSION__: JSON.stringify({ numero: version, construite }) },
   build: { outDir: 'dist', emptyOutDir: true },
 });

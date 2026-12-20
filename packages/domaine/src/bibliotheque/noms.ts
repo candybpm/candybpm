@@ -8,7 +8,7 @@
  */
 
 import { refuser, reussite, type Resultat } from '../partage/resultat';
-import { acteurs, avecCheminsChanges, cheminsDe, estATOutMoment, parcourir, toutesLesEtapes, type Atelier, type Chemin, type Etape, type Id, type Processus } from '../recit/recit';
+import { acteurs, avecCheminsChanges, cheminsDe, estATOutMoment, finNommee, parcourir, toutesLesEtapes, type Atelier, type Chemin, type Etape, type Id, type Processus } from '../recit/recit';
 import { rejeuAJour } from '../recit/rejeu';
 
 /** Ce qu'un nom désigne dans un processus. Un même nom peut y tenir plusieurs rôles : chacun se renomme à part. */
@@ -78,7 +78,7 @@ export const phrasesQuiCitent = (processus: Processus, nom: string): string[] =>
       if ('libelle' in c) phrases.push(c.libelle);
       if ('reponse' in c) phrases.push(c.reponse);
       if ('condition' in c) phrases.push(c.condition);
-      if ('fin' in c && c.fin) phrases.push(c.fin.libelle);
+      if ('fin' in c) phrases.push(finNommee(c.fin)?.libelle ?? '');
     }
   });
   // Le nom entier seulement : « RH » ne se trouve pas dans « marché ».

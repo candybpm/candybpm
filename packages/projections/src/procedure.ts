@@ -7,7 +7,7 @@
  * processus exporté, comme dans le fichier BPMN.
  */
 
-import { acteurs, escaladeArrete, estUneBase, interrompt, rejeuAJour, type Atelier, type Etape, type Fin, type Id, type ModeDeRepetition, type NatureDAttente, type NatureDuDeclencheur, type Processus } from '@atelier/domaine';
+import { autresReponses, estUnRenvoi, toutesLesEtapes, trouverEtape, acteurs, escaladeArrete, estUneBase, interrompt, rejeuAJour, type Atelier, type CheminDeDecision, type Etape, type Fin, type Id, type ModeDeRepetition, type NatureDAttente, type NatureDuDeclencheur, type Processus } from '@atelier/domaine';
 import { processusDiffuses } from './diffusion-bpmn';
 import type { Langue } from './lecture';
 
@@ -144,6 +144,8 @@ interface Mots {
   readonly rejoignentPris: string;
   readonly lance: (acteur: string, processus: string) => string;
   readonly lanceAChoisir: (acteur: string) => string;
+  /** Le chemin continue par une étape écrite ailleurs : son intitulé. */
+  readonly rejoint: (etape: string) => string;
   readonly fin: (resultat: string) => string;
   readonly decritPlusBas: string;
   readonly appelePar: string;
@@ -262,6 +264,7 @@ const MOTS: Record<Langue, Mots> = {
     rejoignentPris: 'Une fois terminés les chemins suivis, on reprend la suite.',
     lance: (a, p) => `**${a}** lance le processus « ${p} »`,
     lanceAChoisir: (a) => `**${a}** lance un autre processus, encore à choisir.`,
+    rejoint: (e) => `on rejoint l’étape « ${e} ».`,
     fin: (r) => `Fin : ${r}.`,
     decritPlusBas: 'décrit plus bas',
     appelePar: 'Processus appelé',
@@ -374,6 +377,7 @@ const MOTS: Record<Langue, Mots> = {
     rejoignentPris: 'Once the paths followed are done, carry on with what follows.',
     lance: (a, p) => `**${a}** starts the process “${p}”`,
     lanceAChoisir: (a) => `**${a}** starts another process, still to be chosen.`,
+    rejoint: (e) => `the flow joins the step “${e}”.`,
     fin: (r) => `End: ${r}.`,
     decritPlusBas: 'described below',
     appelePar: 'Called process',
@@ -395,12 +399,26 @@ const seTermine = (fin: Fin, m: Mots): string => (fin.arreteTout ? m.seTermineEt
 
 const titre = (processus: Processus, m: Mots): string => (processus.nom.trim() ? echapperMarkdown(processus.nom.trim()) : m.sansNom);
 
+/** Les mots, et l'intitulé des étapes de ce processus, pour citer celle que rejoint un chemin. */
+interface MotsDuRecit extends Mots {
+  readonly nomDeLEtape: (id: Id) => string;
+}
+
+const motsDuRecit = (processus: Processus, m: Mots, nomDe: (id: Id) => string | null): MotsDuRecit => ({
+  ...m,
+  nomDeLEtape: (id) => {
+    const etape = trouverEtape(toutesLesEtapes(processus), id);
+    if (etape?.type === 'appel') return (etape.processusId && nomDe(etape.processusId)) || dit('', m);
+    return dit(etape && 'libelle' in etape ? etape.libelle : '', m);
+  },
+});
+
 /** Les lignes d'une suite d'étapes, numérotées, avec le retrait de leur profondeur. */
 const rediger = (
   etapes: readonly Etape[],
   acteurHerite: string,
   retrait: string,
-  m: Mots,
+  m: MotsDuRecit,
   nomDe: (id: Id) => string | null,
   /** Dans un sous-processus : son acteur, qui fait tout ce qu'il contient. */
   impose?: string,
@@ -409,6 +427,16 @@ const rediger = (
 ): { lignes: string[]; acteur: string } => {
   const lignes: string[] = [];
   let acteur = acteurHerite;
+  /** Une réponse à une question, ou au contrôle d'une boucle : ses étapes, puis ce qui attend au bout. */
+  const laReponse = (chemin: CheminDeDecision, sous: string): string[] => {
+    const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
+    const issue = chemin.fin === null ? m.onReprend : estUnRenvoi(chemin.fin) ? m.rejoint(m.nomDeLEtape(chemin.fin.rejoint)) : seTermine(chemin.fin, m);
+    return [
+      `${sous}- ${chemin.parDefaut ? m.autresCas(chemin.reponse.trim() && dit(chemin.reponse, m)) : m.siReponse(dit(chemin.reponse, m))}`,
+      ...suite.lignes,
+      `${sous}  ${suite.lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`,
+    ];
+  };
   etapes.forEach((etape, i) => {
     const puce = `${retrait}${i + 1}. `;
     const sous = `${retrait}${' '.repeat(String(i + 1).length + 2)}`;
@@ -547,6 +575,7 @@ const rediger = (
           lignes.push(`${sousControle}- ${m.recommence(dit(etape.retour, m))}`, ...corrige.lignes);
           lignes.push(`${sousControle}  ${(correction?.etapes.length ?? 0) + 1}. ${m.refaire}`);
         }
+        for (const chemin of autresReponses(etape)) lignes.push(...laReponse(chemin, sousControle));
         break;
       }
       case 'course':
@@ -556,7 +585,7 @@ const rediger = (
           lignes.push(`${sous}- ${chemin.nature === 'condition' ? m.siVraiEnPremier(dit(chemin.libelle, m)) : m.siArriveEnPremier(dit(chemin.libelle, m) + deQui)}`);
           const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
           lignes.push(...suite.lignes);
-          const issue = chemin.fin === null ? m.onReprend : seTermine(chemin.fin, m);
+          const issue = chemin.fin === null ? m.onReprend : estUnRenvoi(chemin.fin) ? m.rejoint(m.nomDeLEtape(chemin.fin.rejoint)) : seTermine(chemin.fin, m);
           lignes.push(`${sous}  ${suite.lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`);
         }
         break;
@@ -574,13 +603,7 @@ const rediger = (
       case 'decision': {
         const question = etape.libelle.trim() ? echapperMarkdown(etape.libelle.trim().replace(/\s+/g, ' ')) : `_${m.aPreciser}_`;
         lignes.push(puce + m.seDemande(qui, question));
-        for (const chemin of etape.chemins) {
-          lignes.push(`${sous}- ${chemin.parDefaut ? m.autresCas(chemin.reponse.trim() && dit(chemin.reponse, m)) : m.siReponse(dit(chemin.reponse, m))}`);
-          const suite = rediger(chemin.etapes, acteur, `${sous}  `, m, nomDe, impose, escaladeFinit);
-          lignes.push(...suite.lignes);
-          const issue = chemin.fin === null ? m.onReprend : seTermine(chemin.fin, m);
-          lignes.push(`${sous}  ${suite.lignes.length ? `→ ${issue}` : issue.charAt(0).toUpperCase() + issue.slice(1)}`);
-        }
+        for (const chemin of etape.chemins) lignes.push(...laReponse(chemin, sous));
         break;
       }
     }
@@ -599,7 +622,7 @@ const momentsDe = (processus: Processus, m: Mots, nomDe: (id: Id) => string | nu
         ...processus.aToutMoment.flatMap((moment) => {
           const { nature, sansInterrompre, partenaire } = moment.evenement;
           const aCote = sansInterrompre === true;
-          const { lignes } = rediger(moment.chemins[0]?.etapes ?? [], moment.acteur, '  ', m, nomDe, moment.acteur);
+          const { lignes } = rediger(moment.chemins[0]?.etapes ?? [], moment.acteur, '  ', motsDuRecit(processus, m, nomDe), nomDe, moment.acteur);
           const issue = m.apresLeMoment(aCote);
           return [
             `- ${m.siATOutMoment(nature, dit(moment.libelle, m), nature === 'message' && partenaire?.trim() ? dit(partenaire, m) : '', aCote, dit(moment.acteur, m))}`,
@@ -613,7 +636,7 @@ const momentsDe = (processus: Processus, m: Mots, nomDe: (id: Id) => string | nu
 
 const fiche = (processus: Processus, m: Mots, nomDe: (id: Id) => string | null, appele: boolean, image: string | null): string => {
   const lesActeurs = acteurs(processus).map((a) => echapperMarkdown(a));
-  const { lignes } = rediger(processus.etapes, '', '', m, nomDe);
+  const { lignes } = rediger(processus.etapes, '', '', motsDuRecit(processus, m, nomDe), nomDe);
   return [
     `# ${appele ? `${m.appelePar}${m.dp}` : ''}${titre(processus, m)}`,
     '',

@@ -36,20 +36,20 @@ export const pousser = (c: Cadre, dx: number, dy: number, agrandir: boolean, ima
       }
     : { ...c, x: borner(c.x + dx, image.largeur - c.largeur), y: borner(c.y + dy, image.hauteur - c.hauteur) };
 
-/** Le rose de candyBPM, lisible sur l'écran de jour comme de nuit. */
-const ROSE = '#e6096b';
+/** La couleur sucrée de la page, lisible sur l'écran de jour comme de nuit : une image ne connaît pas les variables de style. */
+export const couleurDuTrait = (): string => getComputedStyle(document.documentElement).getPropertyValue('--sucre').trim() || '#e6096b';
 
 /**
  * Peint les marques dans l'image elle-même. Un masque est un aplat opaque : ce qu'il couvre n'existe plus dans
  * l'image qui part. Les masques passent d'abord, pour qu'un cadre reste visible par-dessus.
  */
-export const peindreLesMarques = (pinceau: CanvasRenderingContext2D, marques: readonly Marque[], trait: number): void => {
+export const peindreLesMarques = (pinceau: CanvasRenderingContext2D, marques: readonly Marque[], trait: number, couleur: string): void => {
   for (const m of marques.filter((m) => m.outil === 'masquer')) {
     pinceau.fillStyle = '#111827';
     pinceau.fillRect(m.x, m.y, m.largeur, m.hauteur);
   }
   for (const m of marques.filter((m) => m.outil === 'entourer')) {
-    pinceau.strokeStyle = ROSE;
+    pinceau.strokeStyle = couleur;
     pinceau.lineWidth = trait;
     pinceau.strokeRect(m.x, m.y, m.largeur, m.hauteur);
   }

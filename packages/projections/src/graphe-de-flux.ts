@@ -7,7 +7,7 @@
  * vient. C'est ce lien qui permet d'expliquer le diagramme à son lecteur.
  */
 
-import { toutesLesEtapes, type ATOutMoment, type EvenementATOutMoment, type NatureDAttente, arreteOuPas, dansLOrdreDuCadre, escaladeArrete, type Escalade, estUnEchange, interrompt, rendLaMain, type Activite, type Appel, type Imprevu, type CheminDeDecision, type Course, type Inclusive, type Etape, type Executant, type Fin, type Id, type NatureDImprevu, type Processus, type Repetition, type Reprise, type SensDuDocument, type SousProcessus } from '@atelier/domaine';
+import { autresReponses, estUnRenvoi, examinerLesRenvois, toutesLesEtapes, type ATOutMoment, type EvenementATOutMoment, type NatureDAttente, arreteOuPas, dansLOrdreDuCadre, escaladeArrete, type Escalade, estUnEchange, interrompt, rendLaMain, type Activite, type Appel, type Imprevu, type CheminDeDecision, type Course, type Inclusive, type Etape, type Executant, type Fin, type Id, type Issue, type NatureDImprevu, type Processus, type Repetition, type Reprise, type SensDuDocument, type SousProcessus } from '@atelier/domaine';
 import { couperSansDeborder } from './texte';
 
 export type GenreDeNoeud =
@@ -336,6 +336,8 @@ export interface Noeud {
    * piscine, et relie l'enveloppe à elle par un flux de message. Toujours nommé ; absent, le message n'a pas de piscine.
    */
   readonly partenaire?: string;
+  /** Pour une jonction exclusive posée devant une étape que d'autres chemins rejoignent : son origine est cette étape. */
+  readonly rencontre?: true;
   /** Pour ce qui est dessiné dans le cadre d'un sous-processus déplié : ce sous-processus, le plus proche s'ils s'emboîtent. */
   readonly dans?: Id;
 }
@@ -388,6 +390,8 @@ export interface Arc {
   readonly brin?: Id;
   /** La flèche du chemin par défaut, barrée d'un petit trait : on la suit quand aucune autre réponse ne convient. */
   readonly parDefaut?: true;
+  /** Pour la dernière flèche d'un chemin qui rejoint une étape écrite ailleurs : ce chemin. Elle arrive à la jonction posée devant cette étape. */
+  readonly renvoi?: Id;
 }
 
 export interface GrapheDeFlux {
@@ -439,7 +443,16 @@ export const GENRE_DE_L_ACTIVITE = {
   reception: 'activite-reception',
 } as const satisfies Record<Executant, GenreDeNoeud>;
 
+/** La jonction posée devant une étape que d'autres chemins rejoignent. */
+const rencontreDe = (etapeId: Id): string => `${etapeId}:rencontre`;
+
 class Constructeur {
+  private readonly rejointes: ReadonlySet<Id>;
+  /** `renvois` : par chemin, l'étape qu'il rejoint. Ceux que la bonne formation refuse n'y sont pas. */
+  constructor(private readonly renvois: ReadonlyMap<Id, Id>) {
+    this.rejointes = new Set(renvois.values());
+  }
+
   readonly noeuds: Noeud[] = [];
   readonly arcs: Arc[] = [];
   readonly sousProcessus: SousProcessusDeplie[] = [];
@@ -455,10 +468,19 @@ class Constructeur {
     return [{ de: noeud.id, libelle: '', origine: null }];
   }
 
+  /** Ce qui attend au bout d'un chemin qui ne reprend pas la suite : sa fin, ou l'étape qu'il rejoint. Un renvoi impossible s'arrête là, sans nom. */
+  private auBout(chemin: { readonly id: Id }, issue: Issue, bout: Parcours, origine: Origine): void {
+    if (!bout.sorties.length) return;
+    const cible = this.renvois.get(chemin.id);
+    if (estUnRenvoi(issue) && cible !== undefined) return this.relier(bout.sorties, rencontreDe(cible), chemin.id);
+    const fin: Fin = estUnRenvoi(issue) ? { libelle: '' } : issue;
+    this.ajouter({ id: `${chemin.id}:fin`, genre: genreDeLaFin(fin), libelle: fin.libelle, acteur: bout.acteur, origine }, bout.sorties);
+  }
+
   /** Raccorde des sorties à un nœud déjà posé : c'est ainsi qu'une reprise revient en arrière. */
-  relier(entrees: readonly Sortie[], vers: string): void {
+  relier(entrees: readonly Sortie[], vers: string, renvoi?: Id): void {
     for (const s of entrees)
-      this.arcs.push({ id: `arc-${this.arcs.length}`, de: s.de, vers, libelle: s.libelle, origine: s.origine, ...(s.brin === undefined ? {} : { brin: s.brin }), ...parDefautSi(s) });
+      this.arcs.push({ id: `arc-${this.arcs.length}`, de: s.de, vers, libelle: s.libelle, origine: s.origine, ...(s.brin === undefined ? {} : { brin: s.brin }), ...parDefautSi(s), ...(renvoi === undefined ? {} : { renvoi }) });
   }
 
   private annoter(etape: Etape): void {
@@ -471,6 +493,8 @@ class Constructeur {
       this.annoter(etape);
       // Dans un sous-processus, tout est chez son acteur : les étapes n'y ont pas de « Qui ? » propre.
       const porteur = this.cadres.at(-1)?.acteur ?? ((etape.type === 'parallele' ? '' : etape.acteur.trim()) || acteur);
+      if (this.rejointes.has(etape.id))
+        sorties = this.ajouter({ id: rencontreDe(etape.id), genre: 'jonction-aiguillage', libelle: '', acteur: porteur, origine: { sorte: 'etape', etapeId: etape.id }, rencontre: true }, sorties);
       sorties = this.etape(etape, sorties, porteur);
       acteur = porteur;
     }
@@ -651,7 +675,8 @@ class Constructeur {
 
   /**
    * Fusion, corps, contrôle. La réponse de sortie poursuit ; l'autre passe par les
-   * corrections puis revient à la fusion, d'où l'on refait le corps.
+   * corrections puis revient à la fusion, d'où l'on refait le corps. Les autres réponses sortent aussi de la boucle :
+   * celles qui reprennent la suite y retrouvent la réponse de sortie par une jonction exclusive, comme après une décision.
    */
   private reprise(etape: Reprise, entrees: readonly Sortie[], acteur: string): readonly Sortie[] {
     const origine: Origine = { sorte: 'etape', etapeId: etape.id };
@@ -665,7 +690,15 @@ class Constructeur {
     const corrige = this.suite(correction?.etapes ?? [], { sorties: [{ de, libelle: etape.retour, origine: retour }], acteur });
     this.relier(corrige.sorties, fusion);
     // Un contrôle placé après un corps qui s'arrête toujours n'est jamais atteint : la bonne formation le dit.
-    return [{ de, libelle: etape.sortie, origine: { sorte: 'chemin', cheminId: corps?.id ?? '', etapeId: etape.id, rang: 0 } }];
+    const ouvertes: Sortie[] = [{ de, libelle: etape.sortie, origine: { sorte: 'chemin', cheminId: corps?.id ?? '', etapeId: etape.id, rang: 0 } }];
+    for (const [i, chemin] of autresReponses(etape).entries()) {
+      const duChemin: Origine = { sorte: 'chemin', cheminId: chemin.id, etapeId: etape.id, rang: 2 + i };
+      const bout = this.suite(chemin.etapes, { sorties: [{ de, libelle: chemin.reponse, origine: duChemin }], acteur });
+      if (chemin.fin === null) ouvertes.push(...bout.sorties);
+      else this.auBout(chemin, chemin.fin, bout, duChemin);
+    }
+    if (ouvertes.length <= 1) return ouvertes;
+    return this.ajouter({ id: `${etape.id}:jonction`, genre: 'jonction-aiguillage', libelle: '', acteur, origine }, ouvertes);
   }
 
   private decision(
@@ -686,10 +719,7 @@ class Constructeur {
         // Un chemin qui ne rend pas la main ne va nulle part : il ne compte pas pour se rejoindre.
         ouvertes.push(...bout.sorties);
         if (bout.sorties.length) vivants++;
-      } else if (bout.sorties.length) {
-        const fin: Noeud = { id: `${chemin.id}:fin`, genre: genreDeLaFin(chemin.fin), libelle: chemin.fin.libelle, acteur: bout.acteur, origine: duChemin };
-        this.ajouter(fin, bout.sorties);
-      }
+      } else this.auBout(chemin, chemin.fin, bout, duChemin);
     }
     // Un seul chemin continue : rien à rejoindre, la suite s'y raccorde directement.
     if (vivants <= 1 || !ouvertes.length) return ouvertes;
@@ -716,8 +746,7 @@ class Constructeur {
         // Un chemin qui ne rend pas la main ne va nulle part : il ne compte pas pour se rejoindre.
         ouvertes.push(...bout.sorties);
         if (bout.sorties.length) vivants++;
-      } else if (bout.sorties.length)
-        this.ajouter({ id: `${chemin.id}:fin`, genre: genreDeLaFin(chemin.fin), libelle: chemin.fin.libelle, acteur: bout.acteur, origine: duChemin }, bout.sorties);
+      } else this.auBout(chemin, chemin.fin, bout, duChemin);
     }
     if (vivants <= 1 || !ouvertes.length) return ouvertes;
     return this.ajouter({ id: `${etape.id}:jonction`, genre: 'jonction-aiguillage', libelle: '', acteur, origine }, ouvertes);
@@ -765,7 +794,7 @@ class Constructeur {
  * Les appels restent des nœuds : déplier un appel est une affaire de vue.
  */
 export const projeterEnGrapheDeFlux = (processus: Processus): GrapheDeFlux => {
-  const c = new Constructeur();
+  const c = new Constructeur(examinerLesRenvois(processus).suivis);
   const premier = premierActeur(toutesLesEtapes(processus));
   const debut = c.ajouter(
     {

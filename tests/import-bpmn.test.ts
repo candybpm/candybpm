@@ -1,15 +1,16 @@
 /**
  * Confirmation de l'ADR « import BPMN de reprise ». Un fichier exporté par l'atelier se relit sans aucune remarque, et
  * le récit relu s'exporte à l'identique ; un fichier d'un autre outil, « bien rangé », se relit avec un rapport de ce
- * qui a été approché ou laissé de côté ; un schéma emmêlé est refusé, avec sa raison.
+ * qui a été approché ou laissé de côté ; des chemins qui se retrouvent en des points différents deviennent « on rejoint » ;
+ * ce qui reste emmêlé est refusé, avec sa raison.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { ajouterDesProcessus, ajouterProcessus, atelierVide, creerCheminDeDecision, creerDecision, creerReprise, PROFONDEUR_MAX_DU_RECIT, profondeurDuRecit, reconnaitreAtelier, verifierBonneFormation, type Atelier, type Processus } from '@atelier/domaine';
+import { ajouterDesProcessus, ajouterProcessus, atelierVide, autresReponses, creerCheminDeDecision, creerDecision, creerReprise, PROFONDEUR_MAX_DU_RECIT, profondeurDuRecit, reconnaitreAtelier, parcourir, estUnRenvoi, examinerLesRenvois, verifierBonneFormation, type Atelier, type Etape, type Processus } from '@atelier/domaine';
 import { descendants, enfantsNommes, exporterEnBpmn, importerBpmn, lireXml, type ElementXml } from '@atelier/projections';
-import { recitsAuHasard } from './appui/hasard';
+import { avecDAutresReponses, avecDesRenvoisPossibles, recitsAuHasard } from './appui/hasard';
 import { sansIdentifiants } from './appui/bpmn';
 import { atelierExemple, compteur, processusAvec } from './appui/recits';
 
@@ -30,7 +31,7 @@ const ranger = (processus: readonly Processus[]): Atelier => {
  * récits qui ne diffèrent que par l'endroit où l'on range une étape après un choix disent la même chose. Le couloir
  * d'un début, d'une fin, d'une jonction ou d'un « en même temps » n'est pas raconté : l'atelier le déduit de l'acteur d'avant, il n'entre pas dans le sens.
  */
-const sens = (xml: string): string[] => {
+const sens = (xml: string, jonctionsTues = false): string[] => {
   const racine = lireXml(xml) as ElementXml;
   const replies = new Set(descendants(racine, 'BPMNShape').filter((s) => s.attributs.isExpanded === 'false').map((s) => s.attributs.bpmnElement));
   const nomDuProcessus = new Map(descendants(racine, 'participant').map((p) => [p.attributs.processRef, p.attributs.name ?? '']));
@@ -66,7 +67,7 @@ const sens = (xml: string): string[] => {
     const flux = descendants(proc, 'sequenceFlow');
     const neDitRien = new Set(
       [...parId.values()]
-        .filter((e) => e.nom === 'exclusiveGateway' && flux.filter((f) => f.attributs.targetRef === e.attributs.id).length === 1 && flux.filter((f) => f.attributs.sourceRef === e.attributs.id).length === 1)
+        .filter((e) => e.nom === 'exclusiveGateway' && (jonctionsTues || flux.filter((f) => f.attributs.targetRef === e.attributs.id).length === 1) && flux.filter((f) => f.attributs.sourceRef === e.attributs.id).length === 1)
         .map((e) => e.attributs.id),
     );
     const traverser = (id: string | undefined): string | undefined => (neDitRien.has(id) ? traverser(flux.find((f) => f.attributs.sourceRef === id)?.attributs.targetRef) : id);
@@ -74,6 +75,47 @@ const sens = (xml: string): string[] => {
     for (const [id, e] of parId) if (e.nom !== 'sequenceFlow' && e.nom !== 'flowNodeRef' && !neDitRien.has(id)) lignes.push(`${tete}${decrire(id)}`);
   }
   return lignes.sort();
+};
+
+/** Les mêmes flèches, à chaque jonction traversée près et sans compter deux fois une fin recopiée : où l'on écrit l'étape partagée ne change pas le sens. */
+const sensDesRenvois = (xml: string): string[] => [...new Set(sens(xml, true))];
+
+/** Tout ce que dessine le fichier s'atteint-il depuis ses débuts ? Sinon, la lecture signale à juste titre ce qu'elle laisse. */
+const toutSAtteint = (xml: string): boolean => {
+  const racine = lireXml(xml) as ElementXml;
+  const flux = descendants(racine, 'sequenceFlow').map((f) => [f.attributs.sourceRef, f.attributs.targetRef] as const);
+  const bords = descendants(racine, 'boundaryEvent').map((b) => [b.attributs.attachedToRef, b.attributs.id] as const);
+  const vus = new Set<string | undefined>();
+  const pile: (string | undefined)[] = descendants(racine, 'startEvent').map((d) => d.attributs.id);
+  while (pile.length) {
+    const id = pile.pop();
+    if (vus.has(id)) continue;
+    vus.add(id);
+    pile.push(...[...flux, ...bords].filter(([de]) => de === id).map(([, vers]) => vers));
+  }
+  return flux.every(([de]) => vus.has(de));
+};
+
+/** Les renvois d'un récit, dits par leurs mots : la réponse du chemin, et l'étape qu'il rejoint. */
+const renvoisDe = (p: Processus): string[] => {
+  const etapes = new Map<string, Etape>();
+  parcourir(p.etapes, (e) => etapes.set(e.id, e));
+  const nom = (e: Etape | undefined): string => (e && 'libelle' in e ? e.libelle : '');
+  return [...etapes.values()].flatMap((e) => (e.type === 'decision' ? e.chemins.flatMap((c) => (c.fin && estUnRenvoi(c.fin) ? [`${nom(e)} ${c.reponse} → ${nom(etapes.get(c.fin.rejoint))}`] : [])) : []));
+};
+
+/** Un processus d'un autre outil, écrit en flèches : « a > b : nom ». Un nœud est une tâche, sauf préfixe : d début, f fin, x choix, p en même temps. */
+const schema = (fleches: string, plus = ''): string => {
+  const flux = fleches.trim().split(/\s*\n\s*/).map((l) => /^(\S+) > (\S+)(?: : (.*))?$/.exec(l) as RegExpExecArray);
+  const balise = (id: string): string => (/^d\d*$/.test(id) ? 'startEvent' : /^f\d*$/.test(id) ? 'endEvent' : /^x\d*$/.test(id) ? 'exclusiveGateway' : /^p\d*$/.test(id) ? 'parallelGateway' : 'task');
+  const ids = [...new Set(flux.flatMap(([, a, b]) => [a as string, b as string]))].filter((id) => !plus.includes(`id="${id}"`));
+  return `<definitions><process id="P" name="P">${ids.map((id) => `<${balise(id)} id="${id}" name="${id}"/>`).join('')}${plus}${flux.map(([, a, b, nom], i) => `<sequenceFlow id="s${i}" sourceRef="${a}" targetRef="${b}" name="${nom ?? ''}"/>`).join('')}</process></definitions>`;
+};
+const lire = (xml: string) => {
+  const r = importerBpmn(xml, compteur());
+  if (!r.ok) throw new Error(JSON.stringify(r.remarques));
+  const p = r.processus[0] as Processus;
+  return { p, remarques: r.remarques, renvois: renvoisDe(p) };
 };
 
 /** Exporte, relit, réexporte : rend les deux fichiers et les remarques. */
@@ -126,6 +168,261 @@ describe('import BPMN : aller-retour', () => {
       { seed: 20261214, numRuns: 300 },
     );
   }, 60_000);
+});
+
+describe('import BPMN : des chemins qui se rejoignent', () => {
+  it('un récit à renvois, exporté puis relu, garde toutes ses flèches ; de rares croisements sont refusés, jamais lus de travers', () => {
+    let [relus, refuses] = [0, 0];
+    fc.assert(
+      fc.property(avecDesRenvoisPossibles, (processus) => {
+        fc.pre(verifierBonneFormation(processus).length === 0);
+        const r = ajouterProcessus(atelierVide(), processus);
+        fc.pre(r.ok);
+        if (!r.ok) return;
+        const fichier = exporterEnBpmn(r.valeur, processus.id) as string;
+        fc.pre(examinerLesRenvois(processus).suivis.size > 0 && toutSAtteint(fichier));
+        const essai = importerBpmn(fichier, compteur());
+        if (!essai.ok) {
+          expect(essai.remarques.map((m) => m.code)).toEqual(['refuse']);
+          refuses += 1;
+          return;
+        }
+        const { avant, apres, remarques, atelier, principal } = allerRetour(r.valeur, processus.id);
+        expect(remarques).toEqual([]);
+        expect(sensDesRenvois(apres)).toEqual(sensDesRenvois(avant));
+        const relu = atelier.processus[principal] as Processus;
+        expect(examinerLesRenvois(relu).impossibles).toEqual([]);
+        relus += 1;
+      }),
+      { seed: 20261219, numRuns: 100, maxSkipsPerRun: 50 },
+    );
+    // Mesuré sur 2 074 récits à renvois : 46 refus, aucune lecture qui change le sens.
+    expect(relus).toBeGreaterThan(80);
+    expect(refuses).toBeLessThan(10);
+  }, 180_000);
+
+  it('une étape où arrivent deux questions n’est écrite qu’une fois, la seconde la rejoint', () => {
+    const { p, renvois, remarques } = lire(schema(`d > x1
+      x1 > x2 : oui
+      x1 > x3 : non
+      x2 > reparer : oui
+      x2 > prevenir : non
+      x3 > reparer : oui
+      x3 > prevenir : non
+      reparer > f1
+      prevenir > f2`));
+    expect(remarques).toEqual([]);
+    expect(renvois).toHaveLength(1);
+    const noms: string[] = [];
+    parcourir(p.etapes, (e) => 'libelle' in e && noms.push(e.libelle));
+    expect(noms.sort()).toEqual(['prevenir', 'reparer', 'x1', 'x2', 'x3']);
+  });
+
+  it('un chemin qui saute plus loin dans la suite la rejoint', () => {
+    const { p, renvois } = lire(schema(`d > x1
+      x1 > x2 : oui
+      x1 > chiffrer : non
+      x2 > chiffrer : oui
+      x2 > livrer : non
+      chiffrer > livrer
+      livrer > f`));
+    expect(renvois).toEqual(['x2 non → livrer']);
+    expect(p.etapes.map((e) => ('libelle' in e ? e.libelle : ''))).toEqual(['x1', 'chiffrer', 'livrer']);
+    expect(p.resultat).toBe('f');
+  });
+
+  it('une même fin partagée par des chemins qui divergent se recopie au bout de chacun', () => {
+    const { p, renvois, remarques } = lire(schema(`d > x1
+      x1 > x2 : oui
+      x1 > f1 : non
+      x2 > livrer : oui
+      x2 > f1 : non
+      livrer > f2`));
+    expect([renvois, remarques]).toEqual([[], []]);
+    expect(JSON.stringify(p).match(/"fin":\{"libelle":"f1"\}/g)).toHaveLength(2);
+  });
+
+  it('des chemins emboîtés qui finissent au même point n’ont besoin d’aucun renvoi', () => {
+    const { p, renvois } = lire(schema(`d > x1
+      x1 > x2 : oui
+      x1 > livrer : non
+      x2 > livrer : oui
+      x2 > livrer : non
+      livrer > f`));
+    expect(renvois).toEqual([]);
+    expect(p.etapes.map((e) => e.type)).toEqual(['decision', 'activite']);
+  });
+
+  it('plusieurs chemins qui mènent à une reprise se retrouvent juste avant elle', () => {
+    const { p } = lire(schema(`d > x1
+      x1 > reparer : oui
+      x1 > reparer : non
+      reparer > x2
+      x2 > reparer : non
+      x2 > f : oui`));
+    expect(p.etapes.map((e) => e.type)).toEqual(['decision', 'reprise']);
+  });
+
+  it('deux ronds de lien du même nom valent une flèche', () => {
+    const lien = (sens: string, id: string, nom: string): string => `<intermediate${sens}Event id="${id}" name="${nom}"><linkEventDefinition/></intermediate${sens}Event>`;
+    const { p, remarques } = lire(schema(`d > demander
+      demander > l1
+      l2 > livrer
+      livrer > f`, lien('Throw', 'l1', 'Suite') + lien('Catch', 'l2', 'Suite')));
+    expect(remarques).toEqual([]);
+    expect(p.etapes.map((e) => ('libelle' in e ? e.libelle : ''))).toEqual(['demander', 'livrer']);
+    // Sans son pareil, le lien est laissé de côté, et la suite signalée.
+    expect(lire(schema(`d > demander
+      demander > l1
+      livrer > f`, lien('Throw', 'l1', 'Ailleurs'))).remarques.length).toBeGreaterThan(0);
+  });
+
+  it('une passerelle qui rassemble et divise à la fois ne se lit qu’une fois', () => {
+    const { p } = lire(schema(`d > x1
+      x1 > chercher : oui
+      x1 > demander : non
+      chercher > x2
+      demander > x2
+      x2 > f1 : oui
+      x2 > f2 : non`));
+    expect(p.etapes.map((e) => e.type)).toEqual(['decision', 'decision']);
+  });
+
+  it('un chemin à côté garde la fin où ses choix mènent ensemble', () => {
+    const { p, renvois } = lire(schema(`d > appeler
+      appeler > f1
+      b > x1
+      x1 > noter : oui
+      x1 > noter : non
+      noter > f2`, '<task id="appeler" name="appeler"/><boundaryEvent id="b" name="tous les jours" cancelActivity="false" attachedToRef="appeler"><timerEventDefinition/></boundaryEvent>'));
+    expect(renvois).toEqual(['x1 non → noter']);
+    expect(JSON.stringify(p)).toContain('"fin":{"libelle":"f2"}');
+  });
+
+  const delai = '<task id="appeler" name="appeler"/><boundaryEvent id="b" name="trop long" attachedToRef="appeler"><errorEventDefinition/></boundaryEvent>';
+  it('l’étape partagée avec un chemin de secours s’écrit dans le secours, la question l’y rejoint', () => {
+    const { renvois, remarques } = lire(schema(`d > appeler
+      appeler > x1
+      b > bloquer
+      x1 > bloquer : non
+      x1 > f1 : oui
+      bloquer > f2`, delai));
+    expect(remarques).toEqual([]);
+    expect(renvois).toEqual(['x1 non → bloquer']);
+  });
+
+  it('un secours qui reprend la suite plus loin reste refusé : aucune question ne peut le dire', () => {
+    const r = importerBpmn(schema(`d > appeler
+      appeler > noter
+      noter > livrer
+      b > livrer
+      livrer > f`, delai), compteur());
+    expect(r).toMatchObject({ ok: false, remarques: [{ code: 'refuse', raison: 'jonctions-croisees' }] });
+  });
+
+  it('un schéma fait pour s’emmêler se lit ou se refuse, sans s’éterniser', () => {
+    // Chaque question mène à toutes les suivantes : autant de croisements que possible.
+    const n = 24;
+    const fleches = ['d > x0', ...Array.from({ length: n }, (_, i) => Array.from({ length: n - i }, (_, j) => `x${i} > ${i + j + 1 === n ? 'finir' : `x${i + j + 1}`} : ${j}`)).flat(), 'finir > f'];
+    const r = importerBpmn(schema(fleches.join('\n')), compteur());
+    expect(r.ok || r.remarques[0]?.code === 'refuse').toBe(true);
+  }, 60_000);
+});
+
+describe('import BPMN : un contrôle de boucle à plusieurs réponses', () => {
+  /** La boucle d'un récit relu : ses trois réponses et ce qu'on y fait, puis ce qui la suit. */
+  const boucleDe = (fleches: string) => {
+    const { p, remarques } = lire(schema(fleches));
+    expect(remarques).toEqual([]);
+    expect(verifierBonneFormation(p)).toEqual([]);
+    const noms = (etapes: readonly Etape[]): string[] => etapes.map((e) => ('libelle' in e ? e.libelle : ''));
+    const i = p.etapes.findIndex((e) => e.type === 'reprise');
+    const e = p.etapes[i];
+    if (e?.type !== 'reprise') throw new Error('pas de boucle');
+    const parId = new Map<string, string>();
+    parcourir(p.etapes, (x) => parId.set(x.id, noms([x])[0]!));
+    const issue = (fin: ReturnType<typeof autresReponses>[number]['fin']): string => (!fin ? 'suite' : estUnRenvoi(fin) ? `→ ${parId.get(fin.rejoint)}` : `fin ${fin.libelle}`);
+    return { p, sortie: e.sortie, retour: e.retour, corps: noms(e.chemins[0]!.etapes), corrige: noms(e.chemins[1]!.etapes), autres: autresReponses(e).map((c) => [c.reponse, ...noms(c.etapes), issue(c.fin)]), suite: noms(p.etapes.slice(i + 1)) };
+  };
+  const DEVIS = `d > devis
+      devis > x1
+      x1 > noter : à revoir
+      noter > devis`;
+
+  it('« non » rend le vélo et s’arrête, « oui » poursuit, quel que soit l’ordre des flèches', () => {
+    for (const ordre of ['x1 > reparer : oui\n x1 > rendre : non', 'x1 > rendre : non\n x1 > reparer : oui']) {
+      const b = boucleDe(`${DEVIS}\n ${ordre}\n rendre > f1\n reparer > f2`);
+      expect(b).toMatchObject({ sortie: 'oui', retour: 'à revoir', corps: ['devis'], corrige: ['noter'], autres: [['non', 'rendre', 'fin f1']], suite: ['reparer'] });
+      expect(b.p.resultat).toBe('f2');
+    }
+  });
+
+  it('une autre réponse reprend la suite, ou rejoint une étape plus loin', () => {
+    expect(boucleDe(`${DEVIS}
+      x1 > reparer : oui
+      x1 > avertir : plus tard
+      x1 > livrer : déjà fait
+      avertir > reparer
+      reparer > livrer
+      livrer > f`)).toMatchObject({ sortie: 'oui', autres: [['plus tard', 'avertir', 'suite'], ['déjà fait', '→ livrer']], suite: ['reparer', 'livrer'] });
+  });
+
+  it('chaque réponse fait quelque chose avant la suite : la première la garde, l’autre l’y rejoint', () => {
+    expect(boucleDe(`${DEVIS}
+      x1 > reparer : oui
+      x1 > avertir : plus tard
+      reparer > livrer
+      avertir > livrer
+      livrer > f`)).toMatchObject({ sortie: 'oui', autres: [['plus tard', 'avertir', '→ livrer']], suite: ['reparer', 'livrer'] });
+  });
+
+  it('deux réponses qui finissent ensemble : chacune a la même fin, la première reste la suite', () => {
+    expect(boucleDe(`${DEVIS}
+      x1 > reparer : oui
+      x1 > rendre : non
+      reparer > f
+      rendre > f`)).toMatchObject({ sortie: 'oui', autres: [['non', 'rendre', 'fin f']], suite: ['reparer'] });
+  });
+
+  it('une question du travail dont deux réponses s’arrêtent n’est pas prise pour le contrôle', () => {
+    const { p } = lire(schema(`d > examiner
+      examiner > x1
+      x1 > devis : réparable
+      x1 > f1 : volé
+      x1 > f2 : irréparable
+      devis > x2
+      x2 > examiner : à revoir
+      x2 > reparer : oui
+      reparer > f3`));
+    expect(p.etapes.map((e) => ('libelle' in e ? e.libelle : ''))).toEqual(['x2', 'reparer']);
+  });
+
+  it('tout récit à plusieurs réponses, exporté puis relu, garde toutes ses flèches ; jamais lu de travers', () => {
+    let [relus, refuses] = [0, 0];
+    fc.assert(
+      fc.property(avecDAutresReponses, (processus) => {
+        fc.pre(verifierBonneFormation(processus).length === 0);
+        let autres = 0;
+        parcourir(processus.etapes, (e) => void (e.type === 'reprise' && (autres += autresReponses(e).length)));
+        const r = ajouterProcessus(atelierVide(), processus);
+        fc.pre(autres > 0 && r.ok);
+        if (!r.ok) return;
+        const fichier = exporterEnBpmn(r.valeur, processus.id) as string;
+        fc.pre(toutSAtteint(fichier));
+        if (!importerBpmn(fichier, compteur()).ok) {
+          refuses += 1;
+          return;
+        }
+        const { avant, apres, remarques, atelier, principal } = allerRetour(r.valeur, processus.id);
+        expect(remarques).toEqual([]);
+        expect(sensDesRenvois(apres)).toEqual(sensDesRenvois(avant));
+        expect(examinerLesRenvois(atelier.processus[principal] as Processus).impossibles).toEqual([]);
+        relus += 1;
+      }),
+      { seed: 20261219, numRuns: 150, maxSkipsPerRun: 50 },
+    );
+    expect(relus).toBeGreaterThan(120);
+  }, 180_000);
 });
 
 describe('import BPMN : boucles emboîtées', () => {
@@ -215,7 +512,7 @@ describe('import BPMN : fichiers d’autres outils', () => {
 
   it('un schéma emmêlé est refusé, avec sa raison ; les autres processus du fichier entrent quand même', () => {
     const emmele = `<process id="X" name="Emmêlé"><startEvent id="d"/><sequenceFlow id="f0" sourceRef="d" targetRef="g1"/>
-      <exclusiveGateway id="g1"/><sequenceFlow id="f1" sourceRef="g1" targetRef="g2"/><sequenceFlow id="f2" sourceRef="g1" targetRef="g3"/>
+      <parallelGateway id="g1"/><sequenceFlow id="f1" sourceRef="g1" targetRef="g2"/><sequenceFlow id="f2" sourceRef="g1" targetRef="g3"/>
       <exclusiveGateway id="g2"/><sequenceFlow id="f3" sourceRef="g2" targetRef="j"/><sequenceFlow id="f4" sourceRef="g2" targetRef="k"/>
       <exclusiveGateway id="g3"/><sequenceFlow id="f5" sourceRef="g3" targetRef="j"/><sequenceFlow id="f6" sourceRef="g3" targetRef="k"/>
       <task id="j" name="J"/><sequenceFlow id="f7" sourceRef="j" targetRef="e1"/><endEvent id="e1"/>

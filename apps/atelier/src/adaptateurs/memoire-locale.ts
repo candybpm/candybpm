@@ -4,13 +4,14 @@
  */
 
 import { reconnaitreAtelier, type Atelier } from '@atelier/domaine';
+import { GUIDE_NEUF, lireLEtatDuGuide, type MemoireDuGuide } from '../etat/guide';
 
-const CLE = 'atelier-de-processus:v5';
+const CLE = 'atelier-de-processus:v6';
 /**
- * Là où écrivaient la 1.1, puis la 1.0. On les relit au premier lancement, la plus récente d'abord, sans jamais y écrire :
+ * Là où écrivaient la 1.2, la 1.1, puis la 1.0. On les relit au premier lancement, la plus récente d'abord, sans jamais y écrire :
  * une page plus ancienne rouverte sur le même poste ne reconnaît pas les mots nouveaux, et remplacerait tout par son exemple.
  */
-const CLES_D_AVANT = ['atelier-de-processus:v4', 'atelier-de-processus:v3'] as const;
+const CLES_D_AVANT = ['atelier-de-processus:v5', 'atelier-de-processus:v4', 'atelier-de-processus:v3'] as const;
 /** Ce que cette version n'a pas su lire, écrit sans doute par une plus récente : gardé de côté avant d'être recouvert. */
 const CLE_DE_COTE = 'atelier-de-processus:illisible';
 
@@ -127,4 +128,24 @@ export const garderSignataire = (nom: string): void => {
   } catch {
     // Sans mémoire, le nom vaut pour la visite.
   }
+};
+
+const CLE_GUIDE = 'atelier-de-processus:guide';
+
+/** Le guide se souvient qu'il a été vu, et où l'on en était : il ne s'impose qu'à la toute première visite. */
+export const memoireDuGuide: MemoireDuGuide = {
+  relire: () => {
+    try {
+      return lireLEtatDuGuide(localStorage.getItem(CLE_GUIDE));
+    } catch {
+      return GUIDE_NEUF;
+    }
+  },
+  garder: (etat) => {
+    try {
+      localStorage.setItem(CLE_GUIDE, JSON.stringify(etat));
+    } catch {
+      // Sans mémoire, le guide marche le temps de la visite, et se reproposera à la prochaine.
+    }
+  },
 };

@@ -61,7 +61,9 @@ const mesurerLeSchema = (onglet) =>
     });
     // Le tracé arrondit les coins (L entrée, Q coin, sortie) : tous ses points sont sur la ligne brisée d'origine.
     const liens = [...svg.querySelectorAll('path[marker-end="url(#pointe)"], path[data-flux]')].map((p) => {
-      const n = (p.getAttribute('d').match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+      // Un pont (L entrée, A, L, A sortie) enjambe la flèche croisée : on le remet à plat, pour lire la ligne d'origine.
+      const aPlat = p.getAttribute('d').replace(/ L\S+ A\S+ 0 0 [01] \S+ L\S+ A\S+ 0 0 [01] \S+/g, '');
+      const n = (aPlat.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
       const pts = [];
       for (let i = 0; i + 1 < n.length; i += 2) pts.push([n[i], n[i + 1]]);
       return { pts };

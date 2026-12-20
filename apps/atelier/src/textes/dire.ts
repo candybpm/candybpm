@@ -1,6 +1,6 @@
 /** Les refus et les constats du domaine, dits en phrases pour l'utilisateur. */
 
-import { estATOutMoment, toutesLesEtapes, trouverEtape, type Atelier, type CibleDeConseil, type Constat, type Processus, type Refus } from '@atelier/domaine';
+import { estATOutMoment, toutesLesEtapes, trouverEtape, type Atelier, type CibleDeConseil, type Constat, type Etape, type Processus, type Refus } from '@atelier/domaine';
 import type { Remarque } from '@atelier/projections';
 import type { Textes } from './fr';
 
@@ -23,11 +23,15 @@ export const direRefus = (t: Textes, refus: Refus, atelier: Atelier): string => 
 
 const libelleDe = (t: Textes, processus: Processus, etapeId: string): string => {
   const etape = trouverEtape(toutesLesEtapes(processus), etapeId);
-  if (!etape) return t.constats.uneEtape;
+  return etape ? nommerLEtape(t, etape, t.cite) : t.constats.uneEtape;
+};
+
+/** Une étape, par son intitulé, ou par ce qu'elle est si elle n'en porte pas. */
+export const nommerLEtape = (t: Textes, etape: Etape, citer = (nom: string): string => nom): string => {
   if (etape.type === 'parallele') return t.constats.blocParallele;
   if (etape.type === 'appel') return t.constats.unAppel;
   if (etape.type === 'course') return t.constats.uneCourse;
-  return etape.libelle.trim() ? t.cite(etape.libelle.trim()) : t.constats.sansIntitule;
+  return etape.libelle.trim() ? citer(etape.libelle.trim()) : t.constats.sansIntitule;
 };
 
 export interface ConstatDit {
@@ -63,6 +67,12 @@ export const direConstat = (t: Textes, constat: Constat, processus: Processus): 
       return { cible: `${constat.cheminId}:fin`, titre: t.constats.echecHorsSousProcessus, quoiFaire: t.constats.echecHorsSousProcessusQuoiFaire };
     case 'echec-non-rattrape':
       return { cible: constat.sousProcessusId, titre: t.constats.echecNonRattrape(libelleDe(t, processus, constat.sousProcessusId)), quoiFaire: t.constats.echecNonRattrapeQuoiFaire };
+    case 'renvoi-impossible':
+      return {
+        cible: `${constat.cheminId}:fin`,
+        titre: t.constats.renvoiImpossible(constat.cause === 'sans-cible' ? null : libelleDe(t, processus, constat.cibleId)),
+        quoiFaire: t.constats.renvoiImpossibleQuoiFaire[constat.cause],
+      };
     case 'echec-jamais-lance':
       return { cible: constat.etapeId, titre: t.constats.echecJamaisLance(libelleDe(t, processus, constat.etapeId)), quoiFaire: t.constats.echecJamaisLanceQuoiFaire };
   }

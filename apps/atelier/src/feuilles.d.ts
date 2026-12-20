@@ -6,3 +6,6 @@ declare module '*.css';
 declare const __VERSION__: { readonly numero: string; readonly construite: string } | undefined;
 
 declare const __LOGO__: { readonly jour: string; readonly nuit: string } | null | undefined;
+
+/** Les conditions d'usage à dire dans « À propos », quand la page construite n'est pas sous la licence de l'atelier. */
+declare const __CONDITIONS__: Readonly<Record<'fr' | 'en', { readonly titre: string; readonly texte: string; readonly lien?: { readonly lire: string; readonly adresse: string } }>> | undefined;

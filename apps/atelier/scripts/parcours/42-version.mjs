@@ -1,5 +1,5 @@
-/** La version de la page : visible à côté du nom, « À propos » au clic, la vérification des mises à jour à la demande. */
-import { readFileSync } from 'node:fs';
+/** La version de la page : visible à côté du nom, « À propos » au clic, la vérification des mises à jour à la demande, la licence en une phrase. */
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** La version du paquet : la pastille doit dire celle-là, et aucune autre. */
@@ -7,8 +7,11 @@ const duPaquet = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', '..'
 
 const pastille = (onglet, nom) => onglet.locator('header summary', { hasText: nom });
 
+/** L'adresse de la licence : celle de LICENSE.md, que l'en-tête de la page cite aussi. */
+const licenceDuDepot = /<(https:\/\/polyformproject\.org\/licenses\/[^>]+)>/.exec(readFileSync(resolve(import.meta.dirname, '..', '..', '..', '..', 'LICENSE.md'), 'utf8'))[1];
+
 /** Ce que la carte doit dire et proposer, dans une langue. */
-const verifierLaCarte = async (p, { nom, version, construite, horsLigne, verifier, adresse }) => {
+const verifierLaCarte = async (p, { nom, version, construite, horsLigne, verifier, adresse, gratuit, lire }) => {
   const { onglet } = p;
   const bouton = onglet.getByText(nom).locator('xpath=ancestor::summary');
   p.verifier((await bouton.count()) === 1, `La pastille de version devait se nommer « ${nom} ».`);
@@ -27,6 +30,11 @@ const verifierLaCarte = async (p, { nom, version, construite, horsLigne, verifie
   p.verifier(adresse.test(href ?? ''), `Le lien devait mener à ${adresse} ; il mène à ${href}.`);
   p.verifier((await lien.getAttribute('target')) === '_blank', 'La vérification devait s’ouvrir dans un nouvel onglet.');
   p.verifier(((await lien.getAttribute('rel')) ?? '').includes('noopener'), 'Le nouvel onglet ne devait pas garder la main sur l’atelier (rel="noopener").');
+  // La licence se rappelle ici, et seulement ici : ce qu'elle permet d'abord, sa limite ensuite, et son texte à un clic.
+  await p.voir(gratuit, carte);
+  const licence = carte.getByRole('link', { name: new RegExp(lire) });
+  p.verifier((await licence.getAttribute('href')) === licenceDuDepot, `« ${lire} » devait mener à ${licenceDuDepot}.`);
+  p.verifier((await licence.getAttribute('target')) === '_blank', 'La licence devait s’ouvrir dans un nouvel onglet.');
   return { bouton, carte };
 };
 
@@ -48,6 +56,8 @@ export const parcours = [
         construite: /^Construite le \d{1,2} \S+ \d{4}$/,
         horsLigne: 'Cette page fonctionne sans connexion et ne vérifie rien d’elle-même.',
         verifier: 'Vérifier les mises à jour',
+        gratuit: 'Gratuit, y compris au travail.',
+        lire: 'Lire la licence',
         adresse: new RegExp(`^https://candybpm\\.com/version/\\?v=${numero.replaceAll('.', '\\.')}$`),
       });
       await p.voir('Avant de remplacer ce fichier par une version plus récente, enregistrez vos processus.', carte);
@@ -81,10 +91,37 @@ export const parcours = [
         construite: /^Built on \d{1,2} \S+ \d{4}$/,
         horsLigne: 'This page works offline and never checks anything on its own.',
         verifier: 'Check for updates',
+        gratuit: 'Free, at work too.',
+        lire: 'Read the licence',
         adresse: new RegExp(`^https://candybpm\\.com/en/version/\\?v=${numero.replaceAll('.', '\\.')}$`),
       });
       await p.attendre(400);
       await p.capture('a-propos-nuit-anglais', onglet.locator('header').locator('xpath=..'));
+    },
+  },
+  ...[320, 390].map((largeur) => ({
+    id: `P42-${largeur}`,
+    titre: `Version : sur un écran de ${largeur} px, la carte « À propos » se lit en entier`,
+    ecran: { width: largeur, height: 780 },
+    jouer: async (p) => {
+      const { onglet } = p;
+      await pastille(onglet, /^v\d/).click();
+      const carte = pastille(onglet, /^v\d/).locator('xpath=following-sibling::div');
+      await p.voir('Gratuit, y compris au travail.', carte);
+      await p.attendre(400);
+      const boite = await carte.boundingBox();
+      p.verifier(boite.x >= 0 && boite.x + boite.width <= largeur, `La carte devait tenir dans ${largeur} px ; elle va de ${boite.x} à ${boite.x + boite.width}.`);
+      const bouton = await pastille(onglet, /^v\d/).boundingBox();
+      p.verifier(boite.y >= bouton.y + bouton.height && boite.y - bouton.y - bouton.height < 16, 'La carte devait s’ouvrir juste sous la pastille.');
+      await p.capture(`a-propos-${largeur}`);
+    },
+  })),
+  {
+    id: 'P83',
+    titre: 'La page pèse moins de 1,5 Mo, comme le site le promet',
+    jouer: async (p) => {
+      const octets = statSync(new URL('../../dist/index.html', import.meta.url)).size;
+      p.verifier(octets < 1_500_000, `Le site annonce « moins de 1,5 Mo » (site-source/page.html) ; la page pèse ${octets.toLocaleString('fr-FR')} octets. L’alléger, ou corriger le site.`);
     },
   },
 ];

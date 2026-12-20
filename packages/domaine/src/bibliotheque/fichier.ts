@@ -7,7 +7,7 @@
  * ne l'écrase jamais sans choix : on le remplace, ou on l'ouvre comme une copie.
  */
 
-import { appels, avecCheminsChanges, estATOutMoment, parcourir, toutesLesEtapes, type ConseilEcarte, type Atelier, type Etape, type GenerateurId, type Id, type Processus } from '../recit/recit';
+import { appels, avecCheminsChanges, estATOutMoment, estUnRenvoi, parcourir, toutesLesEtapes, type ConseilEcarte, type Atelier, type Etape, type GenerateurId, type Id, type Processus } from '../recit/recit';
 import { ranger } from '../partage/ranger';
 import { refuser, reussite, type Resultat } from '../partage/resultat';
 import { ajouterProcessus, atteint, remplacerProcessus } from './atelier';
@@ -88,6 +88,23 @@ const renumeroter = (etapes: readonly Etape[], gen: GenerateurId): Etape[] =>
     return avecDocs.notes ? { ...avecDocs, notes: avecDocs.notes.map((n) => ({ ...n, id: gen('note') })) } : avecDocs;
   });
 
+/** Les renvois désignent l'étape qu'ils rejoignent par son identifiant : dans la copie, ils mènent à la même étape, renumérotée. */
+const suivreLesRenvois = (apres: readonly Etape[], nouveau: ReadonlyMap<Id, Id>): Etape[] =>
+  apres.map((etape) =>
+    avecCheminsChanges(etape, (c) => {
+      const copie = { ...c, etapes: suivreLesRenvois(c.etapes, nouveau) };
+      return 'fin' in copie && estUnRenvoi(copie.fin) ? { ...copie, fin: { rejoint: nouveau.get(copie.fin.rejoint) ?? copie.fin.rejoint } } : copie;
+    }),
+  );
+
+const copierLesEtapes = (etapes: readonly Etape[], gen: GenerateurId): Etape[] => {
+  const apres = renumeroter(etapes, gen);
+  const [de, vers]: [Id[], Id[]] = [[], []];
+  parcourir(etapes, (e) => de.push(e.id));
+  parcourir(apres, (e) => vers.push(e.id));
+  return suivreLesRenvois(apres, new Map(de.map((id, i) => [id, vers[i] as Id])));
+};
+
 /** Les conseils écartés désignent leur étape par son identifiant : dans la copie, ils suivent la même étape, renumérotée. */
 const suivreLesEtapes = (ecarts: readonly ConseilEcarte[], avant: readonly Etape[], apres: readonly Etape[]): ConseilEcarte[] => {
   const [de, vers]: [Id[], Id[]] = [[], []];
@@ -127,8 +144,8 @@ export const ouvrirFichier = (
     }
     case 'copie': {
       const id = gen('proc');
-      const etapes = renumeroter(p.etapes, gen);
-      const moments = p.aToutMoment ? { aToutMoment: renumeroter(p.aToutMoment, gen).filter(estATOutMoment) } : {};
+      const etapes = copierLesEtapes(p.etapes, gen);
+      const moments = p.aToutMoment ? { aToutMoment: copierLesEtapes(p.aToutMoment, gen).filter(estATOutMoment) } : {};
       const suivis = p.conseilsEcartes ? { conseilsEcartes: suivreLesEtapes(p.conseilsEcartes, toutesLesEtapes(p), toutesLesEtapes({ etapes, ...moments })) } : {};
       const copie: Processus = { ...p, id, etapes, ...moments, ...suivis };
       return sansBoucle(ajouterProcessus(atelier, copie), copie);

@@ -106,6 +106,14 @@ const outils = (onglet, id) => {
   return p;
 };
 
+/** Le guide ne s'impose qu'à la toute première visite : ici, il est dit déjà vu, pour que rien ne recouvre la page. */
+const guideDejaVu = () => {
+  try {
+    localStorage.setItem('atelier-de-processus:guide', '{"statut":"passe","etape":0,"processusId":null}');
+  } catch {
+    // Sans mémoire, la page s'ouvre sur le guide : le script le dira.
+  }
+};
 const navigateur = await chromium.launch();
 const resultats = [];
 for (const parcours of choisis) {
@@ -117,6 +125,7 @@ for (const parcours of choisis) {
     reducedMotion: parcours.mouvement ?? 'no-preference',
     acceptDownloads: true,
   });
+  if (!parcours.guide) await contexte.addInitScript(guideDejaVu);
   contexte.setDefaultTimeout(6000);
   const onglet = await contexte.newPage();
   const erreurs = [];

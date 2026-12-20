@@ -14,6 +14,12 @@ const ORIGINE = 'https://atelier.essai/';
 const DOSSIER = 'Processus-partages';
 const PREMIER = 'accueillir-un-nouveau-collaborateur.processus.json';
 
+/** « Fichier », puis l'entrée du dossier partagé : la première fois, ou pour en changer. */
+const choisirLeDossier = async (o) => {
+  await o.locator('summary', { hasText: /^Fichier/ }).click();
+  await o.getByRole('button', { name: /^(Dossier partagé…|Choisir un autre dossier partagé)/ }).click();
+};
+
 /**
  * Ouvre la page sur l'origine fictive, avec un sélecteur de dossier simulé. Les réglages du simulacre passent par
  * le localStorage, relu à chaque chargement : `lent` retarde la lecture du dossier, `panne` rend un dossier qui ne
@@ -54,7 +60,7 @@ const ouvrirAvecUnDossier = async (p) => {
     if (!r.url().startsWith(ORIGINE) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) erreurs.push(`requête réseau : ${r.url()}`);
   });
   await o.goto(ORIGINE);
-  await o.getByRole('button', { name: 'Dossier…' }).waitFor();
+  await o.locator('summary', { hasText: /^Fichier/ }).waitFor();
 
   const outils = {
     o,
@@ -108,14 +114,14 @@ export const parcours = [
       const d = await ouvrirAvecUnDossier(p);
       const { o } = d;
 
-      // Essai 1 : le dossier vide est lu, et le bouton prend son nom. La lecture, ralentie, s'annonce.
+      // Essai 1 : le dossier vide est lu, et un bouton prend son nom. La lecture, ralentie, s'annonce.
       await d.regler('lent');
-      await o.getByRole('button', { name: 'Dossier…' }).click();
+      await choisirLeDossier(o);
       await p.voir(`Lecture du dossier « ${DOSSIER} »…`, o);
       await d.attendreAvis('0 processus lu', 'Le dossier vide devait être lu.');
       p.verifier((await d.avis()) === `Dossier « ${DOSSIER} » : 0 processus lu, 0 nouveau, 0 mis à jour.`, `On attendait « Dossier « ${DOSSIER} » : 0 processus lu, 0 nouveau, 0 mis à jour. » ; on a lu « ${await d.avis()} ».`);
       await p.nePasVoir(`Lecture du dossier « ${DOSSIER} »…`, o);
-      p.verifier(await o.getByRole('button', { name: DOSSIER, exact: true }).isVisible(), `Le bouton « Dossier… » devait prendre le nom du dossier, « ${DOSSIER} ».`);
+      p.verifier(await o.getByRole('button', { name: DOSSIER, exact: true }).isVisible(), `Un bouton devait porter le nom du dossier, « ${DOSSIER} ».`);
       await d.regler('lent', false);
 
       // Essai 2 : « Enregistrer » écrit le fichier, nommé d'après le processus.
@@ -158,7 +164,7 @@ export const parcours = [
     jouer: async (p) => {
       const d = await ouvrirAvecUnDossier(p);
       const { o } = d;
-      await o.getByRole('button', { name: 'Dossier…' }).click();
+      await choisirLeDossier(o);
       await d.attendreAvis('0 processus lu', 'Le dossier vide devait être lu.');
       await o.getByRole('button', { name: 'Enregistrer', exact: true }).click();
       await p.voir('Enregistré', o.getByRole('banner'));
@@ -217,7 +223,7 @@ export const parcours = [
 
       // Un dossier qui ne répond plus : un message le dit, avec le détail pour l'essai, et rien n'est relié.
       await d.regler('panne');
-      await o.getByRole('button', { name: 'Dossier…' }).click();
+      await choisirLeDossier(o);
       await d.attendreAvis('n’a pas répondu', 'Un dossier qui ne répond pas devait être signalé.');
       const avis = await d.avis();
       p.verifier(
@@ -229,7 +235,7 @@ export const parcours = [
 
       // Un vrai dossier choisi, puis la page rechargée : le navigateur refuse la permission au retour.
       // (Après la panne, la page propose de rouvrir le même dossier, ou d'en choisir un autre.)
-      await o.getByRole('button', { name: 'Choisir un autre dossier partagé' }).or(o.getByRole('button', { name: 'Dossier…' })).first().click();
+      await choisirLeDossier(o);
       await d.attendreAvis('0 processus lu', 'Le dossier devait être lu.');
       await d.regler('refus');
       await o.reload();
@@ -237,6 +243,38 @@ export const parcours = [
       await d.attendreAvis('permission', 'Une permission refusée devait être signalée.');
       p.verifier((await d.avis()) === 'Le navigateur n’a pas reçu la permission d’écrire dans ce dossier : il n’est pas rouvert.', `On attendait « Le navigateur n’a pas reçu la permission d’écrire dans ce dossier : il n’est pas rouvert. » ; on a lu « ${await d.avis()} ».`);
       p.verifier(!(await o.getByRole('button', { name: DOSSIER, exact: true }).count()), 'Refusé, le dossier ne devait pas être relié (pas de bouton à son nom).');
+      await d.finir();
+    },
+  },
+  {
+    id: 'P14d',
+    titre: 'Dossier partagé : branché ou à rouvrir, son bouton reste direct, et l’en-tête tient sur une ligne dès 1280 px',
+    jouer: async (p) => {
+      const d = await ouvrirAvecUnDossier(p);
+      const { o } = d;
+      const tientSurUneLigne = async (quand, bouton) => {
+        for (const largeur of [1280, 1365, 1366, 1440, 1499, 1500, 1536, 1600, 1680, 1759, 1760, 1840, 1920, 1999, 2000, 2199, 2200, 2560]) {
+          await o.setViewportSize({ width: largeur, height: 800 });
+          const hauteur = await o.locator('header').evaluate((e) => e.getBoundingClientRect().height);
+          p.verifier(hauteur < 64, `${quand}, à ${largeur} px, l’en-tête devait tenir sur une ligne : ${Math.round(hauteur)} px de haut.`);
+          const marge = await o.locator('header').evaluate((e) => [...e.children].at(-1).getBoundingClientRect().left - [...e.children].at(-2).getBoundingClientRect().right);
+          p.verifier(marge >= 16, `${quand}, à ${largeur} px, il devait rester de la place dans l’en-tête, pour une police un peu plus large : ${Math.round(marge)} px.`);
+          p.verifier(await o.getByRole('button', { name: bouton, exact: true }).isVisible(), `${quand}, à ${largeur} px, « ${bouton} » devait rester à un clic.`);
+          if (largeur === 1280 || largeur === 2200) await o.locator('header').screenshot({ path: (await p.capture(`${quand === 'Branché' ? 'branche' : 'a-rouvrir'}-${largeur}`, o.locator('header'))) });
+        }
+      };
+      await choisirLeDossier(o);
+      await d.attendreAvis('0 processus lu', 'Le dossier vide devait être lu.');
+      const nom = o.getByLabel('Nom du processus');
+      await nom.fill('Accueillir et accompagner un nouveau collaborateur pendant ses trois premiers mois');
+      await o.getByRole('button', { name: 'Enregistrer', exact: true }).click();
+      await p.voir('Enregistré', o.getByRole('banner'));
+      await nom.fill('Accueillir et accompagner un nouveau collaborateur pendant ses six premiers mois');
+      await p.voir('Modifié', o.getByRole('banner'));
+      await tientSurUneLigne('Branché', DOSSIER);
+      await o.reload();
+      await o.getByRole('button', { name: `Rouvrir « ${DOSSIER} »` }).waitFor();
+      await tientSurUneLigne('À rouvrir', `Rouvrir « ${DOSSIER} »`);
       await d.finir();
     },
   },

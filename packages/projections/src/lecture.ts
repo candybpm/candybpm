@@ -354,7 +354,7 @@ const NOTATION: Record<Langue, Notation> = {
     'controle-reprise': {
       symbole: 'Passerelle exclusive, contrôle de boucle',
       forme: 'Un losange marqué d’une croix, d’où part une flèche qui revient en arrière',
-      regle: 'C’est un aiguillage comme un autre : une réponse poursuit, l’autre repart en arrière pour refaire le travail. Une boucle doit pouvoir finir : la réponse qui poursuit doit finir par arriver.',
+      regle: 'C’est un aiguillage comme un autre : une réponse poursuit, une autre repart en arrière pour refaire le travail. Une boucle doit pouvoir finir : la réponse qui poursuit doit finir par arriver.',
     },
     'bordure-delai': {
       symbole: 'Minuterie de bordure',
@@ -577,7 +577,7 @@ const NOTATION: Record<Langue, Notation> = {
     'controle-reprise': {
       symbole: 'Exclusive gateway, loop check',
       forme: 'A diamond marked with a cross, with an arrow that goes back',
-      regle: 'It is a switch like any other: one answer goes on, the other goes back to redo the work. A loop must be able to end: the answer that goes on must eventually come.',
+      regle: 'It is a switch like any other: one answer goes on, another goes back to redo the work. A loop must be able to end: the answer that goes on must eventually come.',
     },
     'bordure-delai': {
       symbole: 'Boundary timer event',
@@ -825,6 +825,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'aiguillage':
           return `La question ${cite(n.libelle, '(à écrire)')} se pose. ${sorties} réponses possibles : ${reponses.map((r) => cite(r.libelle, r.parDefaut ? 'tous les autres cas' : '(sans réponse)')).join(', ')}. Une seule est suivie.`;
         case 'jonction-aiguillage':
+          if (n.rencontre) return `Plusieurs chemins du récit se retrouvent ici (${entrees}) : la suite, écrite une seule fois, est la même d’où que l’on vienne.`;
           return `Les ${entrees} chemins de la question se rejoignent : la suite est la même quelle que soit la réponse.`;
         case 'ouverture-parallele':
           return `À partir d’ici, ${sorties} travaux avancent en même temps.`;
@@ -837,7 +838,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'fusion-reprise':
           return 'Ici commence un travail qui peut être refait : on y passe une première fois, puis on y revient chaque fois que le contrôle demande de recommencer.';
         case 'controle-reprise':
-          return `${qui} contrôle : ${cite(n.libelle, '(question à écrire)')}. Sur ${cite(reponses[0]?.libelle ?? '', '(réponse à écrire)')}, on poursuit ; sur ${cite(reponses[1]?.libelle ?? '', '(réponse à écrire)')}, on corrige s’il le faut et on recommence.`;
+          return `${qui} contrôle : ${cite(n.libelle, '(question à écrire)')}. Sur ${cite(reponses[0]?.libelle ?? '', '(réponse à écrire)')}, on poursuit ; sur ${cite(reponses[1]?.libelle ?? '', '(réponse à écrire)')}, on corrige s’il le faut et on recommence${reponses.slice(2).map((r) => ` ; sur ${cite(r.libelle, '(réponse à écrire)')}, on sort de la boucle par un autre chemin`).join('')}.`;
         case 'bordure-delai':
           return `Si le travail ${cite(porteur, '(à décrire)')} dépasse le délai ${cite(n.libelle, 'à préciser')}, on l’abandonne et l’on suit ce chemin.`;
         case 'bordure-erreur':
@@ -1007,6 +1008,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'aiguillage':
           return `The question ${cite(n.libelle, '(to be written)')} is asked. ${sorties} possible answers: ${reponses.map((r) => cite(r.libelle, r.parDefaut ? 'all other cases' : '(no answer)')).join(', ')}. Only one is followed.`;
         case 'jonction-aiguillage':
+          if (n.rencontre) return `Several paths of the story meet here (${entrees}): what follows, written only once, is the same wherever you come from.`;
           return `The ${entrees} paths of the question merge: what follows is the same whatever the answer.`;
         case 'ouverture-parallele':
           return `From here, ${sorties} pieces of work move forward at the same time.`;
@@ -1019,7 +1021,7 @@ const MOTS: Record<Langue, Mots> = {
         case 'fusion-reprise':
           return 'Here begins work that may be redone: the flow passes here a first time, then comes back each time the check asks to start again.';
         case 'controle-reprise':
-          return `${qui} checks: ${cite(n.libelle, '(question to be written)')}. On ${cite(reponses[0]?.libelle ?? '', '(answer to be written)')}, the flow goes on; on ${cite(reponses[1]?.libelle ?? '', '(answer to be written)')}, it is corrected if need be and done again.`;
+          return `${qui} checks: ${cite(n.libelle, '(question to be written)')}. On ${cite(reponses[0]?.libelle ?? '', '(answer to be written)')}, the flow goes on; on ${cite(reponses[1]?.libelle ?? '', '(answer to be written)')}, it is corrected if need be and done again${reponses.slice(2).map((r) => `; on ${cite(r.libelle, '(answer to be written)')}, the flow leaves the loop by another path`).join('')}.`;
         case 'bordure-delai':
           return `If the work ${cite(porteur, '(to be described)')} runs past the delay ${cite(n.libelle, 'to be specified')}, it is dropped and the flow follows this path.`;
         case 'bordure-erreur':

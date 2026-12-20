@@ -4,7 +4,13 @@
  */
 import { photographierLaPage } from './capture';
 
-export const ADRESSE_DES_AVIS = 'contact@candybpm.com';
+/**
+ * Brouillée : les robots qui ramassent les adresses lisent la page et le code publié. Ce n'est pas un secret, la personne
+ * la voit en préparant son mail. La construction et l'export public refusent de sortir l'adresse en clair.
+ */
+export const ADRESSE_DES_AVIS = [116, 119, 119, 110, 122, 127, 105, 87, 123, 120, 116, 127, 101, 127, 103, 117, 55, 121, 116, 113]
+  .map((n, i) => String.fromCharCode(n ^ (23 + (i % 7))))
+  .join('');
 
 /** Au-delà, Windows et certaines messageries coupent le texte sans le dire. */
 export const LONGUEUR_DU_LIEN_MAX = 2000;

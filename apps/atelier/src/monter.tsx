@@ -6,7 +6,7 @@ import { avisDuNavigateur } from './adaptateurs/avis';
 import { dossiersDuNavigateur } from './adaptateurs/dossier-partage';
 import { aujourdhuiDuNavigateur, maintenantDuNavigateur } from './adaptateurs/horloge';
 import { identifiantsDuNavigateur } from './adaptateurs/identifiants';
-import { garder, garderApparence, garderSignataire, relire, relireApparence, relireSignataire } from './adaptateurs/memoire-locale';
+import { garder, garderApparence, garderSignataire, memoireDuGuide, relire, relireApparence, relireSignataire } from './adaptateurs/memoire-locale';
 import { pleinEcranDuNavigateur } from './adaptateurs/plein-ecran';
 import { telechargerDansLeNavigateur } from './adaptateurs/telechargement';
 import { atelierDExemple, traduireLExemple } from './exemple';
@@ -23,6 +23,9 @@ export const monterLAtelier = (enPlus: Partial<Props> = {}): void => {
   // L'exemple gardé d'une visite en français, rouvert depuis le site anglais, passe en anglais s'il est resté intact.
   const garde = relu && (traduireLExemple(relu, apparence.langue === 'fr' ? 'en' : 'fr', apparence.langue) ?? relu);
   const exemple = garde ? null : atelierDExemple(identifiantsDuNavigateur, apparence.langue);
+  // Un guide commencé reprend sur son processus d'essai, pas sur le premier de la liste.
+  const { statut, processusId: essai } = memoireDuGuide.relire();
+  const repris = statut === 'en-cours' && essai !== null && garde?.processus[essai] ? essai : null;
   const racine = document.getElementById('racine');
 
   if (racine)
@@ -30,7 +33,7 @@ export const monterLAtelier = (enPlus: Partial<Props> = {}): void => {
       <StrictMode>
         <Atelier
           depart={garde ?? exemple!.atelier}
-          ouvert={exemple?.ouvert ?? null}
+          ouvert={exemple?.ouvert ?? repris}
           gen={identifiantsDuNavigateur}
           garder={garder}
           apparence={apparence}
@@ -43,6 +46,7 @@ export const monterLAtelier = (enPlus: Partial<Props> = {}): void => {
           pleinEcran={pleinEcranDuNavigateur}
           moyensDeLAvis={avisDuNavigateur}
           dossiers={dossiersDuNavigateur()}
+          guide={memoireDuGuide}
           {...enPlus}
         />
       </StrictMode>,

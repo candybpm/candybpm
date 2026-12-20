@@ -1,6 +1,6 @@
 /** Récits tirés au hasard pour les tests par propriétés. */
 import fc from 'fast-check';
-import { avecCheminsChanges, creerATOutMoment, parcourir, reecrire, type ATOutMoment, type CheminDeDecision, type Etape, type GenerateurId, type Id, type Imprevu, type ModeDeRepetition, type NatureDAttente, type Processus } from '@atelier/domaine';
+import { avecCheminsChanges, creerATOutMoment, parcourir, reecrire, reformulerChemin, verifierBonneFormation, type ATOutMoment, type CheminDeDecision, type Etape, type GenerateurId, type Id, type Imprevu, type ModeDeRepetition, type NatureDAttente, type Processus } from '@atelier/domaine';
 import { compteur, processusAvec } from './recits';
 
 /** Forme d'un récit sans identifiants : ils sont posés ensuite, de façon déterministe. */
@@ -346,4 +346,82 @@ export const recitsQuUneEscaladeArrete: fc.Arbitrary<Processus> = fc
         };
       });
     return { ...p, etapes: [premier, ...arreter(p.etapes)] };
+  });
+
+/** Des récits au hasard, où un à quatre chemins de question ou de course rejoignent une étape tirée au hasard. */
+export const avecDesRenvois = fc.tuple(recitsAuHasard, fc.array(fc.tuple(fc.nat(), fc.nat()), { minLength: 1, maxLength: 4 })).map(([p, tirages]): Processus => {
+  const etapes: string[] = [];
+  const chemins: string[] = [];
+  parcourir(p.etapes, (e) => {
+    etapes.push(e.id);
+    if (e.type === 'decision' || e.type === 'course') chemins.push(...e.chemins.map((c) => c.id));
+  });
+  if (!chemins.length) return p;
+  const vers = new Map(tirages.map(([c, e]) => [chemins[c % chemins.length]!, etapes[e % etapes.length]!]));
+  const poser = (liste: readonly Etape[]): Etape[] =>
+    liste.map((e) => avecCheminsChanges(e, (c) => ({ ...c, etapes: poser(c.etapes), ...(vers.has(c.id) ? { fin: { rejoint: vers.get(c.id)! } } : {}) })));
+  return { ...p, etapes: poser(p.etapes) };
+});
+
+const renvoyer = (p: Processus, cheminId: Id, rejoint: Id): Processus => {
+  const r = reformulerChemin(p, cheminId, { fin: { rejoint } });
+  return r.ok ? r.valeur : p;
+};
+
+/** Les mêmes, en cherchant pour chaque chemin une étape qu'il peut vraiment rejoindre : des renvois suivis, en nombre. */
+export const avecDesRenvoisPossibles = fc.tuple(recitsAuHasard.filter((p) => verifierBonneFormation(p).length === 0), fc.array(fc.tuple(fc.nat(), fc.nat()), { minLength: 2, maxLength: 5 })).map(([p, tirages]): Processus => {
+  const etapes: string[] = [];
+  const chemins: string[] = [];
+  parcourir(p.etapes, (e) => {
+    etapes.push(e.id);
+    if (e.type === 'decision' || e.type === 'course') chemins.push(...e.chemins.map((c) => c.id));
+  });
+  if (!chemins.length) return p;
+  return tirages.reduce((recit, [c, e]) => {
+    for (let k = 0; k < etapes.length; k += 1) {
+      const essai = renvoyer(recit, chemins[c % chemins.length]!, etapes[(e + k) % etapes.length]!);
+      if (!verifierBonneFormation(essai).length) return essai;
+    }
+    return recit;
+  }, p);
+});
+
+/**
+ * Les mêmes récits, où les contrôles de boucle ont une ou deux autres réponses : elles reprennent la suite, s'arrêtent,
+ * ou rejoignent une étape. Leurs étapes sont simples : le reste des récits éprouve déjà les formes emboîtées.
+ */
+export const avecDAutresReponses = fc
+  .tuple(fc.oneof(recitsAuHasard, avecDesRenvoisPossibles), fc.array(fc.record({ nombre: fc.integer({ min: 1, max: 2 }), etapes: fc.nat({ max: 2 }), issue: fc.nat({ max: 3 }), cible: fc.nat() }), { minLength: 1, maxLength: 4 }))
+  .map(([p, tirages]): Processus => {
+    const suivant = compteur();
+    // Des identifiants à part : ceux du récit tiré sont déjà pris.
+    const gen: GenerateurId = (prefixe) => suivant(`autre-${prefixe}`);
+    const siennes: Id[] = [];
+    let rang = 0;
+    const poser = (liste: readonly Etape[], dedans: boolean): Etape[] =>
+      liste.map((e): Etape => {
+        const change = avecCheminsChanges(e, (c) => ({ ...c, etapes: poser(c.etapes, dedans || e.type === 'sous-processus') }));
+        if (change.type !== 'reprise') return change;
+        const tirage = tirages[rang++ % tirages.length]!;
+        const autres = Array.from({ length: tirage.nombre }, (_, i): CheminDeDecision => {
+          const id = gen('c');
+          siennes.push(id);
+          const etapes = Array.from({ length: (tirage.etapes + i) % 3 }, (): Etape => ({ id: gen('e'), type: 'activite', libelle: 'Clore', acteur: i ? 'B' : 'A', executant: 'personne' }));
+          return { id, reponse: `Autre ${i}`, etapes, fin: (tirage.issue + i) % 3 === 1 && !dedans ? { libelle: 'Abandon' } : null };
+        });
+        return { ...change, chemins: [...change.chemins, ...autres] };
+      });
+    const q = { ...p, etapes: poser(p.etapes, false) };
+    const cibles: Id[] = [];
+    parcourir(q.etapes, (e) => cibles.push(e.id));
+    // Une sur deux rejoint, si elle le peut, une étape écrite ailleurs.
+    return siennes.reduce<Processus>((recit, id, i) => {
+      const { cible, issue } = tirages[i % tirages.length]!;
+      if (issue < 2) return recit;
+      for (let k = 0; k < cibles.length; k += 1) {
+        const essai = renvoyer(recit, id, cibles[(cible + k) % cibles.length]!);
+        if (verifierBonneFormation(essai).length <= verifierBonneFormation(recit).length) return essai;
+      }
+      return recit;
+    }, q);
   });

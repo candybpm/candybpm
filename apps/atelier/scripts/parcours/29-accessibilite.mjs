@@ -101,7 +101,11 @@ export const parcours = [
     titre: 'Focus d’accent sur « Ouvrir… », bouton de langue FR/EN, panneau de la relance sans parenthèses',
     jouer: async (p) => {
       const { onglet } = p;
-      // Tab jusqu'à « Ouvrir… » : son contour est la couleur d'accent.
+      // Tab jusqu'au menu « Fichier », Entrée, puis Tab jusqu'à « Ouvrir… » : son contour est la couleur d'accent.
+      const surLeMenu = () => onglet.evaluate(() => document.activeElement?.matches('summary') && /^Fichier/.test(document.activeElement.textContent.trim()));
+      for (let i = 0; i < 15 && !(await surLeMenu()); i++) await onglet.keyboard.press('Tab');
+      p.verifier(await surLeMenu(), 'Tab devait atteindre « Fichier » parmi les premiers arrêts.');
+      await onglet.keyboard.press('Enter');
       let trouve = null;
       for (let i = 0; i < 15 && !trouve; i++) {
         await onglet.keyboard.press('Tab');
@@ -117,7 +121,10 @@ export const parcours = [
       const couleurAccent = await accent(p);
       p.verifier(contour.style !== 'none' && contour.largeur >= 2, '« Ouvrir… » devait prendre un contour de focus d’au moins 2 px.');
       p.verifier(contour.couleur === couleurAccent, `Le contour de « Ouvrir… » devait être la couleur d’accent (${couleurAccent}) ; il est ${contour.couleur}.`);
-      await p.capture('focus-ouvrir', onglet.locator('header').first());
+      await p.capture('focus-ouvrir');
+      await onglet.keyboard.press('Escape');
+      p.verifier(await surLeMenu(), 'Échap devait refermer le menu et rendre le focus à « Fichier ».');
+      p.verifier(!(await onglet.locator('label', { hasText: 'Ouvrir…' }).isVisible()), 'Échap devait refermer le menu « Fichier ».');
 
       // Le bouton de langue : « EN » en français, « FR » une fois en anglais.
       await onglet.getByRole('button', { name: /Switch to English/ }).click();

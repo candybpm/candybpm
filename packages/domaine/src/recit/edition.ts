@@ -8,6 +8,7 @@ import { refuser, reussite, type Resultat } from '../partage/resultat';
 import {
   accepteLImprevu,
   aDesBords,
+  autresReponses,
   avecCheminsChanges,
   cheminsDe,
   creerCheminDeCourse,
@@ -27,6 +28,7 @@ import {
   interrompt,
   dansLOrdreDuCadre,
   estATOutMoment,
+  estUnRenvoi,
   toutesLesEtapes,
   type ATOutMoment,
   type Etape,
@@ -234,10 +236,12 @@ export const reformulerEtape = (processus: Processus, etapeId: Id, mots: Reformu
 export const ajouterChemin = (processus: Processus, etapeId: Id, gen: GenerateurId): Resultat<Processus> => {
   const etape = trouverEtape(toutesLesEtapes(processus), etapeId);
   if (!etape) return refuser({ motif: 'etape-introuvable', etapeId });
-  if (etape.type !== 'decision' && etape.type !== 'parallele' && etape.type !== 'inclusive' && etape.type !== 'course') return refuser({ motif: 'etape-sans-chemins', etapeId });
+  if (etape.type !== 'decision' && etape.type !== 'parallele' && etape.type !== 'inclusive' && etape.type !== 'course' && etape.type !== 'reprise') return refuser({ motif: 'etape-sans-chemins', etapeId });
   return reussite(
     changerEtape(processus, etapeId, (e) => {
       if (e.type === 'decision') return { ...e, chemins: [...e.chemins, creerCheminDeDecision(gen)] };
+      // Une autre réponse du contrôle : elle sort de la boucle.
+      if (e.type === 'reprise') return { ...e, chemins: [...e.chemins, creerCheminDeDecision(gen)] };
       // Un événement de plus dans la course : on propose une réponse, la plus fréquente.
       if (e.type === 'course') return { ...e, chemins: [...e.chemins, creerCheminDeCourse(gen, 'message')] };
       if (e.type === 'parallele') return { ...e, chemins: [...e.chemins, creerCheminParallele(gen)] };
@@ -292,11 +296,16 @@ const sansImprevu = (e: Etape, cheminId: Id): Etape => {
 const estUnImprevuDe = (etape: Etape, cheminId: Id): boolean =>
   aDesBords(etape) && (etape.imprevus ?? []).some((i) => i.id === cheminId);
 
-/** Retire un chemin et tout ce qu'il contient. Une décision ou un parallèle garde au moins deux chemins ; un imprévu se retire toujours. */
+/**
+ * Retire un chemin et tout ce qu'il contient. Une décision ou un parallèle garde au moins deux chemins ; un imprévu se
+ * retire toujours. D'une reprise, seules les autres réponses se retirent : le travail et les corrections la définissent.
+ */
 export const retirerChemin = (processus: Processus, cheminId: Id): Resultat<Processus> => {
   const porteur = porteurDuChemin(toutesLesEtapes(processus), cheminId);
   if (!porteur) return refuser({ motif: 'chemin-introuvable', cheminId });
   if (estUnImprevuDe(porteur, cheminId)) return reussite(changerEtape(processus, porteur.id, (e) => sansImprevu(e, cheminId)));
+  if (porteur.type === 'reprise' && autresReponses(porteur).some((c) => c.id === cheminId))
+    return reussite(changerEtape(processus, porteur.id, (e) => (e.type === 'reprise' ? { ...e, chemins: e.chemins.filter((c) => c.id !== cheminId) } : e)));
   if (porteur.type === 'reprise' || aDesBords(porteur)) return refuser({ motif: 'chemins-fixes', etapeId: porteur.id });
   if (cheminsDe(porteur).length <= 2) return refuser({ motif: 'il-faut-deux-chemins', etapeId: porteur.id });
   return reussite(
@@ -395,7 +404,7 @@ export interface ReformulationDeChemin {
   readonly libelle?: string;
   /** Pour une course : on attend une date ou un délai, ou un message. */
   readonly nature?: CheminDeCourse['nature'];
-  /** `null` : le chemin rejoint la suite ; un objet : le processus s'arrête au bout de ce chemin. */
+  /** `null` : le chemin reprend la suite ; une fin : le processus s'arrête au bout ; un renvoi : on rejoint une étape (question, course ou contrôle). */
   readonly fin?: CheminDeDecision['fin'];
   /** Pour une relance : elle repart à chaque délai (`true`) ou ne part qu'une fois (`false`). Ignoré ailleurs. */
   readonly repete?: boolean;
@@ -410,6 +419,9 @@ export interface ReformulationDeChemin {
   readonly partenaire?: string;
 }
 
+/** L'issue d'un chemin de secours : il reprend la suite ou s'arrête, mais ne rejoint pas d'étape ; un renvoi est ignoré. */
+const issueDuSecours = (c: Imprevu, mots: ReformulationDeChemin): Imprevu['fin'] => (mots.fin === undefined || estUnRenvoi(mots.fin) ? c.fin : mots.fin);
+
 /**
  * Les mots d'un message qui arrive pendant le travail, ou d'une condition qui devient vraie, et s'il arrête le travail ;
  * pour un message seulement, qui l'envoie. Traité à côté, il n'a
@@ -420,7 +432,7 @@ const reformulerCeQuiSurvient = (c: Imprevu, mots: ReformulationDeChemin): Impre
   const { sansInterrompre: avant, ...sans } = c;
   const aCote = mots.sansInterrompre ?? avant === true;
   const base = avecPartenaire({ ...sans, libelle: mots.libelle ?? c.libelle }, c.nature === 'message' ? mots.partenaire : undefined);
-  return aCote ? { ...base, sansInterrompre: true, fin: null } : { ...base, fin: mots.fin === undefined ? c.fin : mots.fin };
+  return aCote ? { ...base, sansInterrompre: true, fin: null } : { ...base, fin: issueDuSecours(c, mots) };
 };
 
 /**
@@ -431,7 +443,7 @@ const reformulerCeQuiRemonte = (c: Imprevu, mots: ReformulationDeChemin): Imprev
   const { arrete: avant, ...sans } = c;
   const arrete = mots.sansInterrompre === undefined ? avant === true : !mots.sansInterrompre;
   const base = { ...sans, libelle: mots.libelle ?? c.libelle };
-  return arrete ? { ...base, arrete: true, fin: mots.fin === undefined ? c.fin : mots.fin } : { ...base, fin: null };
+  return arrete ? { ...base, arrete: true, fin: issueDuSecours(c, mots) } : { ...base, fin: null };
 };
 
 /**
@@ -480,7 +492,7 @@ export const reformulerChemin = (processus: Processus, cheminId: Id, mots: Refor
                 if (arreteOuPas(c.nature)) return reformulerCeQuiSurvient(c, mots);
                 if (c.nature === 'escalade') return reformulerCeQuiRemonte(c, mots);
                 // Une relance n'a pas d'issue à choisir : elle s'achève toujours sur sa propre fin.
-                const change = { ...c, libelle: mots.libelle ?? c.libelle, fin: mots.fin === undefined || !interrompt(c) ? c.fin : mots.fin };
+                const change = { ...c, libelle: mots.libelle ?? c.libelle, fin: interrompt(c) ? issueDuSecours(c, mots) : c.fin };
                 // Seule une relance se répète ; une fois, elle redevient exactement ce qu'elle était, sans trace.
                 if (c.nature !== 'relance' || mots.repete === undefined) return change;
                 const { repete: _, ...unique } = change;
@@ -509,6 +521,15 @@ export const reformulerChemin = (processus: Processus, cheminId: Id, mots: Refor
     return reussite(
       changerEtape(processus, porteur.id, (e) =>
         e.type !== 'inclusive' ? e : { ...e, chemins: avecDefaut(e.chemins.map((c) => (c.id !== cheminId ? c : { ...c, condition: mots.condition ?? c.condition })), cheminId, mots.parDefaut) },
+      ),
+    );
+  // Une autre réponse du contrôle. Elle n'a pas de chemin par défaut : « sinon » se dirait de celle qui poursuit.
+  if (porteur.type === 'reprise' && autresReponses(porteur).some((c) => c.id === cheminId))
+    return reussite(
+      changerEtape(processus, porteur.id, (e) =>
+        e.type !== 'reprise'
+          ? e
+          : { ...e, chemins: e.chemins.map((c) => (c.id !== cheminId || !('reponse' in c) ? c : { ...c, reponse: mots.reponse ?? c.reponse, fin: mots.fin === undefined ? c.fin : mots.fin })) },
       ),
     );
   if (porteur.type !== 'decision') return refuser({ motif: 'pas-un-chemin-de-decision', cheminId });

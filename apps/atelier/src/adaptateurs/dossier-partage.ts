@@ -33,12 +33,25 @@ export interface DossierRetenu {
   rouvrir(): Promise<DossierPartage | null>;
 }
 
+/** Un dossier d'où un processus peut aussi être retiré. Celui du navigateur n'en est pas un : ses fichiers y restent. */
+export interface Retrait {
+  /** Ce que devient le processus si on le supprime, à lire avant de confirmer ; `null` s'il n'est pas dans le dossier. */
+  explication(processusId: string): string | null;
+  /** Le retire du dossier ; échoue, sans rien changer, si un collègue l'a enregistré depuis notre lecture. */
+  retirer(processusId: string): Promise<void>;
+}
+
+/** Le dossier a répondu, et c'est non : le message se montre tel quel, là où une panne se raconte autrement. */
+export class RefusDuDossier extends Error {}
+
 /** L'accès aux dossiers : en choisir un, ou rouvrir celui de la dernière visite. */
 export interface AccesAuxDossiers {
   /** Demande un dossier ; `null` si la personne renonce. */
   choisir(): Promise<DossierPartage | null>;
   /** Le dossier de la dernière visite, à rouvrir d'un geste ; `null` s'il n'y en a pas. */
   retenu(): Promise<DossierRetenu | null>;
+  /** Présent : supprimer un processus le retire aussi du dossier. */
+  readonly retrait?: Retrait;
 }
 
 export const EXTENSION = '.processus.json';

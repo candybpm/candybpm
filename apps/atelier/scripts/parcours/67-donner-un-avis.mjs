@@ -1,6 +1,9 @@
 /** Donner un avis : une phrase, une capture si on la veut, et sa messagerie s'ouvre, le mail déjà écrit. Rien ne part de l'atelier. */
 import { statSync } from 'node:fs';
 
+/** En deux morceaux : ce fichier est publié, et les robots y cherchent des adresses. */
+const ADRESSE = ['contact', 'candybpm.com'].join('@');
+
 /** Retient le mail que la page ouvre, sans lancer de messagerie. */
 const guetterLeMail = (onglet) =>
   onglet.evaluate(() => {
@@ -70,7 +73,8 @@ export const parcours = [
       await bouton.click();
       await p.voir('Le mail est prêt');
       const mail = await mailOuvert(p);
-      p.verifier(mail.a === 'contact@candybpm.com', `Le mail devait aller à contact@candybpm.com ; il va à ${mail.a}.`);
+      p.verifier(mail.a === ADRESSE, `Le mail devait aller à ${ADRESSE} ; il va à ${mail.a}.`);
+      p.verifier(!(await onglet.evaluate(() => document.documentElement.outerHTML.includes('mailto:' + 'contact'))), 'Aucun lien portant l’adresse ne devait rester dans la page.');
       p.verifier(mail.sujet === 'Avis sur candyBPM', `L’objet devait être « Avis sur candyBPM » ; c’est « ${mail.sujet} ».`);
       p.verifier(mail.corps.startsWith('Je voulais ajouter une étape.\r\nElle est arrivée à la fin.'), `Le mail devait commencer par l’avis ; il dit : ${mail.corps}`);
       p.verifier(!/capture/i.test(mail.corps), 'Sans capture, le mail ne devait pas en parler.');

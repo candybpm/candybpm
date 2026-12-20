@@ -1,5 +1,14 @@
 @import 'tailwindcss';
 
+/* Les couleurs sucrées de candyBPM, de jour comme de nuit. À part : une autre édition de la page peut avoir les siennes. */
+:root {
+  --sucre: #e6096b;
+  --sucre-second: #e8590c;
+  --sucre-fonce: #cf0660;
+  --sucre-fonce-second: #7c2bb0;
+  --sucre-clair: #ff6aa6;
+}
+
 /* Jetons de couleur : une seule source, deux ambiances. Le bouton jour/nuit pose data-theme ;
    sans lui, la page suit le système. Aucune police ni image chargée d'ailleurs. */
 :root,
@@ -199,6 +208,28 @@ svg [role='button']:focus-visible {
     background: transparent;
     border-bottom: 1.5px dotted color-mix(in srgb, var(--encre-douce) 75%, transparent);
   }
+  /* Rempli, « Qui ? » n'est plus écrit dans la case : la question revient au-dessus dès qu'on vise le nom ou qu'on l'écrit.
+     Hors du flux, pour que rien ne bouge ; muette pour un lecteur d'écran, qui lit déjà l'étiquette du champ. */
+  .rappel {
+    position: relative;
+  }
+  .rappel[data-question]:is(:hover, :focus-within)::before {
+    content: attr(data-question);
+    content: attr(data-question) / '';
+    position: absolute;
+    left: 16px;
+    bottom: 100%;
+    z-index: 5;
+    border-radius: 4px;
+    background: var(--accent);
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 15px;
+    white-space: nowrap;
+    color: var(--feuille);
+    pointer-events: none;
+  }
   .blanc:hover {
     background: color-mix(in srgb, var(--encre-douce) 9%, transparent);
     border-bottom-color: var(--encre-douce);
@@ -373,6 +404,11 @@ svg [role='button']:focus-visible {
 .fil :is(input, textarea, select, button) {
   scroll-margin-top: calc(var(--entete, 92px) + 12px);
 }
+/* Le navigateur ancre le défilement quand la page change au-dessus de ce qu'on lit. En plein clic, il se trompe :
+   à certaines hauteurs, le récit glissait de 94 px entre l'appui et le relâchement, et le clic tombait à côté. */
+#le-recit:has([data-appui]) {
+  overflow-anchor: none;
+}
 [data-tete] {
   border-radius: 0.75rem;
   transition: background-color 180ms ease, box-shadow 180ms ease;
@@ -469,10 +505,10 @@ svg [role='button']:focus-visible {
 
 /* « Donner un avis » : les couleurs sucrées de candyBPM, en liseré tout autour. Le texte garde l'encre, donc son contraste. */
 .ruban-sucre {
-  background: linear-gradient(90deg, #e6096b, #e8590c 55%, #4338ca);
+  background: linear-gradient(90deg, var(--sucre), var(--sucre-second) 55%, #4338ca);
 }
 .bouton-sucre {
-  background: linear-gradient(120deg, #cf0660, #7c2bb0 60%, #4338ca);
+  background: linear-gradient(120deg, var(--sucre-fonce), var(--sucre-fonce-second) 60%, #4338ca);
   transition: filter 200ms, transform 200ms;
 }
 button.bouton-sucre:not(:disabled):hover {
@@ -495,7 +531,7 @@ button.bouton-sucre:not(:disabled):hover {
   border-radius: 999px;
   background:
     linear-gradient(var(--fond-avis), var(--fond-avis)) padding-box,
-    linear-gradient(100deg, #e6096b, #e8590c 50%, #6d5cf0) border-box;
+    linear-gradient(100deg, var(--sucre), var(--sucre-second) 50%, #6d5cf0) border-box;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -503,17 +539,291 @@ button.bouton-sucre:not(:disabled):hover {
   transition: box-shadow 250ms, transform 250ms;
 }
 .bouton-avis svg {
-  color: #e6096b;
+  color: var(--sucre);
   transition: transform 350ms cubic-bezier(0.3, 1.8, 0.5, 1);
 }
 .bouton-avis:hover {
-  --fond-avis: color-mix(in srgb, #e6096b 7%, var(--color-feuille));
+  --fond-avis: color-mix(in srgb, var(--sucre) 7%, var(--color-feuille));
   transform: translateY(-1px);
-  box-shadow: 0 8px 20px -10px rgb(230 9 107 / 0.55);
+  box-shadow: 0 8px 20px -10px color-mix(in srgb, var(--sucre) 55%, transparent);
 }
 .bouton-avis:hover svg {
   transform: rotate(-10deg) scale(1.18);
 }
 [data-theme='nuit'] .bouton-avis svg {
-  color: #ff6aa6;
+  color: var(--sucre-clair);
+}
+
+/* « ● Modifié depuis l'enregistrement » : sous 2200 px, une seule ligne étroite n'en montre que le premier mot, entier.
+   Le texte reste complet pour un lecteur d'écran, et au survol. */
+@media (max-width: 2199px) {
+  .etat-du-fichier {
+    width: 4.6rem;
+    height: 1.5em;
+    overflow: hidden;
+    line-height: 1.5;
+  }
+}
+
+/*
+ * Le guide (composants/Guide.tsx). Le bouton de l'en-tête, discret ; la carte, qui glisse d'une cible à l'autre et la
+ * touche d'un bec court ; le halo sur ce qu'il faut toucher ; quelques confettis quand un geste est acquis.
+ */
+.bouton-guide {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: 0.25rem;
+  padding: 0.3rem 0.75rem 0.3rem 0.6rem;
+  border: 1.5px solid var(--trait-fort);
+  border-radius: 999px;
+  background: var(--feuille);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--encre);
+  transition: border-color 200ms, background-color 200ms, transform 250ms;
+}
+.bouton-guide svg {
+  color: var(--accent);
+  transition: transform 500ms cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+.bouton-guide:hover {
+  border-color: var(--accent);
+  background: var(--accent-doux);
+  transform: translateY(-1px);
+}
+.bouton-guide:hover svg {
+  transform: rotate(45deg);
+}
+/* Guide en cours : un point sucré le rappelle, sans rien dire de plus qu'un lecteur d'écran ne sache déjà par la carte. */
+.bouton-guide[data-en-cours]::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 2px solid var(--feuille);
+  background: var(--sucre);
+}
+
+.guide-carte {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 45;
+  width: min(21.5rem, calc(100vw - 16px));
+  border: 1px solid var(--trait-fort);
+  border-radius: 18px;
+  background: var(--feuille);
+  padding: 12px 16px 13px;
+  box-shadow:
+    0 2px 4px rgb(20 24 35 / 0.06),
+    0 22px 48px -18px rgb(20 24 35 / 0.38),
+    0 0 0 4px color-mix(in srgb, var(--sucre) 9%, transparent);
+  opacity: 0;
+  visibility: hidden;
+}
+.guide-carte[data-pret] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 460ms cubic-bezier(0.22, 0.9, 0.24, 1),
+    opacity 260ms ease;
+}
+/* Le bec : un carré tourné, à cheval sur le bord, du côté de la cible. Jamais dans un coin arrondi (etat/pose.ts). */
+.guide-bec {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px;
+  background: var(--feuille);
+  border: 1px solid var(--trait-fort);
+  transform: rotate(45deg);
+  transition: top 300ms ease, left 300ms ease;
+}
+.guide-carte[data-cote='droite'] .guide-bec {
+  left: 0;
+  border-top-color: transparent;
+  border-right-color: transparent;
+}
+.guide-carte[data-cote='gauche'] .guide-bec {
+  left: 100%;
+  border-bottom-color: transparent;
+  border-left-color: transparent;
+}
+.guide-carte[data-cote='bas'] .guide-bec {
+  top: 0;
+  border-bottom-color: transparent;
+  border-right-color: transparent;
+}
+.guide-carte[data-cote='haut'] .guide-bec {
+  top: 100%;
+  border-top-color: transparent;
+  border-left-color: transparent;
+}
+.guide-pastille {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 999px;
+  background: linear-gradient(130deg, var(--sucre-fonce), var(--sucre-fonce-second) 60%, #4338ca);
+  color: #fff;
+}
+/* Six perles, comme le fil du récit : faites, en cours, à venir. */
+.guide-perles {
+  display: flex;
+  gap: 5px;
+  margin: 10px 0 11px;
+  padding: 0;
+  list-style: none;
+}
+.guide-perles li {
+  height: 5px;
+  flex: 1;
+  border-radius: 999px;
+  background: var(--creux);
+  box-shadow: inset 0 0 0 1px var(--trait);
+  transition: background 400ms ease;
+}
+.guide-perles li[data-etat='faite'] {
+  background: linear-gradient(90deg, var(--sucre-fonce), var(--sucre-fonce-second));
+  box-shadow: none;
+}
+.guide-perles li[data-etat='ici'] {
+  background: var(--accent);
+  box-shadow: none;
+  animation: guide-ici 1.8s ease-in-out infinite;
+}
+@keyframes guide-ici {
+  50% {
+    opacity: 0.45;
+  }
+}
+.guide-numero {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--accent-doux);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+/* Le halo entoure ce qu'il faut toucher, et laisse passer les clics. Une grande zone n'a qu'un trait calme. */
+.guide-halo {
+  position: fixed;
+  z-index: 44;
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--sucre),
+    0 0 0 6px color-mix(in srgb, var(--sucre) 20%, transparent);
+  animation: guide-halo 1.7s ease-in-out infinite;
+}
+.guide-halo[data-grand] {
+  animation: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sucre) 70%, transparent);
+}
+@keyframes guide-halo {
+  50% {
+    box-shadow:
+      0 0 0 2px var(--sucre),
+      0 0 0 11px color-mix(in srgb, var(--sucre) 0%, transparent);
+  }
+}
+
+.guide-accueil {
+  animation: guide-accueil 420ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}
+@keyframes guide-accueil {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+}
+/* Le dessin de l'accueil : chaque phrase arrive, et son symbole se trace à sa suite. */
+.guide-dessin .phrase {
+  animation: guide-phrase 420ms var(--d) ease both;
+}
+@keyframes guide-phrase {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+.guide-dessin .trace {
+  stroke-dasharray: 1;
+  animation: guide-trace 520ms var(--d) ease-out both;
+}
+@keyframes guide-trace {
+  from {
+    stroke-dashoffset: 1;
+    fill-opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    fill-opacity: 1;
+  }
+}
+
+/* Sous la carte (45) : la fête ne gêne pas la lecture. */
+.guide-fete {
+  position: fixed;
+  z-index: 43;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.guide-fete i {
+  position: absolute;
+  left: -3px;
+  top: -5px;
+  width: 7px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--c);
+  opacity: 0;
+  animation: guide-eclat 900ms cubic-bezier(0.12, 0.75, 0.3, 1) forwards;
+}
+.guide-fete i.rond {
+  height: 7px;
+  border-radius: 999px;
+}
+@keyframes guide-eclat {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.3);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--x), calc(var(--y) + 46px)) rotate(var(--r)) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-carte[data-pret],
+  .guide-bec {
+    transition: none;
+  }
+  .guide-halo,
+  .guide-perles li[data-etat='ici'],
+  .guide-accueil,
+  .guide-dessin .phrase,
+  .guide-dessin .trace {
+    animation: none;
+  }
+  .guide-fete {
+    display: none;
+  }
 }

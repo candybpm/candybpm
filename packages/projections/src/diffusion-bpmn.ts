@@ -16,7 +16,7 @@
  */
 
 import { appels, estUneBase, memeDocument, toutesLesEtapes, trouverEtape, type Atelier, type Id, type Processus, type Repetition } from '@atelier/domaine';
-import { disposer, placeDuLibelleDuBord, MESURES, type Disposition } from './geometrie';
+import { DEMI_HAUTEUR_MARQUEE, disposer, ETIQUETTE, hauteurDeLEtiquette, MARQUEES, nommeDessous, placeDuLibelleDuBord, type Disposition } from './geometrie';
 import { estUnBordACote, estUnMomentACote, ouvreUnCadre, pourChaqueMoment, projeterEnGrapheDeFlux, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
 import type { Langue } from './lecture';
 
@@ -515,20 +515,10 @@ const processusXml = (p: Participant, cleDe: ReadonlyMap<Id, string>, langue: La
 const bornes = (x: number, y: number, largeur: number, hauteur: number): string =>
   `<dc:Bounds x="${n(x)}" y="${n(y)}" width="${n(largeur)}" height="${n(hauteur)}" />`;
 
-/** Hauteur, dans le fichier BPMN, d'une tâche marquée : les outils centrent le texte, la marque du coin doit rester libre. */
-const HAUTEUR_TACHE_MARQUEE = 84;
-const MARQUEES = new Set<GenreDeNoeud | undefined>(['activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'activite-envoi', 'activite-reception']);
-/**
- * Cadre de l'étiquette d'une question, posée au-dessus ou au-dessous de son losange, sans sortir de sa rangée :
- * au-delà, elle chevaucherait le trait du couloir. Presque une colonne de large, pour tenir en deux lignes.
- */
-const ETIQUETTE = { largeur: MESURES.colonne - 8, ecart: 4, bord: 2 } as const;
+const marquee = (genre: GenreDeNoeud | undefined): boolean => genre !== undefined && MARQUEES.has(genre);
 
-/** Cadre du nom d'un imprévu, sous son événement de bordure. */
-const ETIQUETTE_DU_BORD = { largeur: 76, hauteur: 42 } as const;
-
-/** Cadre du nom d'une enveloppe reliée à un partenaire, à droite du flux de message qui descend. */
-const ETIQUETTE_DU_MESSAGE = { largeur: 92, hauteur: 42 } as const;
+/** Largeur du nom d'un imprévu, sous son événement de bordure : les outils y centrent le texte, qui ne doit pas toucher le chemin. */
+const LARGEUR_AU_BORD = 84;
 
 /**
  * Les formes d'un niveau : le cadre de chaque sous-processus déplié, sous ce qu'il contient, puis chaque symbole et
@@ -549,7 +539,7 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     const id = p.ids.get(place.id) as string;
     const genre = p.graphe.noeuds.find((noeud) => noeud.id === place.id)?.genre;
     const marque = genre !== undefined && ELEMENT[genre] === 'exclusiveGateway' ? ' isMarkerVisible="true"' : '';
-    const demiHauteur = MARQUEES.has(genre) ? Math.max(place.demiHauteur, HAUTEUR_TACHE_MARQUEE / 2) : place.demiHauteur;
+    const demiHauteur = marquee(genre) ? DEMI_HAUTEUR_MARQUEE : place.demiHauteur;
     // La question d'un losange se pose du côté où aucun chemin ne part, comme dans l'atelier : sinon les outils
     // la mettent dessous, en travers du chemin qui descend.
     const question = genre === 'aiguillage' || genre === 'ouverture-inclusive' || genre === 'controle-reprise';
@@ -561,40 +551,31 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     const etiquetteDuBord = surLeBord
       ? [
           '        <bpmndi:BPMNLabel>',
-          `          ${bornes(surLeBord.aGauche ? place.x + surLeBord.dx - ETIQUETTE_DU_BORD.largeur : place.x + surLeBord.dx, place.y + surLeBord.dy - 9 + dy, ETIQUETTE_DU_BORD.largeur, ETIQUETTE_DU_BORD.hauteur)}`,
+          `          ${bornes(surLeBord.aGauche ? place.x + surLeBord.dx - LARGEUR_AU_BORD : place.x + surLeBord.dx, place.y + surLeBord.dy - 9 + dy, LARGEUR_AU_BORD, hauteurDeLEtiquette(noeud?.libelle ?? ''))}`,
           '        </bpmndi:BPMNLabel>',
         ]
       : [];
-    // Le nom d'une enveloppe reliée à un partenaire s'écrit à droite, comme dans l'atelier : le flux de message
-    // descend sous elle.
-    // Un message de bordure garde son étiquette de bord : une forme n'a qu'une étiquette.
-    const relie = !bord && !MARQUEES.has(genre) && d.flux.some((f) => f.noeud === place.id);
-    const etiquetteDuMessage = relie
-      ? [
-          '        <bpmndi:BPMNLabel>',
-          `          ${bornes(place.x + 8, place.y + place.demiHauteur + 4 + dy, ETIQUETTE_DU_MESSAGE.largeur, ETIQUETTE_DU_MESSAGE.hauteur)}`,
-          '        </bpmndi:BPMNLabel>',
-        ]
-      : [];
-    const etiquette = question
-      ? [
-          '        <bpmndi:BPMNLabel>',
-          `          ${bornes(
-            place.x - ETIQUETTE.largeur / 2,
-            (versLeHaut ? place.y + place.demiHauteur + ETIQUETTE.ecart : place.y - MESURES.rangee / 2 + ETIQUETTE.bord) + dy,
-            ETIQUETTE.largeur,
-            MESURES.rangee / 2 - place.demiHauteur - ETIQUETTE.ecart - ETIQUETTE.bord,
-          )}`,
-          '        </bpmndi:BPMNLabel>',
-        ]
-      : [];
+    // Le nom d'un événement s'écrit sous lui, détaché du cercle : sans place dite, les outils l'y collent. Relié à un
+    // partenaire, il passe à droite, comme dans l'atelier : le flux de message descend sous le cercle.
+    const relie = !bord && d.flux.some((f) => f.noeud === place.id);
+    const etiquette = (x: number, y: number): string[] => [
+      '        <bpmndi:BPMNLabel>',
+      `          ${bornes(x, y + dy, ETIQUETTE.largeur, hauteurDeLEtiquette(noeud?.libelle ?? ''))}`,
+      '        </bpmndi:BPMNLabel>',
+    ];
+    const dessous = place.y + place.demiHauteur + ETIQUETTE.ecart;
+    const etiquettes =
+      question && noeud?.libelle.trim()
+        ? etiquette(place.x - ETIQUETTE.largeur / 2, versLeHaut ? dessous : place.y - place.demiHauteur - ETIQUETTE.ecart - hauteurDeLEtiquette(noeud.libelle))
+        : !bord && noeud && nommeDessous(noeud)
+          ? etiquette(relie ? place.x + 8 : place.x - ETIQUETTE.largeur / 2, dessous)
+          : [];
     const plie = genre === 'sous-processus' ? ' isExpanded="false"' : '';
     formes.push(
       `      <bpmndi:BPMNShape id="${id}_di" bpmnElement="${id}"${marque}${plie}>`,
       `        ${bornes(place.x - place.demiLargeur, place.y - demiHauteur + dy, place.demiLargeur * 2, demiHauteur * 2)}`,
-      ...etiquette,
+      ...etiquettes,
       ...etiquetteDuBord,
-      ...etiquetteDuMessage,
       '      </bpmndi:BPMNShape>',
     );
   }
@@ -676,8 +657,8 @@ const diagrammeXml = (participants: readonly Participant[]): string => {
     // Une tâche marquée est plus haute dans le fichier : le flux qui part de son bas, ou y arrive, s'arrête à son bord.
     const auBord = (f: (typeof d.flux)[number]): readonly (readonly [number, number])[] => {
       const place = d.noeuds.find((x) => x.id === f.noeud);
-      if (!place || !MARQUEES.has(p.graphe.noeuds.find((x) => x.id === f.noeud)?.genre)) return f.points;
-      return f.points.map(([x, y]) => [x, y === place.y + place.demiHauteur ? place.y + HAUTEUR_TACHE_MARQUEE / 2 : y]);
+      if (!place || !marquee(p.graphe.noeuds.find((x) => x.id === f.noeud)?.genre)) return f.points;
+      return f.points.map(([x, y]) => [x, y === place.y + place.demiHauteur ? place.y + DEMI_HAUTEUR_MARQUEE : y]);
     };
     d.flux.forEach((f) =>
       formes.push(

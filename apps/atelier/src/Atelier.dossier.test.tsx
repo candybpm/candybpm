@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { creerActivite, lireFichier, texteDuFichier, versFichier, type Atelier as AtelierDuDomaine, type FichierDeProcessus, type Processus } from '@atelier/domaine';
 import { Atelier } from './Atelier';
-import type { AccesAuxDossiers, DossierPartage } from './adaptateurs/dossier-partage';
+import { RefusDuDossier, type AccesAuxDossiers, type DossierPartage } from './adaptateurs/dossier-partage';
 import { nomDeFichier } from './composants/Exporter';
 import { atelierDExemple } from './exemple';
 import { compteur, processusAvec } from '../../../tests/appui/recits';
@@ -68,12 +68,18 @@ const NOM_ACCUEIL = nomDeFichier('Accueillir un nouveau collaborateur', 'process
 const noteDeFrais = (): Processus =>
   processusAvec(compteur(), [creerActivite(() => 'act-frais', 'Comptable', 'Contrôler la note de frais')], { id: 'proc-frais', nom: 'Rembourser une note de frais', service: 'Finance' });
 
+/** « Fichier », puis « Dossier partagé… ». */
+const choisirLeDossier = async (u: ReturnType<typeof userEvent.setup>, entree = /^Dossier partagé…/) => {
+  await u.click(screen.getByText('Fichier', { selector: 'summary' }));
+  await u.click(screen.getByRole('button', { name: entree }));
+};
+
 describe('le dossier partagé', () => {
   it('n’est pas proposé quand le navigateur ne sait pas écrire dans un dossier', () => {
     const gen = compteur();
     const { atelier, ouvert } = atelierDExemple(gen);
     render(<Atelier depart={atelier} ouvert={ouvert} gen={gen} apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }} />);
-    expect(screen.queryByRole('button', { name: 'Dossier…' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Dossier partagé…/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).toBeNull();
   });
 
@@ -125,7 +131,7 @@ describe('le dossier partagé', () => {
     monter(acces(dossier));
     const avant = await compterProcessus(u);
 
-    await u.click(screen.getByRole('button', { name: 'Dossier…' }));
+    await choisirLeDossier(u);
     const avis = await screen.findByRole('status');
     expect(avis.textContent).toMatch(/Dossier « Processus partagés » : 1 processus lu, 1 nouveau, 0 mis à jour\. Un fichier n’a pas pu être ouvert\./);
     expect(await compterProcessus(u)).toBe(avant + 1);
@@ -137,7 +143,7 @@ describe('le dossier partagé', () => {
     const u = userEvent.setup();
     const { dossier, fichiers, ecrits } = fauxDossier();
     const { atelier, ouvert } = monter(acces(dossier));
-    await u.click(screen.getByRole('button', { name: 'Dossier…' }));
+    await choisirLeDossier(u);
     await screen.findByRole('status');
 
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
@@ -158,7 +164,7 @@ describe('le dossier partagé', () => {
     const u = userEvent.setup();
     const { dossier, fichiers, ecrits } = fauxDossier();
     const { atelier, ouvert } = monter(acces(dossier));
-    await u.click(screen.getByRole('button', { name: 'Dossier…' }));
+    await choisirLeDossier(u);
     await screen.findByRole('status');
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
     await screen.findByText('Enregistré');
@@ -195,7 +201,7 @@ describe('le dossier partagé', () => {
     const u = userEvent.setup();
     const { dossier, fichiers, ecrits } = fauxDossier();
     const { atelier, ouvert } = monter(acces(dossier));
-    await u.click(screen.getByRole('button', { name: 'Dossier…' }));
+    await choisirLeDossier(u);
     await screen.findByRole('status');
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
     await screen.findByText('Enregistré');
@@ -231,7 +237,7 @@ describe('le dossier partagé', () => {
     const u = userEvent.setup();
     const { dossier, fichiers, ecrits } = fauxDossier();
     monter(acces(dossier));
-    await u.click(screen.getByRole('button', { name: 'Dossier…' }));
+    await choisirLeDossier(u);
     await screen.findByRole('status');
     const autre = texteDe(noteDeFrais());
     fichiers.set(NOM_ACCUEIL, autre);
@@ -263,7 +269,8 @@ describe('le dossier partagé', () => {
     const { dossier, panne } = fauxDossier();
     monter(acces(dossier, { nom: 'Ancien', connus: {}, rouvrir: async () => null }));
     // On peut choisir un autre dossier que celui de la dernière visite.
-    await u.click(await screen.findByRole('button', { name: 'Choisir un autre dossier partagé' }));
+    await screen.findByRole('button', { name: /^Rouvrir/ });
+    await choisirLeDossier(u, /^Choisir un autre dossier partagé/);
     await screen.findByRole('status');
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
     await screen.findByText('Enregistré');
@@ -275,6 +282,41 @@ describe('le dossier partagé', () => {
     panne.lister = true;
     await u.click(screen.getByRole('button', { name: 'Processus partagés' }));
     expect((await screen.findByText(/Le dossier partagé n’a pas répondu : rien n’a été écrit\..*Détail pour l’essai : Error : dossier débranché/)).textContent).toBeTruthy();
+  });
+
+  it('supprime aussi du dossier quand le dossier le permet, après l’avoir dit ; s’il refuse, rien ne bouge', async () => {
+    const u = userEvent.setup();
+    const { dossier } = fauxDossier();
+    const retires: string[] = [];
+    let refuse = true;
+    const { ouvert } = monter({
+      ...acces(dossier),
+      retrait: {
+        explication: (id) => (id === ouvert.id ? 'Il part à la corbeille du dossier.' : null),
+        retirer: async (id) => {
+          if (refuse) throw new RefusDuDossier('Un collègue vient de l’enregistrer.');
+          retires.push(id);
+        },
+      },
+    });
+    const avant = await compterProcessus(u);
+    const supprimer = async () => {
+      await u.click(screen.getByRole('button', { name: 'Supprimer' }));
+      const dialogue = screen.getByRole('dialog');
+      expect(dialogue.textContent).toContain('Il part à la corbeille du dossier.');
+      expect(dialogue.textContent).not.toMatch(/définitivement|reste dans le dossier partagé/);
+      await u.type(within(dialogue).getByRole('textbox'), 'SUPPRIMER');
+      await u.click(within(dialogue).getByRole('button', { name: 'Supprimer' }));
+    };
+    await supprimer();
+    // Un refus se lit tel quel : ce n'est pas une panne.
+    expect((await screen.findByRole('status')).textContent).toMatch(/^Un collègue vient de l’enregistrer\./);
+    expect(await compterProcessus(u)).toBe(avant);
+
+    refuse = false;
+    await supprimer();
+    await vi.waitFor(() => expect(retires).toEqual([ouvert.id]));
+    expect(await compterProcessus(u)).toBe(avant - 1);
   });
 
   it('retient d’une visite à l’autre ce qu’il savait du dossier : pas de faux conflit au retour', async () => {
@@ -341,7 +383,7 @@ describe('le dossier partagé', () => {
         maintenant={() => `2026-12-13T${String(heure++).padStart(2, '0')}:00`}
       />,
     );
-    await u.click(screen.getByRole('button', { name: 'Dossier…' }));
+    await choisirLeDossier(u);
     await screen.findByRole('status');
 
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));

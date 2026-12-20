@@ -9,9 +9,9 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 const UTILISEES = [
-  'arrow-down', 'arrow-left-right', 'arrow-up', 'arrow-up-right', 'check', 'chevron-down', 'chevron-right', 'corner-down-right', 'download', 'folder-open', 'folder-sync', 'folder-tree',
+  'arrow-down', 'arrow-left-right', 'arrow-up', 'arrow-up-right', 'check', 'chevron-down', 'chevron-right', 'compass', 'corner-down-right', 'download', 'folder-open', 'folder-sync', 'folder-tree',
   'languages', 'maximize-2', 'message-circle-heart', 'minimize-2', 'moon', 'panel-left-close', 'panel-left-open', 'panel-right-close',
-  'panel-right-open', 'pencil', 'pin', 'pin-off', 'play', 'plus', 'redo-2', 'replace', 'rotate-ccw', 'save', 'sun', 'trash-2',
+  'panel-right-open', 'party-popper', 'pencil', 'pin', 'pin-off', 'play', 'plus', 'redo-2', 'replace', 'rotate-ccw', 'save', 'sun', 'trash-2',
   'triangle-alert', 'undo-2', 'users', 'x',
 ];
 

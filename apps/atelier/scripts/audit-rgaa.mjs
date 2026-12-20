@@ -25,6 +25,14 @@ const BPMN_D_UN_AUTRE_OUTIL = resolve(import.meta.dirname, '..', '..', '..', 'te
 /** Les règles d'axe qui correspondent aux critères RGAA 4.1 (WCAG 2.1 niveaux A et AA). */
 const ETIQUETTES = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
+/** Le guide ne s'impose qu'à la toute première visite : ici, il est dit déjà vu, pour que rien ne recouvre la page. */
+const guideDejaVu = () => {
+  try {
+    localStorage.setItem('atelier-de-processus:guide', '{"statut":"passe","etape":0,"processusId":null}');
+  } catch {
+    // Sans mémoire, la page s'ouvre sur le guide : le script le dira.
+  }
+};
 const navigateur = await chromium.launch();
 const violations = [];
 const defauts = [];
@@ -59,6 +67,7 @@ const auditer = async (onglet, etat) => {
 for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   const fr = langue.startsWith('fr');
   const contexte = await navigateur.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: theme, locale: langue });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   onglet.on('pageerror', (e) => defauts.push(`${theme} : erreur de page ${e}`));
   await onglet.goto(page);
@@ -96,6 +105,13 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await onglet.waitForTimeout(300);
   await auditer(onglet, `${theme} · légende`);
 
+  // Une boucle à trois réponses, puis l'exemple rendu tel qu'il était.
+  await choisirProcessus(/Payer un fournisseur|Pay a supplier/);
+  await onglet.getByRole('button', { name: /^\+ (Une autre réponse possible|Another possible answer)$/ }).first().click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · boucle à trois réponses`);
+  await onglet.getByRole('button', { name: /^(Annuler|Undo)$/ }).click();
+
   await choisirProcessus(/Accueillir|Welcome/);
   await onglet.getByRole('button', { name: /Dérouler pas à pas|Step through/ }).click();
   await onglet.waitForTimeout(300);
@@ -107,10 +123,25 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await auditer(onglet, `${theme} · menu d'export`);
   await onglet.keyboard.press('Escape');
 
+  await onglet.locator('summary', { hasText: /^(Fichier|File)\b/ }).click();
+  await onglet.waitForTimeout(300);
+  await auditer(onglet, `${theme} · menu Fichier`);
+  await onglet.keyboard.press('Escape');
+
   await onglet.locator('header summary', { hasText: /^v\d/ }).click();
   await onglet.waitForTimeout(300);
   await auditer(onglet, `${theme} · à propos et version`);
   await onglet.keyboard.press('Escape');
+
+  // Le guide : sa fenêtre d'accueil, puis la carte posée contre le nom à écrire. On quitte, et l'on revient à l'exemple.
+  await onglet.getByRole('button', { name: 'Guide', exact: true }).click();
+  await onglet.waitForTimeout(3400);
+  await auditer(onglet, `${theme} · accueil du guide`);
+  await onglet.getByRole('dialog').getByRole('button', { name: /^(Commencer le guide|Start the guide)$/ }).click();
+  await onglet.waitForTimeout(900);
+  await auditer(onglet, `${theme} · carte du guide`);
+  await onglet.getByRole('button', { name: /^(Quitter le guide|Leave the guide)$/ }).click();
+  await choisirProcessus(/Accueillir|Welcome/);
 
   // Donner un avis : la fenêtre avec sa capture, puis le mail préparé. Le lien du mail est retenu, aucune messagerie ne s'ouvre.
   await onglet.evaluate(() => document.addEventListener('click', (e) => e.target.closest?.('a[href^="mailto:"]') && e.preventDefault(), true));
@@ -201,6 +232,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
 // 12.8, 10.7, 12.13 : le parcours au clavier. Tout ce qui se focalise a un nom, se voit, et la tabulation avance.
 {
   const contexte = await navigateur.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR' });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   await onglet.goto(page);
   await onglet.waitForTimeout(400);
@@ -244,6 +276,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
 // 10.11 : à 320 px de large, la page se lit sans défilement horizontal ; seul le schéma, un dessin, peut défiler.
 {
   const contexte = await navigateur.newContext({ viewport: { width: 320, height: 640 }, locale: 'fr-FR' });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   await onglet.goto(page);
   await onglet.waitForTimeout(400);
@@ -257,6 +290,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
 // 10.12 : l'espacement du texte augmenté ne fait rien perdre ; la photographie se vérifie à l'œil.
 {
   const contexte = await navigateur.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR' });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   await onglet.goto(page);
   await onglet.waitForTimeout(400);
@@ -272,6 +306,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
 // La page entière est photographiée sans styles, et son texte écrit dans l'ordre du document : les deux se relisent à l'œil.
 {
   const contexte = await navigateur.newContext({ viewport: { width: 1280, height: 900 }, locale: 'fr-FR' });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   await onglet.goto(page);
   await onglet.waitForTimeout(400);
@@ -292,6 +327,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
 // 13.8 : les mouvements réduits sont respectés : aucune animation ne dure.
 {
   const contexte = await navigateur.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', reducedMotion: 'reduce' });
+  await contexte.addInitScript(guideDejaVu);
   const onglet = await contexte.newPage();
   await onglet.goto(page);
   await onglet.waitForTimeout(400);

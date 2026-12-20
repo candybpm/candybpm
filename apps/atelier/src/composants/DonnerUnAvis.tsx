@@ -21,9 +21,10 @@ export const DonnerUnAvis = ({ moyens }: { moyens: MoyensDeLAvis }) => {
   }, []);
   return (
     <>
-      <button ref={bouton} type="button" onClick={() => ouvrir(true)} title={t.avis.bouton} className="bouton-avis">
+      <button ref={bouton} type="button" onClick={() => ouvrir(true)} title={t.avis.bouton} aria-label={t.avis.titre} className="bouton-avis">
         <Icone nom="message-circle-heart" />
-        {t.avis.titre}
+        {/* Sur un téléphone, le cœur reste seul : le bouton garde son nom pour qui ne le voit pas. */}
+        <span className="hidden min-[480px]:inline">{t.avis.titre}</span>
       </button>
       {ouvert && createPortal(<Avis numero={NUMERO} moyens={moyens} commentaire={commentaire} ecrire={commenter} surFermer={fermer} />, document.body)}
     </>

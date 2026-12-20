@@ -6,7 +6,7 @@
  * dit pourquoi et donne un exemple.
  */
 
-import { acteurs, aDesBords, cheminsDe, ecartAJour, estLEcartDe, estUnEchange, estUneBase, interrompt, memeDocument, parcourir, rejeuAJour, toutesLesEtapes, type ATOutMoment, type CibleDeConseil, type Etape, type Imprevu, type Processus, type SousProcessus } from '@atelier/domaine';
+import { acteurs, aDesBords, autresReponses, cheminsDe, ecartAJour, estLEcartDe, estUnEchange, estUneBase, finNommee, interrompt, memeDocument, parcourir, rejeuAJour, toutesLesEtapes, type ATOutMoment, type CibleDeConseil, type Etape, type Imprevu, type Processus, type SousProcessus } from '@atelier/domaine';
 import { estUnDebut, texteDansLaBoite, type GrapheDeFlux } from './graphe-de-flux';
 import type { Langue } from './lecture';
 
@@ -460,7 +460,7 @@ const arretsSansEffet = (processus: Processus): { readonly etapes: readonly stri
       for (const c of cheminsDe(e)) {
         const imprevu = aDesBords(e) ? (e.imprevus ?? []).find((i) => i.id === c.id) : undefined;
         const dedans = tourne || ensemble || (imprevu !== undefined && (aCote || !interrompt(imprevu)));
-        if ('fin' in c && c.fin?.arreteTout && !dedans) etapes.push(e.id);
+        if ('fin' in c && finNommee(c.fin)?.arreteTout && !dedans) etapes.push(e.id);
         laisse = suite(c.etapes, dedans) || laisse;
       }
       if (aCote || laisse) {
@@ -637,7 +637,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
           const reponses = e.chemins.filter((c) => !c.parDefaut || c.reponse.trim()).map((c) => c.reponse.trim().toLowerCase());
           if (reponses.some((r) => !r)) conseiller('decision-reponse-absente', etape(e.id));
           else if (new Set(reponses).size < reponses.length) conseiller('decision-reponses-identiques', etape(e.id));
-          for (const c of e.chemins) if (c.fin !== null && !c.fin.libelle.trim()) conseiller('issue-sans-nom', etape(e.id), c.reponse.trim() || '…');
+          for (const c of e.chemins) if (finNommee(c.fin)?.libelle.trim() === '') conseiller('issue-sans-nom', etape(e.id), c.reponse.trim() || '…');
           conseillerLeDefaut(e.id, e.chemins.map((c) => ({ mot: c.reponse.trim(), parDefaut: c.parDefaut })));
           break;
         }
@@ -645,7 +645,7 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
           if (e.chemins.some((c) => !c.libelle.trim())) conseiller('course-evenement-sans-nom', etape(e.id));
           if (!e.chemins.some((c) => c.nature === 'echeance')) conseiller('course-sans-delai', etape(e.id), '', 'repere');
           if (e.chemins.some((c) => c.nature === 'message' && !c.partenaire)) conseiller('message-sans-partenaire', etape(e.id), 'recu', 'repere');
-          for (const c of e.chemins) if (c.fin !== null && !c.fin.libelle.trim()) conseiller('issue-sans-nom', etape(e.id), c.libelle.trim() || '…');
+          for (const c of e.chemins) if (finNommee(c.fin)?.libelle.trim() === '') conseiller('issue-sans-nom', etape(e.id), c.libelle.trim() || '…');
           break;
         case 'parallele':
           if (e.chemins.some((c) => !c.etapes.length)) conseiller('parallele-chemin-vide', etape(e.id));
@@ -681,9 +681,10 @@ export const coacher = (processus: Processus, graphe: GrapheDeFlux, langue: Lang
           const q = e.libelle.trim();
           if (!q) conseiller('reprise-sans-controle', etape(e.id));
           else if (!q.endsWith('?')) conseiller('decision-pas-une-question', etape(e.id));
-          const reponses = [e.sortie, e.retour].map((r) => r.trim().toLowerCase());
+          const reponses = [e.sortie, e.retour, ...autresReponses(e).map((c) => c.reponse)].map((r) => r.trim().toLowerCase());
           if (reponses.some((r) => !r)) conseiller('decision-reponse-absente', etape(e.id));
-          else if (reponses[0] === reponses[1]) conseiller('decision-reponses-identiques', etape(e.id));
+          else if (new Set(reponses).size < reponses.length) conseiller('decision-reponses-identiques', etape(e.id));
+          for (const c of autresReponses(e)) if (finNommee(c.fin)?.libelle.trim() === '') conseiller('issue-sans-nom', etape(e.id), c.reponse.trim() || '…');
           if (!e.chemins[0]?.etapes.length) conseiller('reprise-rien-a-refaire', etape(e.id));
           else if (!e.chemins[1]?.etapes.length) conseiller('reprise-sans-correction', etape(e.id), '', 'repere');
           break;

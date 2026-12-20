@@ -1,5 +1,5 @@
-import { bordsSerres, couper, estUneBoiteMarquee, estUnMoment, ligneDuLibelle, ouvreUnCadre, placeDuLibelleDuBord, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point } from '@atelier/projections';
-import { Fragment } from 'react';
+import { bordsSerres, couper, estUneBoiteMarquee, estUnMoment, ligneDuLibelle, ouvreUnCadre, placeDuLibelleDuBord, PONT, pontsDe, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point, type Pont } from '@atelier/projections';
+import { Fragment, useMemo } from 'react';
 import { useTextes } from '../textes/langue';
 import { Barres, Crochet, Cylindre, Feuille, Symbole } from './Symbole';
 import { teinteDe, type Teintes } from './teintes';
@@ -36,16 +36,32 @@ const rogner = (texte: string, signes: number): string => {
   return net.length <= signes ? net : `${net.slice(0, Math.max(1, signes - 1)).trimEnd()}…`;
 };
 
+/** Un trait droit jusqu'à `fin`, qui passe par-dessus les flèches qu'il croise. Un pont monte toujours, quel que soit le sens. */
+const droitAvecPonts = (debut: Point, fin: Point, ponts: readonly Pont[]): string => {
+  const versLaDroite = fin[0] > debut[0];
+  const siens = debut[1] === fin[1] ? ponts.filter((p) => p.y === fin[1] && p.de > Math.min(debut[0], fin[0]) && p.a < Math.max(debut[0], fin[0])) : [];
+  const { portee, hauteur } = PONT;
+  const arc = (x: number, y: number): string => ` A${portee},${hauteur} 0 0 ${versLaDroite ? 1 : 0} ${x},${y}`;
+  const passages = [...siens]
+    .sort((a, b) => (versLaDroite ? a.de - b.de : b.de - a.de))
+    .map(({ y, de, a }) => {
+      const [entree, sortie, pas] = versLaDroite ? [de, a, portee] : [a, de, -portee];
+      return ` L${entree},${y}${arc(entree + pas, y - hauteur)} L${sortie - pas},${y - hauteur}${arc(sortie, y)}`;
+    });
+  return `${passages.join('')} L${fin[0]},${fin[1]}`;
+};
+
 /** Un tracé à angles droits, coins adoucis. */
-const tracer = (points: readonly Point[], rayon = 9): string => {
+const tracer = (points: readonly Point[], rayon = 9, ponts: readonly Pont[] = []): string => {
   const [premier, ...suite] = points;
   if (!premier) return '';
   let d = `M${premier[0]},${premier[1]}`;
+  let ici: Point = premier;
   suite.forEach((p, i) => {
     const apres = suite[i + 1];
     const avant = i === 0 ? premier : (suite[i - 1] as Point);
     if (!apres) {
-      d += ` L${p[0]},${p[1]}`;
+      d += droitAvecPonts(ici, p, ponts);
       return;
     }
     const r = Math.min(rayon, Math.hypot(p[0] - avant[0], p[1] - avant[1]) / 2, Math.hypot(apres[0] - p[0], apres[1] - p[1]) / 2);
@@ -54,7 +70,8 @@ const tracer = (points: readonly Point[], rayon = 9): string => {
       return [a[0] + ((b[0] - a[0]) / n) * r, a[1] + ((b[1] - a[1]) / n) * r];
     };
     const [entree, sortie] = [vers(p, avant), vers(p, apres)];
-    d += ` L${entree[0]},${entree[1]} Q${p[0]},${p[1]} ${sortie[0]},${sortie[1]}`;
+    d += `${droitAvecPonts(ici, entree, ponts)} Q${p[0]},${p[1]} ${sortie[0]},${sortie[1]}`;
+    ici = sortie;
   });
   return d;
 };
@@ -153,6 +170,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
   const t = useTextes();
   const places = new Map(disposition.noeuds.map((n) => [n.id, n]));
   const arcs = new Map(graphe.arcs.map((a) => [a.id, a]));
+  const ponts = useMemo(() => pontsDe(disposition), [disposition]);
   const titre = (noeud: Noeud): string =>
     noeud.genre === 'appel' ? (nomsAppeles.get(noeud.id) ?? t.schema.aChoisir) : noeud.libelle;
 
@@ -267,7 +285,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
       })}
 
       {disposition.arcs.map((trace) => (
-        <path key={trace.id} d={tracer(trace.points)} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.5} markerEnd="url(#pointe)" />
+        <path key={trace.id} d={tracer(trace.points, 9, ponts.get(trace.id))} fill="none" stroke="var(--encre-douce, #000)" strokeWidth={1.5} markerEnd="url(#pointe)" />
       ))}
       {/* Le flux par défaut : un petit trait en travers de la flèche. Décoratif ici, la lecture du losange le dit. */}
       {disposition.arcs.map(
@@ -280,7 +298,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         <path
           key={flux.id}
           data-flux={flux.noeud}
-          d={tracer(flux.points, 6)}
+          d={tracer(flux.points, 6, ponts.get(flux.id))}
           fill="none"
           stroke="var(--encre-douce, #000)"
           strokeWidth={1.3}

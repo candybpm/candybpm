@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
 import type { Atelier, Id } from '@atelier/domaine';
 import { exporterEnBpmn, exporterEnProcedure, type Langue } from '@atelier/projections';
 import { useTextes } from '../textes/langue';
+import { useMenu } from './menu';
 
 export type Telecharger = (nomDeFichier: string, contenu: string, type: string) => void;
 
@@ -58,23 +58,10 @@ export const Exporter = ({
   enPlus?: SortiesEnPlus | undefined;
 }) => {
   const t = useTextes();
-  const menu = useRef<HTMLDetailsElement>(null);
-  // Un menu se referme quand on clique ailleurs ou qu'on appuie sur Échap.
-  useEffect(() => {
-    const fermer = (e: Event) => {
-      const dehors = e instanceof KeyboardEvent ? e.key === 'Escape' : !menu.current?.contains(e.target as Node);
-      if (dehors) menu.current?.removeAttribute('open');
-    };
-    document.addEventListener('pointerdown', fermer);
-    document.addEventListener('keydown', fermer);
-    return () => {
-      document.removeEventListener('pointerdown', fermer);
-      document.removeEventListener('keydown', fermer);
-    };
-  }, []);
+  const { menu, refermer } = useMenu();
   const sortir = (contenu: string | null, extension: string, type: string) => {
     if (contenu !== null) telecharger(nomDeFichier(nom, extension), contenu, type);
-    menu.current?.removeAttribute('open');
+    refermer();
   };
   const lesSiennes: readonly Sortie[] = [
     {
@@ -103,17 +90,17 @@ export const Exporter = ({
   const ajoutees = (enPlus?.({ atelier, processusId, nom, langue }) ?? []).map((s) => ({
     ...s,
     agir: () => {
-      menu.current?.removeAttribute('open');
+      refermer();
       s.agir();
     },
   }));
   const choix = [...lesSiennes.map((s) => ajoutees.find((a) => a.cle === s.cle) ?? s), ...ajoutees.filter((a) => !lesSiennes.some((s) => s.cle === a.cle))];
   return (
-    <details ref={menu} className="group relative">
+    <details ref={menu} data-guide="exporter" className="group relative">
       <summary className="cursor-pointer list-none rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-encre-douce transition-colors hover:bg-creux hover:text-encre [&::-webkit-details-marker]:hidden">
         {t.exporter.titre} <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-180">▾</span>
       </summary>
-      <div className="apparait absolute left-0 z-30 mt-1.5 w-[19rem] rounded-xl border border-trait bg-feuille p-1.5 shadow-lg">
+      <div className="apparait absolute left-0 z-40 mt-1.5 w-[19rem] rounded-xl border border-trait bg-feuille p-1.5 shadow-lg">
         {choix.map((c) => (
           <button
             key={c.cle}

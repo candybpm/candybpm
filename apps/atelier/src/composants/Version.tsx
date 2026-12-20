@@ -6,6 +6,12 @@ import { Icone } from './Icone';
 const VERSION = typeof __VERSION__ === 'undefined' ? null : __VERSION__;
 export const NUMERO = VERSION?.numero ?? 'dev';
 
+/** Le texte anglais de la licence, celui qui fait foi ; la même adresse que dans LICENSE.md. */
+export const ADRESSE_DE_LA_LICENCE = 'https://polyformproject.org/licenses/shield/1.0.0';
+
+/** Une page construite à partir de l'atelier, sous d'autres conditions, dit les siennes à la construction. */
+const CONDITIONS = typeof __CONDITIONS__ === 'undefined' ? null : __CONDITIONS__;
+
 /** Le site public : c'est lui qui dit si une version plus récente existe. La page, elle, n'appelle jamais le réseau. */
 const SITE = 'https://candybpm.com';
 
@@ -23,6 +29,7 @@ const jourLisible = (jour: string, langue: Langue): string =>
 export const Version = ({ langue }: { langue: Langue }) => {
   const t = useTextes();
   const menu = useRef<HTMLDetailsElement>(null);
+  const conditions = CONDITIONS?.[langue] ?? { ...t.version.licence, lien: { lire: t.version.lireLaLicence, adresse: ADRESSE_DE_LA_LICENCE } };
   // Comme les autres menus : il se referme quand on clique ailleurs ou qu'on appuie sur Échap.
   useEffect(() => {
     const fermer = (e: Event) => {
@@ -40,14 +47,15 @@ export const Version = ({ langue }: { langue: Langue }) => {
   }, []);
 
   return (
-    <details ref={menu} className="group relative">
+    <details ref={menu} className="group sm:relative">
       <summary className="flex cursor-pointer list-none items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums tracking-wide text-encre-douce ring-1 ring-inset ring-trait transition-colors hover:bg-creux hover:text-encre group-open:bg-creux group-open:text-encre [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true">{t.version.pastille(NUMERO)}</span>
         <span className="sr-only">{t.version.nom(NUMERO)}</span>
       </summary>
-      <div className="apparait absolute left-0 z-30 mt-2 w-[18.5rem] overflow-hidden rounded-2xl border border-trait bg-feuille shadow-lg">
+      {/* Sur un téléphone, elle se cale sur la barre, toute la largeur : accrochée à la pastille, elle sortirait de l'écran. */}
+      <div className="apparait absolute inset-x-3 z-30 mt-2 sm:left-0 sm:right-auto sm:w-[18.5rem] overflow-hidden rounded-2xl border border-trait bg-feuille shadow-lg">
         {/* Le ruban sucré de candyBPM, en haut de la carte : un trait sur toute la largeur, jamais sur le côté. */}
-        <span aria-hidden="true" className="block h-[3px] w-full" style={{ background: 'linear-gradient(90deg, #e6096b, #e8590c 55%, #4338ca)' }} />
+        <span aria-hidden="true" className="block h-[3px] w-full" style={{ background: 'linear-gradient(90deg, var(--sucre), var(--sucre-second) 55%, #4338ca)' }} />
         <div className="px-4 pb-4 pt-3.5">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-encre-douce">{t.version.titre}</p>
           <p className="mt-0.5 text-[28px] font-semibold leading-tight tracking-tight tabular-nums text-encre">{NUMERO}</p>
@@ -70,6 +78,15 @@ export const Version = ({ langue }: { langue: Langue }) => {
             <Icone nom="arrow-up-right" />
           </a>
           <p className="mt-2.5 text-[12px] leading-snug text-encre-douce">{t.version.avant}</p>
+          <p className="mt-3 border-t border-trait pt-3 text-[12.5px] leading-snug text-encre-douce">
+            <strong className="font-semibold text-encre">{conditions.titre}</strong> {conditions.texte}{' '}
+            {conditions.lien && (
+              <a href={conditions.lien.adresse} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap text-accent underline underline-offset-2">
+                {conditions.lien.lire}
+                <span className="sr-only"> {t.version.nouvelOnglet}</span>
+              </a>
+            )}
+          </p>
         </div>
       </div>
     </details>

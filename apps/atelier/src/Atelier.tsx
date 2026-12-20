@@ -113,13 +113,16 @@ import { Renommer } from './composants/Renommer';
 import { Suivi } from './composants/Suivi';
 import { Icone } from './composants/Icone';
 import { ChoixDuProcessus } from './composants/ChoixDuProcessus';
+import { Fichier } from './composants/Fichier';
+import { Guide } from './composants/Guide';
+import { relever, type EtapeDuGuide, type MemoireDuGuide } from './etat/guide';
 import { atelierDExemple, traduireLExemple } from './exemple';
 import { schemaEnSvg } from './composants/schemaEnSvg';
 import { teintesDuProcessus } from './composants/teintes';
 import type { MoyensDeLAvis } from './adaptateurs/avis';
 import { DonnerUnAvis } from './composants/DonnerUnAvis';
 import type { PleinEcran } from './adaptateurs/plein-ecran';
-import type { AccesAuxDossiers, DossierPartage, DossierRetenu } from './adaptateurs/dossier-partage';
+import { RefusDuDossier, type AccesAuxDossiers, type DossierPartage, type DossierRetenu } from './adaptateurs/dossier-partage';
 import { etatInitial, reduire, surLAtelier, surLeProcessusOuvert } from './etat/etat';
 import { direConstat, direRefus, direRemarque } from './textes/dire';
 import { FournisseurDeTextes, TEXTES, type Langue } from './textes/langue';
@@ -171,6 +174,10 @@ export interface DansLAtelier {
   readonly ouvrir: (id: Id) => void;
   /** Renomme aux seuls endroits désignés ; le geste s'annule comme un autre. */
   readonly renommer: (ancien: string, nouveau: string, endroits: readonly EndroitDuNom[]) => void;
+  /** Retire un processus de cet atelier seulement, sans toucher au dossier ; le geste s'annule comme un autre. */
+  readonly retirer: (id: Id) => void;
+  /** Relit le dossier partagé, en le rouvrant s'il le faut. */
+  readonly relireLeDossier: () => void;
 }
 
 export interface Props {
@@ -205,6 +212,8 @@ export interface Props {
   readonly moyensDeLAvis?: MoyensDeLAvis;
   /** Le dossier partagé où enregistrer les processus ; sans lui, enregistrer télécharge un fichier. */
   readonly dossiers?: AccesAuxDossiers | null;
+  /** Ce que le guide retient d'une visite à l'autre ; sans lui, le guide n'est pas proposé. */
+  readonly guide?: MemoireDuGuide;
 }
 
 /** Le dossier partagé branché : ce qu'on y a lu ou écrit, fichier par fichier, pour ne rien y écraser. */
@@ -242,6 +251,13 @@ const relireTexte = (texte: string): FichierDeProcessus | null => {
 const etapeDuNoeud = (noeud: Noeud | undefined): Id | null =>
   noeud && (noeud.origine.sorte === 'etape' || noeud.origine.sorte === 'chemin') ? noeud.origine.etapeId : null;
 
+/**
+ * Les mots des boutons de l'en-tête, qui tient sur une ligne dès 1280 px : les plus utiles (Nouveau, Enregistrer)
+ * restent écrits plus longtemps que les autres. Sans mot, l'icône garde le nom du bouton pour qui ne la voit pas.
+ */
+const MOT = 'hidden min-[1500px]:inline';
+const NOM_DU_DOSSIER = 'hidden max-w-[11rem] truncate min-[2200px]:inline-block';
+
 const Bouton = ({ children, ...reste }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
   <button
     type="button"
@@ -252,7 +268,7 @@ const Bouton = ({ children, ...reste }: React.ButtonHTMLAttributes<HTMLButtonEle
   </button>
 );
 
-export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, sortiesEnPlus, aCoteDuChoix, aLImport, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null }: Props) => {
+export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, sortiesEnPlus, aCoteDuChoix, aLImport, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null, guide }: Props) => {
   const [apparence, changerApparence] = useState(apparenceDeDepart);
   const t = TEXTES[apparence.langue];
   const basculer = (change: Partial<Apparence>) => changerApparence((a) => ({ ...a, ...change }));
@@ -490,6 +506,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       }),
     });
     choisir(null);
+    return p.id;
   };
 
   // Les fichiers : ce qu'on a enregistré ou ouvert pendant la visite, pour dire si le processus a changé depuis.
@@ -629,7 +646,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       await travail();
       return true;
     } catch (e) {
-      donnerAvis(t.dossier.erreur(e instanceof Error ? `${e.name} : ${e.message}` : String(e)));
+      donnerAvis(e instanceof RefusDuDossier ? e.message : t.dossier.erreur(e instanceof Error ? `${e.name} : ${e.message}` : String(e)));
       return false;
     } finally {
       lireEnCours(null);
@@ -801,22 +818,48 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const [enPleinEcran, passerEnPleinEcran] = useState(false);
   useEffect(() => pleinEcran?.suivre(passerEnPleinEcran), [pleinEcran]);
 
+  const retirerDeLAtelier = (id: Id) =>
+    envoyer({
+      type: 'geste',
+      geste: ({ atelier, ouvert }) => {
+        const r = supprimerProcessus(atelier, id);
+        return r.ok ? reussite({ atelier: r.valeur, ouvert: ouvert === id ? (Object.keys(r.valeur.processus)[0] ?? null) : ouvert }) : r;
+      },
+    });
   const supprimerLeProcessus = () => {
     demanderSuppression(false);
     if (!processus) return;
-    envoyer({
-      type: 'geste',
-      geste: surLAtelier((atelier) => {
-        const r = supprimerProcessus(atelier, processus.id);
-        return r.ok ? reussite({ atelier: r.valeur, ouvert: Object.keys(r.valeur.processus)[0] ?? null }) : r;
-      }),
+    const { id } = processus;
+    const retrait = dossiers?.retrait;
+    // Un processus encore appelé ne se supprime pas : l'atelier le dit, et le dossier n'a rien à en savoir.
+    if (!retrait?.explication(id) || !supprimerProcessus(etat.atelier, id).ok) {
+      retirerDeLAtelier(id);
+      choisir(null);
+      return;
+    }
+    // Le dossier d'abord : s'il refuse, le processus reste aussi dans l'atelier.
+    void enDouceur(async () => {
+      await retrait.retirer(id);
+      brancher((b) => {
+        const nom = b?.parId[id];
+        if (!b || nom === undefined) return b;
+        const { [nom]: _texte, ...connus } = b.connus;
+        const { [id]: _nom, ...parId } = b.parId;
+        return { ...b, connus, parId };
+      });
+      retirerDeLAtelier(id);
+      choisir(null);
     });
-    choisir(null);
   };
 
   const ouvrir = (id: Id) => {
     envoyer({ type: 'geste', geste: ({ atelier }) => reussite({ atelier, ouvert: id }) });
     choisir(null);
+  };
+  // Une étape du guide commence : dérouler se lance depuis la légende, que cache un symbole choisi ; le récit doit se voir.
+  const preparerLEtape = (etape: EtapeDuGuide) => {
+    if (etape === 'derouler') choisir(null);
+    if (etape !== 'garder' && etape !== 'schema') replierRecit(false);
   };
 
   const noeudChoisi = graphe?.noeuds.find((n) => n.id === choisi) ?? null;
@@ -882,8 +925,13 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     surProcessus(() => r);
     changerDeroule({ ...enCours, garde: verdict });
   };
+  // Ce que le guide relève de l'écran : les symboles qu'on a choisis pour les lire, les pas qu'on a franchis.
+  const [symbolesLus, lireUnSymbole] = useState(0);
+  const [pasFranchis, franchirUnPas] = useState(0);
+  const releve = useMemo(() => relever(processus, symbolesLus, pasFranchis), [processus, symbolesLus, pasFranchis]);
   const faireLePas = (pas: Pas) => {
     if (!enCours || !graphe) return;
+    franchirUnPas((n) => n + 1);
     const apres = franchir(enCours.marquage, pas);
     const nom = nomsAppeles.get(pas.noeudId) ?? null;
     const phrase = raconterLePas(graphe, pas, apres, apparence.langue, nom);
@@ -899,6 +947,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   // Pendant un déroulement, cliquer un symbole qu'on peut franchir le franchit, s'il n'y a qu'une façon de le faire.
   const surSymbole = (id: string | null) => {
     depuisLeSchema.current = id !== null;
+    if (id !== null && !enCours) lireUnSymbole((n) => n + 1);
     if (!enCours) return choisir(id);
     const pour = pasPossibles.filter((p) => p.noeudId === id);
     if (pour.length === 1) faireLePas(pour[0] as Pas);
@@ -984,7 +1033,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       <a href="#le-schema" className="evitement">
         {t.zones.allerAuSchema}
       </a>
-      <header className="flex flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-trait bg-feuille px-4 xl:gap-x-3 xl:px-5 py-2.5">
+      <header className="relative flex flex-wrap items-center gap-x-1 gap-y-2 border-b border-trait bg-feuille px-4 py-2.5 min-[2000px]:gap-x-2.5 min-[2000px]:px-5">
         <h1 className="text-[15px] font-semibold tracking-tight text-encre">
           {LOGO ? (
             <>
@@ -999,7 +1048,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
         <Version langue={apparence.langue} />
         <span className="h-5 w-px bg-trait" aria-hidden="true" />
         <span className="flex items-center gap-2 text-[13px] text-encre-douce">
-          <span aria-hidden="true" className="hidden xl:inline">{t.barre.processus}</span>
+          <span aria-hidden="true" className="hidden min-[2000px]:inline">{t.barre.processus}</span>
           <ChoixDuProcessus
             etiquette={t.barre.processus}
             ouvert={etat.ouvert}
@@ -1013,55 +1062,29 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               .map(([service, processus]) => ({ service, processus }))}
           />
         </span>
-        {aCoteDuChoix?.({ atelier: etat.atelier, langue: apparence.langue, ouvrir, renommer: renommerPartout })}
-        <Bouton onClick={nouveauProcessus}>
+        {aCoteDuChoix?.({ atelier: etat.atelier, langue: apparence.langue, ouvrir, renommer: renommerPartout, retirer: retirerDeLAtelier, relireLeDossier: () => void (branche ? relireLeDossier(branche.acces, branche.connus) : rouvrirLeDossier()) })}
+        <Bouton onClick={nouveauProcessus} title={t.barre.nouveau} aria-label={t.barre.nouveau}>
           <Icone nom="plus" />
-          {t.barre.nouveau}
+          <span className={MOT}>{t.barre.nouveau}</span>
         </Bouton>
-        <label
-          className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-encre-douce transition-colors hover:bg-creux hover:text-encre focus-within:bg-creux has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent"
-          title={t.fichier.ouvrirAide}
-        >
-          <Icone nom="folder-open" />
-          {t.fichier.ouvrir}
-          <input
-            type="file"
-            accept=".json,application/json,.bpmn,.xml"
-            className="sr-only"
-            aria-label={t.fichier.ouvrirAide}
-            onChange={(e) => {
-              const choisi = e.target.files?.[0];
-              e.target.value = '';
-              if (choisi) void ouvrirLeFichier(choisi);
-            }}
-          />
-        </label>
-        {dossiers &&
-          (branche ? (
-            <Bouton onClick={() => void relireLeDossier(branche.acces, branche.connus)} title={t.dossier.relireAide(branche.acces.nom)}>
-              <Icone nom="folder-sync" />
-              <span className="max-w-[10rem] truncate">{branche.acces.nom}</span>
-            </Bouton>
-          ) : retenu ? (
-            <span className="flex items-center">
-              <Bouton onClick={() => void rouvrirLeDossier()} title={t.dossier.rouvrirAide}>
-                <Icone nom="folder-sync" />
-                <span className="max-w-[12rem] truncate">{t.dossier.rouvrir(retenu.nom)}</span>
-              </Bouton>
-              <Bouton onClick={() => void choisirLeDossier()} title={t.dossier.autre} aria-label={t.dossier.autre}>
-                <Icone nom="folder-tree" />
-              </Bouton>
-            </span>
-          ) : (
-            <Bouton onClick={() => void choisirLeDossier()} title={t.dossier.choisirAide}>
-              <Icone nom="folder-tree" />
-              {t.dossier.choisir}
-            </Bouton>
-          ))}
+        <Fichier surOuvrir={(choisi) => void ouvrirLeFichier(choisi)} surDossier={dossiers ? () => void choisirLeDossier() : null} dejaUnDossier={!!(branche || retenu)} />
+        {/* Le dossier partagé, une fois branché : relire ce que les collègues y ont mis reste à un clic. */}
+        {branche ? (
+          <Bouton onClick={() => void relireLeDossier(branche.acces, branche.connus)} title={t.dossier.relireAide(branche.acces.nom)} aria-label={branche.acces.nom}>
+            <Icone nom="folder-sync" />
+            <span className={NOM_DU_DOSSIER}>{branche.acces.nom}</span>
+          </Bouton>
+        ) : retenu ? (
+          <Bouton onClick={() => void rouvrirLeDossier()} title={`${t.dossier.rouvrir(retenu.nom)}. ${t.dossier.rouvrirAide}`} aria-label={t.dossier.rouvrir(retenu.nom)}>
+            <Icone nom="folder-sync" className="text-accent" />
+            <span className={NOM_DU_DOSSIER}>{t.dossier.rouvrir(retenu.nom)}</span>
+          </Bouton>
+        ) : null}
         {(telecharger || branche || retenu) && (
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5" data-guide="garder">
             <Bouton
               onClick={enregistrer}
+              aria-label={t.fichier.enregistrer}
               disabled={!processus}
               title={
                 branche
@@ -1074,10 +1097,10 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               }
             >
               <Icone nom="save" />
-              {t.fichier.enregistrer}
+              <span className={MOT}>{t.fichier.enregistrer}</span>
             </Bouton>
             {etatDuFichier && (
-              <span className={`text-[12px] ${etatDuFichier === 'modifie' ? 'text-chaud' : 'text-encre-douce'}`}>
+              <span title={etatDuFichier === 'modifie' ? t.fichier.modifie : t.fichier.enregistre} className={`etat-du-fichier text-[12px] ${etatDuFichier === 'modifie' ? 'text-chaud' : 'text-encre-douce'}`}>
                 {etatDuFichier === 'modifie' ? `● ${t.fichier.modifie}` : t.fichier.enregistre}
               </span>
             )}
@@ -1156,6 +1179,21 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               {t.barre.autreLangueCourt}
             </span>
           </Bouton>
+          {guide && (
+            <Guide
+              memoire={guide}
+              processus={processus}
+              releve={releve}
+              nomDe={(id) => etat.atelier.processus[id]?.nom ?? null}
+              surCommencer={() => {
+                replierRecit(false);
+                changerDeroule(null);
+                return nouveauProcessus();
+              }}
+              surRevenir={ouvrir}
+              surEtape={preparerLEtape}
+            />
+          )}
           {moyensDeLAvis && <DonnerUnAvis moyens={moyensDeLAvis} />}
         </span>
       </header>
@@ -1200,7 +1238,8 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
       {aSupprimer && processus && (
         <Confirmer
           titre={t.confirmer.titreProcessus(t.cite(processus.nom.trim() || t.sansNom))}
-          explication={branche?.parId[processus.id] ? `${t.confirmer.explicationProcessus} ${t.dossier.resteDansLeDossier}` : t.confirmer.explicationProcessus}
+          explication={dossiers?.retrait?.explication(processus.id) ?? (branche?.parId[processus.id] ? `${t.confirmer.explicationProcessus} ${t.dossier.resteDansLeDossier}` : t.confirmer.explicationProcessus)}
+          bouton={dossiers?.retrait?.explication(processus.id) ? t.barre.supprimer : undefined}
           surConfirmer={supprimerLeProcessus}
           surAnnuler={() => demanderSuppression(false)}
         />

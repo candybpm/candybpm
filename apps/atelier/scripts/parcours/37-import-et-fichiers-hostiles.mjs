@@ -165,7 +165,7 @@ export const parcours = [
       await ouvrir(p, 'emmele.bpmn', bpmnEmmele);
       dit = await etat(p);
       p.verifier(dit.includes('Rien n’a été importé de « emmele.bpmn »'), `Le rapport devait dire « Rien n’a été importé de « emmele.bpmn ». » ; il dit : ${dit}`);
-      p.verifier(dit.includes('« Schéma emmêlé » n’a pas été importé : des chemins partis d’un même choix se retrouvent en des points différents.'), `Le rapport devait dire pourquoi, en clair ; il dit : ${dit}`);
+      p.verifier(dit.includes('« Schéma emmêlé » n’a pas été importé : des chemins s’y croisent là où le récit ne peut pas dire « on rejoint »'), `Le rapport devait dire pourquoi, en clair ; il dit : ${dit}`);
       await compris(p);
     },
   },

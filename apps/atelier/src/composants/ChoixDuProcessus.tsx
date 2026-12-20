@@ -86,7 +86,7 @@ export const ChoixDuProcessus = ({
             choisir(actif);
           }
         }}
-        className="flex max-w-[22rem] items-center gap-2 rounded-lg border border-trait bg-papier py-1 pl-2.5 pr-2 text-left text-[13.5px] font-medium text-encre transition-colors hover:border-accent/50"
+        className="flex max-w-[9rem] min-[1366px]:max-w-[12.5rem] min-[1536px]:max-w-[15rem] min-[2000px]:max-w-[22rem] items-center gap-2 rounded-lg border border-trait bg-papier py-1 pl-2.5 pr-2 text-left text-[13.5px] font-medium text-encre transition-colors hover:border-accent/50"
       >
         <span className="min-w-0 flex-1 truncate">{nomOuvert}</span>
         <Icone nom="chevron-down" taille={15} className={`text-encre-douce transition-transform ${deplie ? 'rotate-180' : ''}`} />

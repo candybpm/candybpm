@@ -52,6 +52,20 @@ describe('l’écran de l’atelier', () => {
     expect(screen.queryByRole('button', { name: /Archiver le dossier/ })).toBeNull();
   });
 
+  it('ne déplie rien tant que la souris est enfoncée dans un champ : la page ne glisse pas sous le clic', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+    const champ = [...document.querySelectorAll<HTMLElement>('[data-etape] [data-phrase] textarea')].at(-1)!;
+    const etape = champ.closest('[data-etape]')!;
+
+    await u.pointer({ keys: '[MouseLeft>]', target: champ });
+    expect(document.activeElement).toBe(champ);
+    expect(etape.hasAttribute('data-choisi')).toBe(false);
+
+    await u.pointer({ keys: '[/MouseLeft]', target: champ });
+    expect(etape.hasAttribute('data-choisi')).toBe(true);
+  });
+
   it('raconte une reprise : on fait, on vérifie, et la boucle se dessine', async () => {
     const u = userEvent.setup();
     ouvrir();
@@ -68,6 +82,17 @@ describe('l’écran de l’atelier', () => {
     expect(screen.getByRole('button', { name: /Passerelle exclusive, entrée de boucle\./ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /contrôle\s:\s«\sLe bilan est-il validé \?\s»\. Sur\s«\sOui\s», on poursuit\s; sur\s«\sÀ revoir\s»/ })).toBeTruthy();
     expect(screen.getByText('puis on refait le travail ci-dessus.')).toBeTruthy();
+
+    // Une troisième réponse sort de la boucle : on l'écrit, on dit où elle mène, et la croix la retire.
+    const boucle = within(screen.getByText('puis on refait le travail ci-dessus.').closest('li')!);
+    expect(boucle.queryByRole('button', { name: 'Retirer ce chemin' })).toBeNull();
+    await u.click(boucle.getByRole('button', { name: '+ Une autre réponse possible' }));
+    await u.type(boucle.getByLabelText('Réponse'), 'Abandon');
+    expect(boucle.queryByRole('button', { name: 'Sinon' })).toBeNull();
+    await u.click(within(boucle.getByRole('group', { name: 'Après « Abandon » :' })).getByRole('radio', { name: /le processus se termine sur/ }));
+    expect(screen.getByRole('button', { name: /contrôle.*Le bilan est-il validé.*sur\s«\sAbandon\s», on sort de la boucle par un autre chemin/ })).toBeTruthy();
+    await u.click(boucle.getByRole('button', { name: 'Retirer ce chemin' }));
+    expect(screen.queryByRole('button', { name: /on sort de la boucle par un autre chemin/ })).toBeNull();
   });
 
   it('fait remonter un problème d’un sous-processus, que son bord rattrape pour le traiter à côté', async () => {
@@ -723,6 +748,25 @@ describe('l’écran de l’atelier', () => {
     await u.click(within(groupes[0]!).getByLabelText('le processus se termine sur'));
 
     expect(screen.getAllByLabelText('Nom de cette issue').length).toBeGreaterThan(1);
+  });
+
+  it('un chemin peut en rejoindre un autre : la seule étape possible est prise d’un clic, et tout se défait', async () => {
+    const u = userEvent.setup();
+    ouvrir();
+    const apresOui = () => screen.getAllByRole('group', { name: /Après « Oui »/ })[0]!;
+    const annuler = () => screen.getByRole('button', { name: 'Annuler' });
+
+    await u.click(within(apresOui()).getByRole('radio', { name: 'on rejoint' }));
+    const choix = within(apresOui()).getByRole('combobox', { name: 'Étape que l’on rejoint' }) as HTMLSelectElement;
+    // Une seule étape convient dans cet exemple : elle est prise d'office.
+    const possibles = [...choix.options].filter((o) => o.value);
+    expect(possibles).toHaveLength(1);
+    expect(choix.value).toBe(possibles[0]!.value);
+    expect(within(apresOui()).getByRole('radio', { name: 'on rejoint' })).toHaveProperty('checked', true);
+    expect(annuler()).toHaveProperty('disabled', false);
+
+    await u.click(within(apresOui()).getByRole('radio', { name: 'on reprend la suite' }));
+    expect(within(apresOui()).queryByRole('combobox', { name: 'Étape que l’on rejoint' })).toBeNull();
   });
 
   it('une fin peut arrêter tout ce qui est encore en cours : d’office dans une branche menée en même temps', async () => {
