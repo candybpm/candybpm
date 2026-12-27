@@ -41,7 +41,7 @@ export const parcours = [
       await boucle.waitFor();
       const controle = () => p.symbole(/^Passerelle exclusive, contrôle de boucle/);
       const exporter = async (nom) => {
-        await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+        await onglet.locator('[data-menu="processus"] > summary').click();
         return (await p.telecharger(() => onglet.getByRole('menuitem', { name: nom }).or(onglet.getByRole('button', { name: nom })).first().click())).contenu;
       };
 
@@ -91,7 +91,7 @@ export const parcours = [
 
       // 6. Le pas à pas emprunte la troisième réponse.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Répondre « Non »')).click();
       await p.voir('le jeton sort de la boucle', p.zoneDuDeroulement());
       await onglet.getByRole('button', { name: 'Arrêter' }).click();

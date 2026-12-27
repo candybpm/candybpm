@@ -1,7 +1,7 @@
 import type { Atelier, Id } from '@atelier/domaine';
 import { exporterEnBpmn, exporterEnProcedure, type Langue } from '@atelier/projections';
 import { useTextes } from '../textes/langue';
-import { useMenu } from './menu';
+import { Entree, Rubrique } from './MenuDEnTete';
 
 export type Telecharger = (nomDeFichier: string, contenu: string, type: string) => void;
 
@@ -41,7 +41,7 @@ export const nomDeFichier = (nom: string, extension: string): string => {
  * L'export de diffusion (ADR « export BPMN de diffusion ») : le schéma en BPMN 2.0 pour les
  * outils de modélisation, son image pour un README ou un document, la procédure rédigée pour tous
  * les autres. La procédure montre l'image : les deux fichiers sortent ensemble. À sens unique (D1) : rien
- * de ce qui sort n'est relu, l'atelier reste la source.
+ * de ce qui sort n'est relu, l'atelier reste la source. C'est une rubrique du menu « Ce processus ».
  */
 export const Exporter = ({
   atelier,
@@ -58,10 +58,8 @@ export const Exporter = ({
   enPlus?: SortiesEnPlus | undefined;
 }) => {
   const t = useTextes();
-  const { menu, refermer } = useMenu();
   const sortir = (contenu: string | null, extension: string, type: string) => {
     if (contenu !== null) telecharger(nomDeFichier(nom, extension), contenu, type);
-    refermer();
   };
   const lesSiennes: readonly Sortie[] = [
     {
@@ -87,33 +85,14 @@ export const Exporter = ({
       },
     },
   ];
-  const ajoutees = (enPlus?.({ atelier, processusId, nom, langue }) ?? []).map((s) => ({
-    ...s,
-    agir: () => {
-      refermer();
-      s.agir();
-    },
-  }));
+  const ajoutees = enPlus?.({ atelier, processusId, nom, langue }) ?? [];
   const choix = [...lesSiennes.map((s) => ajoutees.find((a) => a.cle === s.cle) ?? s), ...ajoutees.filter((a) => !lesSiennes.some((s) => s.cle === a.cle))];
   return (
-    <details ref={menu} data-guide="exporter" className="group relative">
-      <summary className="cursor-pointer list-none rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-encre-douce transition-colors hover:bg-creux hover:text-encre [&::-webkit-details-marker]:hidden">
-        {t.exporter.titre} <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-180">▾</span>
-      </summary>
-      <div className="apparait absolute left-0 z-40 mt-1.5 w-[19rem] rounded-xl border border-trait bg-feuille p-1.5 shadow-lg">
-        {choix.map((c) => (
-          <button
-            key={c.cle}
-            type="button"
-            onClick={c.agir}
-            className="block w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-creux"
-          >
-            <span className="block text-[13.5px] font-medium text-encre">{c.titre}</span>
-            <span className="block text-[12.5px] leading-snug text-encre-douce">{c.aide}</span>
-          </button>
-        ))}
-        <p className="mx-3 mb-1.5 mt-1 border-t border-trait pt-2 text-[12px] leading-snug text-encre-douce">{t.exporter.sensUnique}</p>
-      </div>
-    </details>
+    <Rubrique titre={t.exporter.titre}>
+      {choix.map((c) => (
+        <Entree key={c.cle} icone="download" titre={c.titre} aide={c.aide} surClic={c.agir} />
+      ))}
+      <p className="mx-3 mt-1 text-[12px] leading-snug text-encre-douce">{t.exporter.sensUnique}</p>
+    </Rubrique>
   );
 };

@@ -3,6 +3,7 @@
  * Usage : node scripts/apercu.mjs [dossier de sortie]
  * Le navigateur est celui que Playwright a déjà installé sur le poste.
  */
+import { dansCeProcessus, dansLeMenu } from './barre.mjs';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -32,7 +33,7 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
   onglet.on('console', (m) => m.type() === 'error' && erreurs.push(m.text()));
   await onglet.goto(page);
   await onglet.waitForTimeout(400);
-  if (droite) await onglet.getByRole('button', { name: 'Move the story to the right' }).click();
+  if (droite) await dansLeMenu(onglet, 'Move the story to the right');
   await onglet.screenshot({ path: join(sortie, `${theme}-1-ouverture.png`) });
   await onglet.getByRole('button', { name: /Accueillir le collaborateur|Welcome the employee/ }).first().click();
   await onglet.waitForTimeout(400);
@@ -50,7 +51,7 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
     await onglet.locator('li', { has: conseil }).last().screenshot({ path: join(sortie, `${theme}-5-conseil.png`) });
   }
   await onglet.keyboard.press('Escape');
-  await onglet.locator('summary', { hasText: /^(Exporter|Export)\b/ }).click();
+  await onglet.locator('[data-menu="processus"] > summary').click();
   await onglet.waitForTimeout(300);
   await onglet.screenshot({ path: join(sortie, `${theme}-6-export.png`), clip: { x: 0, y: 0, width: 1100, height: 300 } });
   await onglet.keyboard.press('Escape');
@@ -70,10 +71,12 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
   const choisirProcessus = async (nom) => {
     await onglet.getByRole('combobox', { name: /^(Processus|Process)$/ }).click();
     await onglet.getByRole('listbox').getByRole('option', { name: nom }).click();
+    await onglet.waitForTimeout(80);
+    await onglet.waitForFunction(() => !document.documentElement.dataset.bascule);
   };
   await choisirProcessus(/Accueillir un nouveau collaborateur|Welcome a new employee/);
-  await onglet.getByRole('button', { name: /Dérouler pas à pas|Step through/ }).click();
-  const prochain = () => onglet.getByRole('complementary', { name: /Dérouler le processus|Step through the process/ }).getByRole('list').getByRole('button');
+  await onglet.getByRole('button', { name: /Vérifier pas à pas|Check step by step/ }).click();
+  const prochain = () => onglet.getByRole('complementary', { name: /Vérifier le processus pas à pas|Check the process step by step/ }).getByRole('list').getByRole('button');
   for (let i = 0; i < 3; i++) await prochain().first().click();
   await onglet.waitForTimeout(400);
   await onglet.screenshot({ path: join(sortie, `${theme}-9-deroulement.png`) });
@@ -84,6 +87,8 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
   await onglet.waitForTimeout(250);
   await onglet.screenshot({ path: join(sortie, `${theme}-0-liste.png`), clip: { x: 0, y: 0, width: 900, height: 420 } });
   await onglet.getByRole('listbox').getByRole('option', { name: /Payer un fournisseur|Pay a supplier/ }).click();
+  await onglet.waitForTimeout(80);
+  await onglet.waitForFunction(() => !document.documentElement.dataset.bascule);
   await onglet.waitForTimeout(400);
   await onglet.screenshot({ path: join(sortie, `${theme}-10-reprise.png`) });
   await onglet.getByRole('button', { name: /^(Replier le récit|Fold the story away)/ }).click();
@@ -96,7 +101,7 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
   if (!boite) erreurs.push(`${theme} : la tâche de service n'est pas dessinée`);
   else await onglet.screenshot({ path: join(sortie, `${theme}-13-logiciel.png`), clip: { x: boite.x - 30, y: boite.y - 40, width: boite.width + 60, height: boite.height + 80 } });
   await onglet.getByRole('button', { name: /^(Déplier le récit|Unfold the story)$/ }).click();
-  await onglet.getByRole('button', { name: /^(Supprimer|Delete)$/ }).click();
+  await dansCeProcessus(onglet, /^(Supprimer|Delete)$/);
   await onglet.keyboard.type(langue.startsWith('fr') ? 'SUPPRIMER' : 'DELETE');
   await onglet.waitForTimeout(300);
   await onglet.screenshot({ path: join(sortie, `${theme}-12-confirmer.png`) });
@@ -146,7 +151,7 @@ for (const [theme, langue, droite] of [['light', 'fr-FR', false], ['dark', 'en-G
     return noms;
   });
   await onglet.goto('https://atelier.essai/');
-  await onglet.locator('summary', { hasText: /^Fichier/ }).click();
+  await onglet.locator('[data-menu="menu"] > summary').click();
   await onglet.getByRole('button', { name: /^Dossier partagé…/ }).click();
   await attendre(() => document.body.textContent.includes('0 processus lu'), 'le dossier vide n’est pas lu');
   await onglet.getByRole('button', { name: 'Enregistrer' }).click();

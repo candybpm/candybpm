@@ -1,6 +1,6 @@
 # Mode d'emploi de candyBPM
 
-*Proposé par agent:claude-code le 2026-12-14, à valider par le propriétaire. Pour la version 1.3.*
+*Proposé par agent:claude-code le 2026-12-14, à valider par le propriétaire. Pour la version 1.4.*
 
 Dix minutes pour décrire un premier processus. Aucune connaissance du BPMN n'est demandée : vous racontez, le schéma se dessine.
 
@@ -8,7 +8,7 @@ Dix minutes pour décrire un premier processus. Aucune connaissance du BPMN n'es
 
 L'atelier tient dans **un seul fichier**, `index.html`. Ouvrez-le dans votre navigateur, par un double-clic : il ne demande ni installation, ni compte, ni connexion à Internet. Rien de ce que vous écrivez ne quitte votre poste.
 
-La pastille à côté du nom (par exemple **v1.3.0**) donne la version du fichier. Un clic, puis **« Vérifier les mises à jour »** : le site candybpm.com s'ouvre dans un nouvel onglet et dit si une version plus récente existe. L'atelier ne vérifie rien de lui-même : c'est votre clic qui ouvre le site. Comme pour toute page web, le site voit alors votre adresse IP ; sur un poste d'entreprise, ce domaine peut être bloqué, sans que cela gêne l'atelier. Avant de remplacer le fichier, enregistrez vos processus.
+La pastille à côté du nom (par exemple **v1.4.0**) donne la version du fichier. Un clic, puis **« Vérifier les mises à jour »** : le site candybpm.com s'ouvre dans un nouvel onglet et dit si une version plus récente existe. L'atelier ne vérifie rien de lui-même : c'est votre clic qui ouvre le site. Comme pour toute page web, le site voit alors votre adresse IP ; sur un poste d'entreprise, ce domaine peut être bloqué, sans que cela gêne l'atelier. Avant de remplacer le fichier, enregistrez vos processus.
 
 **« Donner un avis »**, en haut à droite, prépare un mail pour améliorer l'outil. Dites ce que vous vouliez faire, ce qui s'est passé, une idée, ce qui vous a plu : quelques mots suffisent. Si vous le voulez, cochez **« Joindre une capture de l'écran »** : elle n'est jamais prise sans cela, et vous pouvez y *entourer* ce qui compte et y *masquer* ce qui est confidentiel ; ce qui est masqué disparaît vraiment de l'image. **« Préparer le mail »** ouvre votre messagerie, le texte déjà écrit ; collez-y la capture (Ctrl + V, ou Cmd + V sur Mac), relisez, envoyez. L'atelier n'envoie rien lui-même, et le texte préparé ne reprend rien de vos processus : seulement la version, le navigateur, le système, la langue et la taille de la fenêtre, affichés avant le départ.
 
@@ -16,13 +16,13 @@ Votre travail reste dans la mémoire de ce navigateur, sur ce poste. Si le navig
 
 ### Le guide
 
-À la première visite, une fenêtre propose le guide : six gestes pour raconter un premier processus, de son nom à son enregistrement. Il ouvre un processus d'essai, les autres ne bougent pas. Une carte se pose à côté de ce qu'il faut toucher, et passe à la suite quand le geste est fait. On peut passer une étape, quitter, et reprendre plus tard : le bouton « Guide », en haut à droite, le rouvre à tout moment.
+À la toute première visite, et seulement celle-là, une fenêtre propose le guide : six gestes pour raconter un premier processus, de son nom à son enregistrement. Il ouvre un processus d'essai, les autres ne bougent pas. Une carte se pose à côté de ce qu'il faut toucher, et passe à la suite quand le geste est fait. On peut passer une étape, quitter, et reprendre plus tard : il ne revient pas de lui-même, « Menu », en haut à droite, puis « Guide », le rouvre à tout moment, là où l'on en était.
 
 ## 2. Raconter
 
 Cliquez sur **« Raconter un premier processus »**.
 
-1. **Le cadre** : donnez au processus un nom qui dit ce qu'il accomplit (« Payer une facture fournisseur »). Dites ce qui le déclenche (« Tout commence quand une facture arrive »), quand il est réussi, pour qui, et quel service en répond. Sous le déclencheur, précisez si c'est *le calendrier*, *un message* ou *une condition* que l'on surveille (« le stock passe sous 10 ») : le cercle de début le montre.
+1. **Le cadre** : donnez au processus un nom qui dit ce qu'il accomplit (« Payer une facture fournisseur »). Dites ce qui le déclenche (« Tout commence quand une facture arrive »), quand il est réussi, pour qui, et quel service en répond : les services déjà nommés dans vos autres processus se proposent sous le champ. Sous le déclencheur, précisez si c'est *le calendrier*, *un message* ou *une condition* que l'on surveille (« le stock passe sous 10 ») : le cercle de début le montre.
 2. **La première étape** : **« Raconter la première étape »**, puis choisissez ce qui se passe. Le plus souvent : *On fait quelque chose*. Remplissez **« Qui ? »** (« Comptable ») et **« Fait quoi ? »** avec un verbe et un objet (« vérifie la facture »).
 3. **Et ensuite ?** : chaque étape se termine par ce bouton. Continuez comme vous l'expliqueriez à un nouvel arrivant.
 
@@ -115,7 +115,7 @@ Le bouton de mise en page replie le récit ou met le schéma en plein écran.
 
 ## 4. Dérouler un cas réel
 
-**« Dérouler pas à pas »** fait circuler un jeton dans le schéma, étape par étape. À chaque question, vous choisissez la réponse.
+**« Vérifier pas à pas »** fait circuler un jeton dans le schéma, étape par étape. À chaque question, vous choisissez la réponse.
 
 Le plus utile est de **suivre un cas qui a vraiment eu lieu** : nommez-le (« facture Dupont du 2 décembre »), déroulez-le, puis dites si c'est bien ce qui s'est passé. Un écart se note et reste avec le processus. Un schéma bien formé peut être faux : seul ce rejeu le montre.
 
@@ -123,15 +123,15 @@ Le plus utile est de **suivre un cas qui a vraiment eu lieu** : nommez-le (« fa
 
 | Pour | Faire |
 |---|---|
-| Garder un processus hors du navigateur | **Enregistrer** : un fichier `.processus.json`, qui se rouvre par **Fichier**, **Ouvrir…** |
-| Travailler avec des collègues | **Fichier**, **Dossier partagé…** : choisissez un dossier partagé (réseau, synchronisé) ; chacun y enregistre, et l'atelier relit ce que les autres ont fait |
+| Garder un processus hors du navigateur | **Enregistrer** : un fichier `.processus.json`, qui se rouvre par **Menu**, **Ouvrir…** |
+| Travailler avec des collègues | **Menu**, **Dossier partagé…** : choisissez un dossier partagé (réseau, synchronisé) ; chacun y enregistre, et l'atelier relit ce que les autres ont fait |
 | Dire où en est un processus | **Avancement** : en cours, à relire, validé. **Vous signez** : votre nom accompagne vos enregistrements |
 
 Le dossier partagé demande Chrome ou Edge ; ailleurs, le bouton n'apparaît pas et l'on échange des fichiers. Si deux personnes ont enregistré le même processus, rien n'est écrasé : l'atelier demande laquelle garder, ou garde les deux.
 
 ## 6. Exporter et importer
 
-**Exporter** donne :
+Le menu **« Ce processus »** exporte :
 
 - **le schéma en BPMN 2.0** (`.bpmn`), à ouvrir dans un outil de modélisation, avec les processus appelés ;
 - **le schéma en image** (`.svg`), net à toute taille, à poser dans un wiki, un README ou un document ; toujours en couleurs de jour ;
@@ -141,8 +141,8 @@ Le dossier partagé demande Chrome ou Edge ; ailleurs, le bouton n'apparaît pas
 
 L'export part sans revenir : une retouche faite dans un autre outil ne revient pas telle quelle dans l'atelier. Si ce schéma a été rendu exécutable entre-temps (Camunda, par exemple), les réglages posés pour le moteur ne sont pas gardés quand on le rouvre ici : le rapport le dit et nomme les étapes concernées. Conservez le fichier d'origine.
 
-**Fichier**, **Ouvrir…** accepte aussi un schéma `.bpmn` venu d'un autre outil. L'atelier le raconte en récit et redessine le schéma ; un rapport dit ce qui a été approché, laissé de côté ou refusé, et pourquoi. Quand plusieurs questions mènent à une même étape, elle n'est écrite qu'une fois et les autres chemins disent *on rejoint*. Deux ronds de lien du même nom sont lus comme la flèche qu'ils remplacent. Une boucle dont la question a plus de deux réponses se relit aussi. Restent refusés, avec la raison : une boucle où plusieurs réponses font recommencer, un secours qui reprend la suite plus loin, des chemins qui se croisent entre travaux menés en même temps. La mise en page n'est pas reprise.
+**Menu**, **Ouvrir…** accepte aussi un schéma `.bpmn` venu d'un autre outil. L'atelier le raconte en récit et redessine le schéma ; un rapport dit ce qui a été approché, laissé de côté ou refusé, et pourquoi. Quand plusieurs questions mènent à une même étape, elle n'est écrite qu'une fois et les autres chemins disent *on rejoint*. Deux ronds de lien du même nom sont lus comme la flèche qu'ils remplacent. Une boucle dont la question a plus de deux réponses se relit aussi. Restent refusés, avec la raison : une boucle où plusieurs réponses font recommencer, un secours qui reprend la suite plus loin, des chemins qui se croisent entre travaux menés en même temps. La mise en page n'est pas reprise.
 
 ## 7. Au clavier et au lecteur d'écran
 
-Tout se fait au clavier. **Alt + ↑ / ↓** passe d'une étape à l'autre, **Entrée** fait avancer le déroulement, **Échap** quitte le plein écran. Les liens d'évitement mènent au récit et au schéma. L'atelier existe en français et en anglais (bouton **EN**), en mode jour et nuit.
+Tout se fait au clavier. **Alt + ↑ / ↓** passe d'une étape à l'autre, **Entrée** fait avancer le déroulement, **Échap** quitte le plein écran. Les liens d'évitement mènent au récit et au schéma. L'atelier existe en français et en anglais et en mode jour et nuit : tout est dans **« Menu »**.

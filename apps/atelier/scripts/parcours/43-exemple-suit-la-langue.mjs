@@ -1,4 +1,5 @@
 /** L'exemple, tant que personne n'y a touché, parle la langue de l'écran : au bouton « EN », comme à l'ouverture par `?lang=`. */
+import { dansLeMenu } from '../barre.mjs';
 
 const nomDuProcessus = (onglet) => onglet.getByRole('textbox', { name: /^(Nom du processus|Process name)$/ }).inputValue();
 
@@ -11,7 +12,7 @@ export const parcours = [
       let nom = await nomDuProcessus(onglet);
       p.verifier(nom === 'Accueillir un nouveau collaborateur', `Au premier lancement, l’exemple devait être en français ; le nom dit « ${nom} ».`);
 
-      await onglet.getByRole('button', { name: /Switch to English/ }).click();
+      await dansLeMenu(onglet, /Switch to English/);
       await p.attendre(700);
       nom = await nomDuProcessus(onglet);
       p.verifier(nom === 'Welcome a new employee', `Après « EN », le processus ouvert devait s’appeler « Welcome a new employee » ; il dit « ${nom} ».`);
@@ -30,7 +31,7 @@ export const parcours = [
       // Retouché, ce n'est plus l'exemple : la langue de l'écran change, le texte de la personne reste.
       const champ = onglet.getByRole('textbox', { name: 'Nom du processus', exact: true });
       await champ.fill('Accueillir une stagiaire');
-      await onglet.getByRole('button', { name: /Switch to English/ }).click();
+      await dansLeMenu(onglet, /Switch to English/);
       await p.attendre(700);
       nom = await nomDuProcessus(onglet);
       p.verifier(nom === 'Accueillir une stagiaire', `Une fois retouché, le processus devait garder son nom ; il dit « ${nom} ».`);

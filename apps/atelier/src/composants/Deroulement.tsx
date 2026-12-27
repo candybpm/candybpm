@@ -9,6 +9,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
+import { DISCRET, GESTE, PLEIN } from './boutons';
 import { Vignette } from './Symbole';
 
 interface Props {
@@ -47,7 +48,6 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
   }, [garde]);
   // Une fois le rejeu gardé, on ne le garde pas une seconde fois : changer le cas ou recommencer rouvre les boutons.
   const suivi = cas.trim().length > 0 && garde === null;
-  const secondaire = 'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium transition-colors';
   const langue = t.langue === 'en' ? 'en' : 'fr';
   const situation = situer(graphe, marquage);
   const genre = (id: string) => graphe.noeuds.find((n) => n.id === id)?.genre ?? 'activite';
@@ -59,11 +59,11 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
           {t.derouler.titre} <span className="text-[13px] font-normal text-encre-douce">· {t.derouler.numero(journal.length)}</span>
         </p>
         <span className="ml-auto flex gap-1">
-          <button type="button" onClick={surRecommencer} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium text-encre-douce hover:bg-creux hover:text-encre">
+          <button type="button" onClick={surRecommencer} className={GESTE}>
             <Icone nom="rotate-ccw" taille={14} />
                   {t.derouler.recommencer}
           </button>
-          <button type="button" onClick={surArreter} className="rounded-lg px-2.5 py-1 text-[13px] font-medium text-encre-douce hover:bg-creux hover:text-encre">
+          <button type="button" onClick={surArreter} className={GESTE}>
             {t.derouler.arreter}
           </button>
         </span>
@@ -88,7 +88,7 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
           </p>
         )}
         {suivi && !ecart && (
-          <button type="button" onClick={() => ouvrirEcart(true)} className={`${secondaire} text-chaud hover:bg-chaud-doux`}>
+          <button type="button" onClick={() => ouvrirEcart(true)} className={GESTE}>
             <Icone nom="x" taille={14} />
             {t.derouler.pasAinsi}
           </button>
@@ -113,17 +113,17 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
               className="blanc min-w-0 max-w-full"
             />
           </label>
-          <button type="submit" disabled={!remarque.trim()} className="rounded-lg bg-chaud px-3 py-1 font-medium text-feuille disabled:opacity-40">
+          <button type="submit" disabled={!remarque.trim()} className={PLEIN}>
             {t.derouler.garderEcart}
           </button>
-          <button type="button" onClick={() => ouvrirEcart(false)} className={`${secondaire} text-encre-douce hover:bg-creux`}>
+          <button type="button" onClick={() => ouvrirEcart(false)} className={DISCRET}>
             {t.derouler.annulerEcart}
           </button>
         </form>
       )}
       <div className="mt-2.5 grid gap-x-5 gap-y-3 md:grid-cols-[minmax(0,1.35fr)_minmax(16rem,1fr)]">
         <div key={journal.length} aria-live="polite" className="apparait rounded-xl bg-accent-doux/70 px-4 py-3 text-[14px] leading-relaxed text-encre">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent">{t.derouler.ceQuiSePasse}</p>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-accent">{t.derouler.ceQuiSePasse}</p>
           <p className="mt-0.5">{dernier}</p>
           {situation.attentes.map((a) => (
             <p key={a.noeudId} className="mt-1.5 text-[13px] text-encre-douce">
@@ -143,7 +143,7 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
                     type="button"
                     autoFocus
                     onClick={() => surGarder('conforme', '')}
-                    className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-[14px] font-medium text-feuille transition-opacity hover:opacity-90"
+                    className={PLEIN}
                   >
                     <Icone nom="check" taille={15} />
                     {t.derouler.conforme}
@@ -155,8 +155,8 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
                   onClick={surRecommencer}
                   className={
                     suivi && situation.termine
-                      ? 'flex items-center gap-1.5 rounded-xl px-4 py-2 text-[14px] font-medium text-encre-douce hover:bg-creux hover:text-encre'
-                      : 'flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-[14px] font-medium text-feuille transition-opacity hover:opacity-90'
+                      ? DISCRET
+                      : PLEIN
                   }
                 >
                   <Icone nom="rotate-ccw" taille={14} />
@@ -166,7 +166,7 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
             </>
           ) : (
             <>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-encre-douce">
                 {situation.pas.length > 1 ? t.derouler.pourAvancerChoix : t.derouler.pourAvancer}
               </p>
               <ul key={journal.length} data-guide="pas" aria-label={t.derouler.ensuite} className="mt-1.5 grid gap-1.5">
@@ -176,7 +176,7 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
                       type="button"
                       autoFocus={i === 0 && !onTapeLeCas()}
                       onClick={() => surPas(pas)}
-                      className="flex w-full items-center gap-2.5 rounded-xl bg-accent py-2 pl-2 pr-3.5 text-left text-[14px] font-medium text-feuille shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      className={`${PLEIN} w-full pl-2 text-left`}
                     >
                       <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-feuille">
                         <Vignette genre={genre(pas.noeudId)} taille={22} />
@@ -187,7 +187,7 @@ export const Deroulement = ({ graphe, nomsAppeles, marquage, journal, surPas, su
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-[12.5px] leading-snug text-encre-douce">{t.derouler.aussi}</p>
+              <p className="mt-2 text-[13px] leading-snug text-encre-douce">{t.derouler.aussi}</p>
             </>
           )}
         </div>

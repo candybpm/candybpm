@@ -18,7 +18,7 @@ export const Voisinage = ({ voisinage, surOuvrir }: { voisinage: VoisinageDuProc
     [t.voisinage.lance, lance],
   ];
   return (
-    <div aria-label={t.voisinage.zone} className="mt-4 border-t border-trait pt-3 text-[13.5px] leading-relaxed">
+    <div aria-label={t.voisinage.zone} className="mt-4 border-t border-trait pt-3 text-[14px] leading-relaxed">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
         {lignes
           .filter(([, liste]) => liste.length)
@@ -38,7 +38,7 @@ export const Voisinage = ({ voisinage, surOuvrir }: { voisinage: VoisinageDuProc
                     <span className="min-w-0">
                       <span className="block leading-snug">{v.nom.trim() || t.sansNom}</span>
                       {v.autreService && ' '}
-                      {v.autreService && <span className="block text-[11.5px] font-normal leading-snug text-encre-douce"><span className="sr-only">·</span>{" "}{v.service.trim() || t.sansService}</span>}
+                      {v.autreService && <span className="block text-[12px] font-normal leading-snug text-encre-douce"><span className="sr-only">·</span>{" "}{v.service.trim() || t.sansService}</span>}
                     </span>
                   </button>
                 ))}
@@ -47,7 +47,7 @@ export const Voisinage = ({ voisinage, surOuvrir }: { voisinage: VoisinageDuProc
           ))}
       </dl>
       {dependants.length > 0 && (
-        <p className="mt-2.5 text-[12.5px] text-encre-douce">
+        <p className="mt-2.5 text-[13px] text-encre-douce">
           {t.voisinage.consequence}
           {dependants.some((v) => v.autreService) && <span className="text-chaud"> {t.voisinage.autreService}</span>}
         </p>

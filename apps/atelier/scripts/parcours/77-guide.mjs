@@ -2,6 +2,7 @@
  * Le guide : à la première visite, une fenêtre d'accueil ; puis une carte se pose à côté de ce qu'il faut toucher et
  * n'avance que lorsque le processus a changé. Ces parcours partent sans rien de gardé : le guide s'y propose de lui-même.
  */
+import { dansLeMenu } from '../barre.mjs';
 const carte = (onglet) => onglet.getByRole('region', { name: 'Guide', exact: true });
 
 /** La carte ne recouvre pas ce qu'elle montre, tient dans la fenêtre, et son bec touche le halo. */
@@ -106,7 +107,7 @@ const jouerLeGuide = async (p, mots) => {
 const FR = {
   accueil: 'Vous racontez, le schéma se dessine',
   commencer: 'Commencer le guide',
-  etapes: ['Donnez un nom au processus', 'Racontez la première étape', 'Lisez le schéma', 'Et si ça dépend ?', 'Déroulez le processus', 'Gardez votre travail'],
+  etapes: ['Donnez un nom au processus', 'Racontez la première étape', 'Lisez le schéma', 'Et si ça dépend ?', 'Vérifiez le processus', 'Gardez votre travail'],
   champNom: 'Nom du processus',
   nom: 'Rembourser une note de frais',
   raconter: '+ Raconter la première étape',
@@ -119,7 +120,7 @@ const FR = {
   quoi: 'Déposer sa note de frais',
   symbole: /Déposer sa note de frais/,
   question: 'Montant justifié ?',
-  derouler: 'Dérouler pas à pas',
+  derouler: 'Vérifier pas à pas',
   terminer: 'Terminer le guide',
   bravo: 'Bravo, votre premier processus est raconté',
   fermer: 'Fermer le guide',
@@ -141,7 +142,7 @@ export const parcours = [
       await onglet.reload();
       await p.attendre(500);
       p.verifier((await accueil.count()) === 0, 'À la deuxième visite, le guide ne devait plus s’ouvrir seul.');
-      await onglet.getByRole('button', { name: 'Guide', exact: true }).click();
+      await dansLeMenu(onglet, 'Guide');
       await accueil.waitFor({ state: 'visible' });
       await onglet.keyboard.press('Escape');
       await p.attendre(200);
@@ -155,6 +156,12 @@ export const parcours = [
     jouer: async (p) => {
       const { onglet } = p;
       const accueil = onglet.getByRole('dialog', { name: FR.accueil });
+      // Montré, c'est vu : la page rechargée sans y répondre, il ne revient pas.
+      await accueil.waitFor({ state: 'visible' });
+      await onglet.reload();
+      await p.attendre(500);
+      p.verifier((await accueil.count()) === 0, 'Montré une fois, le guide ne devait plus s’ouvrir seul.');
+      await dansLeMenu(onglet, 'Guide');
       await accueil.getByRole('button', { name: 'Plus tard' }).click();
       await p.attendre(200);
       p.verifier((await carte(onglet).count()) === 0, '« Plus tard » ne devait rien lancer.');
@@ -162,7 +169,7 @@ export const parcours = [
       await p.attendre(500);
       p.verifier((await accueil.count()) === 0, 'Refusé une fois, le guide ne devait plus s’ouvrir seul.');
 
-      await onglet.getByRole('button', { name: 'Guide', exact: true }).click();
+      await dansLeMenu(onglet, 'Guide');
       await accueil.getByRole('button', { name: FR.commencer }).click();
       const c = carte(onglet);
       await p.voir(FR.etapes[0], c);
@@ -178,9 +185,13 @@ export const parcours = [
       await c.getByRole('button', { name: 'Y revenir' }).click();
       await p.voir(FR.etapes[1], c);
 
-      // La page rechargée, le guide reprend où il en était.
+      // La page rechargée, le guide commencé attend dans le menu ; on l'y reprend où l'on en était.
       await onglet.reload();
       await p.attendre(600);
+      p.verifier((await carte(onglet).count()) === 0 && (await accueil.count()) === 0, 'Un guide laissé en route ne devait pas revenir de lui-même.');
+      await p.capture('en-attente');
+      await dansLeMenu(onglet, 'Guide');
+      await accueil.getByRole('button', { name: 'Reprendre où j’en étais' }).click();
       await p.voir(FR.etapes[1], carte(onglet));
       await carte(onglet).getByRole('button', { name: 'Passer cette étape' }).click();
       await p.voir(FR.etapes[2], carte(onglet));
@@ -188,7 +199,7 @@ export const parcours = [
       await p.voir('Cliquez un de ses symboles', carte(onglet));
 
       // Le bouton de l'en-tête propose de reprendre ou de recommencer ; quitter referme tout.
-      await onglet.getByRole('button', { name: 'Guide', exact: true }).click();
+      await dansLeMenu(onglet, 'Guide');
       await p.voir('Reprendre où j’en étais', accueil);
       await accueil.getByRole('button', { name: 'Reprendre où j’en étais' }).click();
       await carte(onglet).getByRole('button', { name: 'Quitter le guide' }).click();
@@ -205,8 +216,8 @@ export const parcours = [
     jouer: async (p) => {
       const { onglet } = p;
       await onglet.getByRole('dialog').getByRole('button', { name: 'Later' }).click();
-      await onglet.getByRole('button', { name: 'Move the story to the right' }).click();
-      await onglet.getByRole('button', { name: 'Guide', exact: true }).click();
+      await dansLeMenu(onglet, 'Move the story to the right');
+      await dansLeMenu(onglet, 'Guide');
       await onglet.getByRole('dialog').getByRole('button', { name: 'Start the guide' }).click();
       const g = await bienPosee(p, 'Step 1');
       p.verifier(g.cote === 'gauche', `Le récit à droite, la carte devait se poser à gauche du nom : ${g.cote}.`);
@@ -269,7 +280,7 @@ export const parcours = [
         p.verifier(hauteur < 64, `À ${largeur} px, l’en-tête devait tenir sur une ligne : ${Math.round(hauteur)} px de haut.`);
         const marge = await onglet.locator('header').evaluate((e) => [...e.children].at(-1).getBoundingClientRect().left - [...e.children].at(-2).getBoundingClientRect().right);
         p.verifier(marge >= 16, `À ${largeur} px, il devait rester de la place dans l’en-tête, pour une police un peu plus large : ${Math.round(marge)} px.`);
-        for (const nom of ['Nouveau', 'Enregistrer', 'Guide', 'Donner un avis']) {
+        for (const nom of ['Nouveau', 'Enregistrer', 'Donner un avis']) {
           p.verifier(await onglet.getByRole('button', { name: nom, exact: true }).isVisible(), `À ${largeur} px, le bouton « ${nom} » devait rester dans l’en-tête, sous ce nom.`);
         }
         await onglet.screenshot({ path: (await p.capture(`entete-${largeur}`)), clip: { x: 0, y: 0, width: largeur, height: 120 } });

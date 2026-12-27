@@ -1,4 +1,5 @@
 /** PR #14, #15 (et #17) : la liste des processus, la barre du schéma, la page qui ne défile pas, la suppression confirmée. */
+import { dansCeProcessus } from '../barre.mjs';
 
 const liste = (p) => p.onglet.getByRole('combobox', { name: /^(Processus|Process)$/, exact: true });
 
@@ -26,7 +27,7 @@ const molette = async (p, element, dy = 300) => {
 
 /** Ouvre la confirmation de suppression du processus ouvert ; rend la boîte de dialogue. */
 const demanderLaSuppression = async (p, nom = /^(Supprimer|Delete)$/) => {
-  await p.onglet.locator('header').getByRole('button', { name: nom }).click();
+  await dansCeProcessus(p.onglet, nom);
   const boite = p.onglet.getByRole('dialog');
   await boite.waitFor({ state: 'visible', timeout: 3000 });
   return boite;
@@ -123,9 +124,9 @@ export const parcours = [
       p.verifier(await dedans('svg[role="group"]'), 'En plein écran, le schéma devait y être.');
       p.verifier(await dedans('[aria-label="Lire le schéma"]'), 'En plein écran, le panneau de la légende (« Lire le schéma ») devait y être.');
       p.verifier(!(await onglet.getByRole('button', { name: 'Replier le récit, pour laisser toute la place au schéma' }).count()), 'En plein écran, le bouton qui replie le récit n’a plus lieu d’être.');
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await p.attendre(200);
-      p.verifier(await dedans('[aria-label="Dérouler le processus"]'), 'En plein écran, le pas à pas devait s’y dérouler.');
+      p.verifier(await dedans('[aria-label="Vérifier le processus pas à pas"]'), 'En plein écran, le pas à pas devait s’y dérouler.');
       await p.capture('plein-ecran');
       // Échap est une touche du navigateur, que le pilotage sans fenêtre ne transmet pas : on sort par le bouton.
       await onglet.getByRole('button', { name: 'Quitter le plein écran (Échap)' }).click();
@@ -240,31 +241,20 @@ export const parcours = [
   },
   {
     id: 'P10f',
-    titre: 'Jusqu’à 1760 px de large, Annuler, Rétablir et Supprimer sont des icônes nommées, « Donner un avis » garde ses mots, et la barre tient sur une ligne à 1600',
+    titre: 'Jusqu’à 1760 px de large, Annuler et Rétablir sont des icônes nommées ; au-delà, les mots reviennent',
     ecran: { width: 1250, height: 760 },
     jouer: async (p) => {
       const { onglet } = p;
       const barre = onglet.locator('header');
-      for (const largeur of [1250, 1600]) {
+      for (const [largeur, avecMots] of [[1250, false], [1600, false], [1800, true]]) {
         await onglet.setViewportSize({ width: largeur, height: 1000 });
         await p.attendre(200);
-        for (const nom of ['Annuler', 'Rétablir', 'Supprimer']) {
-          const bouton = barre.getByRole('button', { name: nom, exact: true });
-          p.verifier((await bouton.count()) === 1, `Le bouton « ${nom} » devait garder son nom pour les lecteurs d’écran.`);
-          const texte = (await bouton.innerText()).trim();
-          p.verifier(texte === '', `En ${largeur} px, « ${nom} » devait n’être qu’une icône ; il affiche « ${texte} ».`);
+        for (const nom of ['Annuler', 'Rétablir']) {
+          const texte = (await barre.getByRole('button', { name: nom, exact: true }).innerText()).trim();
+          p.verifier(texte === (avecMots ? nom : ''), `En ${largeur} px, « ${nom} » affiche « ${texte} ».`);
         }
-        const avis = (await barre.getByRole('button', { name: 'Donner un avis', exact: true }).innerText()).trim();
-        p.verifier(avis === 'Donner un avis', `En ${largeur} px, « Donner un avis » devait rester écrit ; on lit « ${avis} ».`);
-      }
-      const hauteur = (await barre.boundingBox()).height;
-      p.verifier(hauteur < 60, `En 1600 px, la barre devait tenir sur une ligne ; elle fait ${hauteur} px de haut.`);
-      // Au-delà de 1760 px, les mots reviennent.
-      await onglet.setViewportSize({ width: 1800, height: 1000 });
-      await p.attendre(200);
-      for (const nom of ['Annuler', 'Rétablir', 'Supprimer']) {
-        const texte = (await barre.getByRole('button', { name: nom, exact: true }).innerText()).trim();
-        p.verifier(texte === nom, `En 1800 px, le bouton devait afficher « ${nom} » ; il affiche « ${texte} ».`);
+        const hauteur = (await barre.boundingBox()).height;
+        p.verifier(hauteur < 60, `En ${largeur} px, la barre devait tenir sur une ligne ; elle fait ${hauteur} px de haut.`);
       }
     },
   },

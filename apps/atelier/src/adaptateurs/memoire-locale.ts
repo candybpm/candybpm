@@ -4,7 +4,7 @@
  */
 
 import { reconnaitreAtelier, type Atelier } from '@atelier/domaine';
-import { GUIDE_NEUF, lireLEtatDuGuide, type MemoireDuGuide } from '../etat/guide';
+import { lireLEtatDuGuide, type MemoireDuGuide } from '../etat/guide';
 
 const CLE = 'atelier-de-processus:v6';
 /**
@@ -138,14 +138,15 @@ export const memoireDuGuide: MemoireDuGuide = {
     try {
       return lireLEtatDuGuide(localStorage.getItem(CLE_GUIDE));
     } catch {
-      return GUIDE_NEUF;
+      // Sans mémoire, on ne saura jamais qu'il a été vu : mieux vaut ne pas l'imposer à chaque lancement.
+      return { statut: 'passe', etape: 0, processusId: null };
     }
   },
   garder: (etat) => {
     try {
       localStorage.setItem(CLE_GUIDE, JSON.stringify(etat));
     } catch {
-      // Sans mémoire, le guide marche le temps de la visite, et se reproposera à la prochaine.
+      // Sans mémoire, le guide marche le temps de la visite.
     }
   },
 };

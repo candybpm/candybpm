@@ -11,7 +11,7 @@ export const Rejeux = ({ processus, surRetirer }: { processus: Processus; surRet
   if (!processus.rejeux.length) return null;
   return (
     <section aria-label={t.rejeux.zone} className="mt-4 border-t border-trait pt-3">
-      <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.rejeux.zone}</h3>
+      <h3 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.rejeux.zone}</h3>
       <ul className="mt-1.5 grid gap-1">
         {processus.rejeux.map((r) => {
           const aJour = rejeuAJour(processus, r);
@@ -28,7 +28,7 @@ export const Rejeux = ({ processus, surRetirer }: { processus: Processus; surRet
                 title={t.rejeux.retirer}
                 aria-label={t.rejeux.retirer}
                 onClick={() => surRetirer(r.id)}
-                className="ml-auto rounded-md px-1.5 text-encre-douce opacity-0 transition-opacity hover:bg-creux hover:text-encre focus-visible:opacity-100 group-hover/rejeu:opacity-100"
+                className="ml-auto rounded-lg px-1.5 text-encre-douce opacity-0 transition-opacity hover:bg-creux hover:text-encre focus-visible:opacity-100 group-hover/rejeu:opacity-100"
               >
                 <Icone nom="x" taille={14} />
               </button>

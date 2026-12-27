@@ -111,6 +111,18 @@ export const parcours = [
       p.verifier(etroit.exempleEntier, 'À 320 px, l’exemple « votre nom, pour vos enregistrements » devait se lire en entier dans le champ.');
       p.verifier(etroit.dansLeCadre && etroit.debordement <= 0, `À 320 px, le champ ne devait pas déborder (débordement horizontal de la page : ${etroit.debordement} px).`);
       await p.capture('320px', cadre);
+
+      // Enregistré sans nom : l'atelier le dit. Le nom donné, enregistrer de nouveau signe, sans rien changer au récit.
+      await onglet.setViewportSize({ width: 1600, height: 900 });
+      const changee = await etapeDuChamp(onglet, 'Fait quoi ?', 'Accueillir le collaborateur à son arrivée');
+      await changee.getByRole('textbox', { name: 'Fait quoi ?' }).fill('Accueillir le collaborateur au matin');
+      fichier = await enregistrer(p);
+      await p.voir('Enregistré sans nom');
+      p.verifier(fichier.processus?.modification?.par === '', `Sans nom donné, le fichier ne devait être signé de personne ; il porte ${JSON.stringify(fichier.processus?.modification)}.`);
+      await champ.fill('Camille Martin');
+      fichier = await enregistrer(p);
+      p.verifier(fichier.processus?.modification?.par === 'Camille Martin', `Le nom donné, enregistrer devait signer ; le fichier porte ${JSON.stringify(fichier.processus?.modification)}.`);
+      await p.nePasVoir('Enregistré sans nom');
     },
   },
 ];

@@ -1,5 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { useTextes } from '../textes/langue';
+import { GESTE } from './boutons';
 import { Icone } from './Icone';
 import { cadreEntre, couleurDuTrait, peindreLesMarques, pousser, type Cadre, type Marque, type Outil, type Point } from './marques';
 
@@ -71,7 +72,7 @@ export const Capture = ({ photo, toile }: { photo: HTMLCanvasElement; toile: Ref
           type="button"
           disabled={!marques.length}
           onClick={() => marquer((m) => m.slice(0, -1))}
-          className="ml-auto flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-encre-douce hover:bg-creux hover:text-encre disabled:opacity-35"
+          className={`ml-auto ${GESTE}`}
         >
           <Icone nom="undo-2" taille={14} />
           {t.avis.retirer}
@@ -96,7 +97,7 @@ export const Capture = ({ photo, toile }: { photo: HTMLCanvasElement; toile: Ref
         onPointerCancel={() => tracer(null)}
         className="mx-auto mt-1.5 block h-auto max-h-[45vh] w-auto max-w-full cursor-crosshair touch-none rounded-lg border border-trait-fort"
       />
-      <p id="avis-tracer" className="mt-1.5 text-[12.5px] leading-snug text-encre-douce">
+      <p id="avis-tracer" className="mt-1.5 text-[13px] leading-snug text-encre-douce">
         {t.avis.tracer}
       </p>
     </div>

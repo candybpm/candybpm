@@ -64,6 +64,7 @@ import {
   type GenerateurId,
   type Id,
   type Processus,
+  servicesDesAutres,
 } from '@atelier/domaine';
 import {
   appelPorteur,
@@ -95,12 +96,15 @@ import {
 
 /** Dix mégaoctets : un fichier de processus en fait quelques dizaines de kilooctets. */
 const TAILLE_MAX_D_UN_FICHIER = 10 * 1024 * 1024;
-import { basculerEnBeaute } from './composants/bascules';
+import { basculerEnBeaute, changerDeProcessusEnBeaute } from './composants/bascules';
 import { Conseil } from './composants/Conseil';
 import { Deroulement } from './composants/Deroulement';
+import { Entree, MenuDEnTete, Rubrique } from './composants/MenuDEnTete';
 import { Exporter, nomDeFichier, type SortiesEnPlus, type Telecharger } from './composants/Exporter';
 import { Version } from './composants/Version';
+import { BORDE_PETIT, DISCRET_PETIT, EN_TETE, PLEIN } from './composants/boutons';
 import { Cadre } from './composants/Cadre';
+import type { ServicesEnPlus } from './composants/ChampDuService';
 import { Lecture } from './composants/Lecture';
 import { Recit, type Gestes } from './composants/Recit';
 import { Schema } from './composants/Schema';
@@ -123,7 +127,7 @@ import type { MoyensDeLAvis } from './adaptateurs/avis';
 import { DonnerUnAvis } from './composants/DonnerUnAvis';
 import type { PleinEcran } from './adaptateurs/plein-ecran';
 import { RefusDuDossier, type AccesAuxDossiers, type DossierPartage, type DossierRetenu } from './adaptateurs/dossier-partage';
-import { etatInitial, reduire, surLAtelier, surLeProcessusOuvert } from './etat/etat';
+import { etatInitial, reduire, retoucher, surLAtelier, surLeProcessusOuvert, type Action } from './etat/etat';
 import { direConstat, direRefus, direRemarque } from './textes/dire';
 import { FournisseurDeTextes, TEXTES, type Langue } from './textes/langue';
 
@@ -169,6 +173,8 @@ export interface ImportFait {
 /** Ce qu'une page bâtie sur l'atelier voit de lui, et ce qu'elle peut lui demander. */
 export interface DansLAtelier {
   readonly atelier: AtelierDuDomaine;
+  /** Le processus à l'écran ; `null` : aucun. */
+  readonly ouvert: Id | null;
   readonly langue: Langue;
   /** Ouvre un processus à la place de celui qui l'est. */
   readonly ouvrir: (id: Id) => void;
@@ -178,6 +184,17 @@ export interface DansLAtelier {
   readonly retirer: (id: Id) => void;
   /** Relit le dossier partagé, en le rouvrant s'il le faut. */
   readonly relireLeDossier: () => void;
+}
+
+/** Le processus à créer, tel qu'une page bâtie sur l'atelier le demande avant qu'il existe. */
+export interface CreationDuProcessus {
+  readonly langue: Langue;
+  readonly atelier: AtelierDuDomaine;
+  /** Le service du processus à l'écran, d'où l'on part souvent ; vide s'il n'en a pas. */
+  readonly service: string;
+  /** Crée le processus et l'ouvre. Dans un dossier tenu en continu, il y entre aussi. */
+  readonly creer: (cadre: { readonly nom: string; readonly service: string }) => Id;
+  readonly fermer: () => void;
 }
 
 export interface Props {
@@ -190,10 +207,27 @@ export interface Props {
   readonly garderApparence?: (apparence: Apparence) => void;
   /** Remet un fichier exporté à la personne ; sans lui, l'export n'est pas proposé. */
   readonly telecharger?: Telecharger;
-  /** Des entrées de plus dans le menu « Exporter », pour une page bâtie sur l'atelier. */
+  /** Des entrées de plus à l'export, dans « Ce processus », pour une page bâtie sur l'atelier. */
   readonly sortiesEnPlus?: SortiesEnPlus;
   /** Ce qu'une page bâtie sur l'atelier ajoute à côté du choix du processus ; l'atelier seul n'y met rien. */
   readonly aCoteDuChoix?: (dans: DansLAtelier) => ReactNode;
+  /** De même, après le menu « Ce processus » : ce qui se dit de lui, et ce qu'on fait à plusieurs. */
+  readonly apresCeProcessus?: (dans: DansLAtelier) => ReactNode;
+  /** Des entrées en tête du menu « Ce processus », puis en tête du menu au bout de la barre. */
+  readonly entreesDuProcessus?: (dans: DansLAtelier) => ReactNode;
+  readonly entreesDuMenu?: (dans: DansLAtelier) => ReactNode;
+  /**
+   * Pour une page bâtie sur l'atelier : ce qu'elle dit des étapes, avant la première ; d'une étape, sous elle dans le
+   * récit ; et au coin de son symbole dans le schéma (du SVG, dont l'origine est ce coin). Rien n'en entre dans le récit,
+   * ni dans ce qu'on exporte.
+   */
+  readonly avantLesEtapes?: (dans: DansLAtelier) => ReactNode;
+  readonly sousLEtape?: (dans: DansLAtelier, etape: Id) => ReactNode;
+  readonly auCoinDuSymbole?: (dans: DansLAtelier, etape: Id) => ReactNode;
+  /** Pour une page bâtie sur l'atelier : ce qu'elle demande à « Nouveau », avant de créer ; sans lui, le processus naît vide. */
+  readonly aLaCreation?: (creation: CreationDuProcessus) => ReactNode;
+  /** Des services à proposer en plus de ceux des récits, pour une page bâtie sur l'atelier ; demandés à chaque entrée dans le champ. */
+  readonly servicesEnPlus?: (langue: Langue) => ServicesEnPlus;
   /**
    * Pour une page bâtie sur l'atelier : elle apprend ce qui entre, et dit elle-même ce que deviennent les réglages
    * d'exécution du fichier. `null` : elle n'en fait rien, et l'atelier dit qu'il ne les garde pas.
@@ -238,6 +272,21 @@ interface Croisement {
 /** Le logo candyBPM, s'il a été construit dans la page ; sinon le nom s'écrit en texte. */
 const LOGO = typeof __LOGO__ === 'undefined' ? null : __LOGO__;
 
+/** Le temps d'une pause dans la frappe, puis celui de laisser revenir un dossier qui ne répond pas. */
+const APRES_LA_FRAPPE = 1500;
+const APRES_UN_ECHEC = 5000;
+const OUVERTURE = '';
+
+/** Le récit a-t-il changé depuis ce texte, qui l'a enregistré ou qui a été lu ? Comparé à chaque frappe : le résultat se garde. */
+const compares = new WeakMap<Processus, { readonly avec: string | undefined; readonly change: boolean }>();
+const changeDepuis = (enregistre: string | undefined, p: Processus): boolean => {
+  const deja = compares.get(p);
+  if (deja && deja.avec === enregistre) return deja.change;
+  const change = enregistre === undefined || (enregistre !== JSON.stringify(p) && !memeContenu(JSON.parse(enregistre) as Processus, p));
+  compares.set(p, { avec: enregistre, change });
+  return change;
+};
+
 const relireTexte = (texte: string): FichierDeProcessus | null => {
   try {
     const lu = lireFichier(JSON.parse(texte));
@@ -252,23 +301,24 @@ const etapeDuNoeud = (noeud: Noeud | undefined): Id | null =>
   noeud && (noeud.origine.sorte === 'etape' || noeud.origine.sorte === 'chemin') ? noeud.origine.etapeId : null;
 
 /**
- * Les mots des boutons de l'en-tête, qui tient sur une ligne dès 1280 px : les plus utiles (Nouveau, Enregistrer)
- * restent écrits plus longtemps que les autres. Sans mot, l'icône garde le nom du bouton pour qui ne la voit pas.
+ * Les mots des boutons de l'en-tête, qui tient sur une ligne dès 1280 px. La barre a un budget (budget-de-choix.test.tsx) :
+ * ce qui ne sert pas à chaque instant va dans « Ce processus » ou dans « Menu ». Sans mot, l'icône garde le nom du bouton pour qui ne la voit pas.
  */
-const MOT = 'hidden min-[1500px]:inline';
+const MOT = 'hidden min-[1200px]:inline';
 const NOM_DU_DOSSIER = 'hidden max-w-[11rem] truncate min-[2200px]:inline-block';
 
 const Bouton = ({ children, ...reste }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
   <button
     type="button"
     {...reste}
-    className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-encre-douce transition-colors hover:bg-creux hover:text-encre disabled:opacity-35 disabled:hover:bg-transparent"
+    className={EN_TETE}
   >
     {children}
   </button>
 );
 
-export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, sortiesEnPlus, aCoteDuChoix, aLImport, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null, guide }: Props) => {
+export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDepart, garderApparence, telecharger, sortiesEnPlus, aCoteDuChoix, apresCeProcessus, entreesDuProcessus, entreesDuMenu, avantLesEtapes, sousLEtape, auCoinDuSymbole, aLaCreation, servicesEnPlus, aLImport, aujourdhui = () => '', maintenant, signataire = '', garderSignataire, pleinEcran, moyensDeLAvis, dossiers = null, guide }: Props) => {
+  const enContinu = dossiers?.enContinu !== undefined;
   const [apparence, changerApparence] = useState(apparenceDeDepart);
   const t = TEXTES[apparence.langue];
   const basculer = (change: Partial<Apparence>) => changerApparence((a) => ({ ...a, ...change }));
@@ -277,7 +327,9 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     document.documentElement.lang = apparence.langue;
     garderApparence?.(apparence);
   }, [apparence, garderApparence]);
-  const [etat, envoyer] = useReducer(reduire, { ...etatInitial(depart), ouvert: ouvert ?? etatInitial(depart).ouvert });
+  const [etat, envoyerTelQuel] = useReducer(reduire, { ...etatInitial(depart), ouvert: ouvert ?? etatInitial(depart).ouvert });
+  const apresUnGeste = dossiers?.enContinu?.apresUnGeste;
+  const envoyer = useCallback((action: Action) => envoyerTelQuel(action.type === 'geste' && apresUnGeste ? { ...action, geste: retoucher(action.geste, apresUnGeste) } : action), [apresUnGeste]);
   const [choisi, choisirSeul] = useState<string | null>(null);
   // Le symbole choisi dans la légende ; choisir un élément précis le fait oublier.
   const [genreMontre, montrerGenre] = useState<CleDeLegende | null>(null);
@@ -493,11 +545,14 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     const touches = [...new Set(endroits.map((e) => e.processusId))];
     const fait = t.renommer.fait(t.cite(ancien), t.cite(nouveau), touches.map((id) => t.cite(etat.atelier.processus[id]?.nom.trim() || t.sansNom)).join(', '));
     // « Enregistrer » n'écrit que le processus ouvert : les autres ne doivent pas s'oublier.
-    donnerAvis(touches.length > 1 && (telecharger || branche || retenu) ? `${fait} ${t.renommer.aEnregistrer}` : fait);
+    donnerAvis(touches.length > 1 && !enContinu && (telecharger || branche || retenu) ? `${fait} ${t.renommer.aEnregistrer}` : fait);
   };
 
-  const nouveauProcessus = () => {
-    const p = creerProcessus(gen, processus?.service ?? '');
+  const [creationOuverte, ouvrirLaCreation] = useState(false);
+  const demanderUnProcessus = () => (aLaCreation ? ouvrirLaCreation(true) : void nouveauProcessus());
+  const nouveauProcessus = (cadre?: { readonly nom: string; readonly service: string }) => {
+    const p = { ...creerProcessus(gen, cadre?.service ?? processus?.service ?? ''), ...(cadre ? { nom: cadre.nom } : {}) };
+    if (cadre) mettreEnCommun(p.id);
     envoyer({
       type: 'geste',
       geste: surLAtelier((atelier) => {
@@ -515,18 +570,25 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const [aTrancher, trancher] = useState<FichierDeProcessus | null>(null);
   /** Le rapport d'un import BPMN : ce qui est entré, et ce qui a été approché ou laissé de côté. */
   const [rapport, montrerLeRapport] = useState<{ readonly titre: string; readonly lignes: readonly string[]; readonly ouvert: boolean } | null>(null);
-  const [monNom, nommer] = useState(signataire);
+  const [monNom, nommer] = useState(dossiers?.enContinu?.signataire ?? signataire);
   // Sans accès aux dossiers (Safari, Firefox, Brave), « Enregistrer » télécharge : on le dit une fois par visite.
   const [prevenuSansDossier, prevenirSansDossier] = useState(false);
+  /** Ce que cette personne a enregistré sans dire son nom, pendant la visite. */
+  const sansNom = useRef(new Set<Id>());
   const signerAvantDEcrire = (atelier: AtelierDuDomaine, id: Id, connu: Processus | null): AtelierDuDomaine => {
     const p = atelier.processus[id];
     if (!p || !maintenant) return atelier;
-    return { ...atelier, processus: { ...atelier.processus, [id]: signer(p, connu, monNom, maintenant()) } };
+    // Enregistré sans nom, puis enregistré de nouveau avec : le récit n'a pas changé, et pourtant c'est bien à signer.
+    const resigner = monNom.trim() !== '' && sansNom.current.has(id);
+    const inchange = connu !== null && memeContenu(connu, p);
+    if (monNom.trim()) sansNom.current.delete(id);
+    else if (!inchange) sansNom.current.add(id);
+    return { ...atelier, processus: { ...atelier.processus, [id]: signer(p, resigner ? null : connu, monNom, maintenant()) } };
   };
   /** Ce qui suit un enregistrement réussi : l'écran porte la signature écrite dans le fichier. */
   const noterLaSignature = ({ id, modification }: Processus) => {
     envoyer({ type: 'signer', id, modification });
-    donnerAvis(maintenant && modification?.par === '' ? t.suivi.sansSignataire : null);
+    if (!enContinu) donnerAvis(maintenant && modification?.par === '' && !monNom.trim() ? t.suivi.sansSignataire : null);
   };
   const enregistrer = () => {
     if (branche) return void enregistrerDansLeDossier(branche);
@@ -543,7 +605,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     noterLaSignature(fichier.processus);
     if (!dossiers && !prevenuSansDossier) {
       prevenirSansDossier(true);
-      const sansNom = maintenant && fichier.processus.modification?.par === '' ? t.suivi.sansSignataire : '';
+      const sansNom = maintenant && fichier.processus.modification?.par === '' && !monNom.trim() ? t.suivi.sansSignataire : '';
       donnerAvis([t.fichier.sansDossier, sansNom].filter(Boolean).join(' '));
     }
   };
@@ -622,7 +684,13 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
 
   // Le dossier partagé (ADR « stockage des récits ») : on y lit les processus des collègues, on y enregistre
   // les siens, et rien ne s'y écrase en silence.
-  const [branche, brancher] = useState<Branchement | null>(null);
+  const [branche, poserLaBranche] = useState<Branchement | null>(null);
+  // Plusieurs lectures et écritures se suivent sans attendre que l'écran se redessine : chacune part de la dernière.
+  const brancheActuelle = useRef<Branchement | null>(null);
+  const brancher = (suite: Branchement | null | ((b: Branchement | null) => Branchement | null)) => {
+    brancheActuelle.current = typeof suite === 'function' ? suite(brancheActuelle.current) : suite;
+    poserLaBranche(brancheActuelle.current);
+  };
   const [retenu, noterRetenu] = useState<DossierRetenu | null>(null);
   const [enLecture, lireEnCours] = useState<string | null>(null);
   // Ce qu'on sait du dossier survit à la visite : à la prochaine, une différence ne sera un conflit que si le fichier a bougé.
@@ -641,12 +709,13 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const actuel = useRef({ atelier: etat.atelier, ouvert: etat.ouvert, enregistres });
   actuel.current = { atelier: etat.atelier, ouvert: etat.ouvert, enregistres };
   /** Fait le travail ; dit l'erreur s'il y en a une, et répond si tout s'est bien passé. */
+  const raisonDe = (e: unknown): string => (e instanceof RefusDuDossier ? e.message : t.dossier.erreur(e instanceof Error ? `${e.name} : ${e.message}` : String(e)));
   const enDouceur = async (travail: () => Promise<void>): Promise<boolean> => {
     try {
       await travail();
       return true;
     } catch (e) {
-      donnerAvis(e instanceof RefusDuDossier ? e.message : t.dossier.erreur(e instanceof Error ? `${e.name} : ${e.message}` : String(e)));
+      donnerAvis(raisonDe(e));
       return false;
     } finally {
       lireEnCours(null);
@@ -658,71 +727,79 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     const fichier = texte === undefined ? null : relireTexte(texte);
     return fichier !== null && memeContenu(fichier.processus, present);
   };
-  const relireLeDossier = (acces: DossierPartage, connusAvant: Readonly<Record<string, string>> = {}) =>
-    enDouceur(async () => {
-      lireEnCours(acces.nom);
-      const fichiers = await acces.lister();
-      const { atelier: depart, ouvert, enregistres: dejaVus } = actuel.current;
-      let atelier = depart;
-      const connus: Record<string, string> = {};
-      const parId: Record<Id, string> = {};
-      const vus: Record<Id, string> = {};
-      const croises: Croisement[] = [];
-      let nouveaux = 0;
-      let misAJour = 0;
-      let illisibles = 0;
-      for (const { nom, texte } of fichiers) {
-        connus[nom] = texte;
-        const fichier = relireTexte(texte);
-        if (!fichier || parId[fichier.processus.id] !== undefined) {
-          illisibles++;
-          continue;
-        }
-        const id = fichier.processus.id;
-        parId[id] = nom;
-        const present = atelier.processus[id];
-        const comparaison = comparerAuFichier(atelier, fichier);
-        if (comparaison === 'identique') {
+  const relireLeDossier = (acces: DossierPartage, connusAvant: Readonly<Record<string, string>> = {}) => enDouceur(() => lireLeDossier(acces, connusAvant, true));
+  /** `raconter` : vrai si la personne l'a demandé ; sinon seul ce qui n'a pas pu s'ouvrir se dit. */
+  const lireLeDossier = async (acces: DossierPartage, connusAvant: Readonly<Record<string, string>>, raconter: boolean) => {
+    if (raconter) lireEnCours(acces.nom);
+    const fichiers = await acces.lister();
+    const { atelier: depart, ouvert, enregistres: dejaVus } = actuel.current;
+    let atelier = depart;
+    const connus: Record<string, string> = {};
+    const parId: Record<Id, string> = {};
+    const vus: Record<Id, string> = {};
+    const croises: Croisement[] = [];
+    let nouveaux = 0;
+    let misAJour = 0;
+    let illisibles = 0;
+    for (const { nom, texte } of fichiers) {
+      connus[nom] = texte;
+      const fichier = relireTexte(texte);
+      if (!fichier || parId[fichier.processus.id] !== undefined) {
+        illisibles++;
+        continue;
+      }
+      const id = fichier.processus.id;
+      parId[id] = nom;
+      const present = atelier.processus[id];
+      const comparaison = comparerAuFichier(atelier, fichier);
+      if (comparaison === 'identique') {
+        vus[id] = JSON.stringify(fichier.processus);
+      } else if (comparaison === 'nouveau') {
+        const r = ouvrirFichier(atelier, fichier, 'ajouter', gen);
+        if (!r.ok) illisibles++;
+        else {
+          atelier = r.valeur.atelier;
           vus[id] = JSON.stringify(fichier.processus);
-        } else if (comparaison === 'nouveau') {
-          const r = ouvrirFichier(atelier, fichier, 'ajouter', gen);
-          if (!r.ok) illisibles++;
-          else {
-            atelier = r.valeur.atelier;
-            vus[id] = JSON.stringify(fichier.processus);
-            nouveaux++;
-          }
-        } else if (connusAvant[nom] === texte) {
-          // Le fichier n'a pas bougé depuis notre dernière lecture : la différence, c'est notre saisie en cours.
-        } else if (present && (dejaVus[id] === JSON.stringify(present) || versionConnue(connusAvant[nom], present))) {
-          // Nous n'y avions pas touché : la version du collègue prend sa place.
-          const r = ouvrirFichier(atelier, fichier, 'remplacer', gen);
-          if (r.ok) {
-            atelier = r.valeur.atelier;
-            vus[id] = JSON.stringify(fichier.processus);
-            misAJour++;
-          }
-        } else {
-          // Tant qu'on n'a pas tranché, ce texte n'est pas « connu » : l'enregistrement resterait refusé.
-          const avant = connusAvant[nom];
-          if (avant === undefined) delete connus[nom];
-          else connus[nom] = avant;
-          croises.push({ id, fichier, nom, texte });
+          nouveaux++;
         }
+      } else if (connusAvant[nom] === texte) {
+        // Le fichier n'a pas bougé depuis notre dernière lecture : la différence, c'est notre saisie en cours.
+      } else if (present && (dejaVus[id] === JSON.stringify(present) || versionConnue(connusAvant[nom], present))) {
+        // Nous n'y avions pas touché : la version du collègue prend sa place.
+        const r = ouvrirFichier(atelier, fichier, 'remplacer', gen);
+        if (r.ok) {
+          atelier = r.valeur.atelier;
+          vus[id] = JSON.stringify(fichier.processus);
+          misAJour++;
+        }
+      } else {
+        // Tant qu'on n'a pas tranché, ce texte n'est pas « connu » : l'enregistrement resterait refusé.
+        const avant = connusAvant[nom];
+        if (avant === undefined) delete connus[nom];
+        else connus[nom] = avant;
+        croises.push({ id, fichier, nom, texte });
       }
-      brancher({ acces, connus, parId });
-      noterEnregistre((e) => ({ ...e, ...vus }));
-      signalerCroisements(croises);
-      if (atelier !== depart) {
-        const ouvrir = ouvert !== null && atelier.processus[ouvert] ? ouvert : (Object.keys(atelier.processus)[0] ?? null);
-        envoyer({ type: 'geste', geste: () => reussite({ atelier, ouvert: ouvrir }) });
-      }
-      donnerAvis(
-        [t.dossier.relu(acces.nom, fichiers.length - illisibles, nouveaux, misAJour), illisibles ? t.dossier.illisibles(illisibles) : '']
-          .filter(Boolean)
-          .join(' '),
-      );
-    });
+    }
+    brancher({ acces, connus, parId });
+    // Une fois dans le dossier, la demande est servie : si un collègue l'en retire, il ne doit pas y repartir de lui-même.
+    nePlusMettre((id) => parId[id] !== undefined);
+    for (const id of Object.keys(vus)) compterEchec(id, null);
+    noterEnregistre((e) => ({ ...e, ...vus }));
+    signalerCroisements(croises);
+    if (atelier !== depart) {
+      const ouvrir = ouvert !== null && atelier.processus[ouvert] ? ouvert : (Object.keys(atelier.processus)[0] ?? null);
+      envoyer(enContinu ? { type: 'recevoir', atelier, ouvert: ouvrir, remplaces: misAJour > 0 } : { type: 'geste', geste: () => reussite({ atelier, ouvert: ouvrir }) });
+    }
+    if (!raconter) {
+      if (illisibles) donnerAvis(t.dossier.illisibles(illisibles));
+      return;
+    }
+    donnerAvis(
+      [t.dossier.relu(acces.nom, fichiers.length - illisibles, nouveaux, misAJour), illisibles ? t.dossier.illisibles(illisibles) : '']
+        .filter(Boolean)
+        .join(' '),
+    );
+  };
 
   const choisirLeDossier = () =>
     enDouceur(async () => {
@@ -753,39 +830,133 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     void enregistrerDansLeDossier(branche);
   }, [aEnregistrer, branche]);
 
-  const enregistrerDansLeDossier = (b: Branchement) =>
-    enDouceur(async () => {
-      const { atelier } = actuel.current;
-      const id = processus?.id;
-      if (id === undefined) return;
-      const connu = relireTexte(b.connus[b.parId[id] ?? ''] ?? '')?.processus ?? null;
-      const fichier = versFichier(signerAvantDEcrire(atelier, id, connu), id);
-      if (!fichier) return;
-      const texte = texteDuFichier(fichier);
-      const pris = new Set(Object.keys(b.connus));
-      let nom = nomDansLeDossier(b.parId[id], nomDeFichier(fichier.processus.nom, 'processus.json'), pris);
-      // Un collègue a pu prendre ce nom pour un autre processus depuis notre lecture : on en cherche un autre.
-      for (;;) {
-        const surDisque = await b.acces.lire(nom);
-        const decision = deciderEcriture(b.connus[nom] ?? null, surDisque, texte);
-        if (decision === 'change-ailleurs') {
-          const leSien = surDisque === null ? null : relireTexte(surDisque);
-          if (leSien?.processus.id === id) {
-            signalerCroisements((c) => [{ id, fichier: leSien, nom, texte: surDisque! }, ...c.filter((x) => x.id !== id)]);
-            return;
-          }
-          pris.add(nom);
-          nom = nomDansLeDossier(undefined, nom, pris);
-          continue;
+  const enregistrerDansLeDossier = (b: Branchement) => enDouceur(async () => void (processus && (await ecrireDansLeDossier(b, processus.id))));
+  const ecrireDansLeDossier = async (b: Branchement, id: Id) => {
+    const { atelier } = actuel.current;
+    const connu = relireTexte(b.connus[b.parId[id] ?? ''] ?? '')?.processus ?? null;
+    const fichier = versFichier(signerAvantDEcrire(atelier, id, connu), id);
+    if (!fichier) return;
+    const texte = texteDuFichier(fichier);
+    const pris = new Set(Object.keys(b.connus));
+    let nom = nomDansLeDossier(b.parId[id], nomDeFichier(fichier.processus.nom, 'processus.json'), pris);
+    // Un collègue a pu prendre ce nom pour un autre processus depuis notre lecture : on en cherche un autre.
+    for (;;) {
+      const surDisque = await b.acces.lire(nom);
+      const decision = deciderEcriture(b.connus[nom] ?? null, surDisque, texte);
+      if (decision === 'change-ailleurs') {
+        const leSien = surDisque === null ? null : relireTexte(surDisque);
+        if (leSien?.processus.id === id) {
+          signalerCroisements((c) => [{ id, fichier: leSien, nom, texte: surDisque! }, ...c.filter((x) => x.id !== id)]);
+          return;
         }
-        if (decision === 'ecrire') await b.acces.ecrire(nom, texte);
-        brancher({ ...b, connus: { ...b.connus, [nom]: texte }, parId: { ...b.parId, [id]: nom } });
-        noterEnregistre((e) => ({ ...e, [id]: JSON.stringify(fichier.processus) }));
-        signalerCroisements((c) => c.filter((x) => x.id !== id));
-        noterLaSignature(fichier.processus);
-        return;
+        pris.add(nom);
+        nom = nomDansLeDossier(undefined, nom, pris);
+        continue;
+      }
+      if (decision === 'ecrire') await b.acces.ecrire(nom, texte);
+      brancher({ ...b, connus: { ...b.connus, [nom]: texte }, parId: { ...b.parId, [id]: nom } });
+      noterEnregistre((e) => ({ ...e, [id]: JSON.stringify(fichier.processus) }));
+      signalerCroisements((c) => c.filter((x) => x.id !== id));
+      noterLaSignature(fichier.processus);
+      return;
+    }
+  };
+
+  // ─── Un dossier tenu en continu : il s'ouvre seul, et ce qu'on y change s'y enregistre seul. ───
+  /** Les processus d'ici que la personne a voulus dans le dossier, et qui n'y sont pas encore. */
+  const [aMettre, noterAMettre] = useState<ReadonlySet<Id>>(new Set());
+  const mettreEnCommun = (id: Id) => {
+    if (enContinu) noterAMettre((s) => new Set([...s, id]));
+  };
+  const nePlusMettre = (lequel: (id: Id) => boolean) => noterAMettre((s) => ([...s].some(lequel) ? new Set([...s].filter((id) => !lequel(id))) : s));
+  /** Pourquoi un processus n'est pas encore enregistré ; `OUVERTURE` : le dossier lui-même ne s'ouvre pas. */
+  const [echecs, noterEchecs] = useState<Readonly<Record<Id, string>>>({});
+  const [essai, reessayer] = useState(0);
+  const compterEchec = (cle: Id, raison: string | null) =>
+    noterEchecs((e) => {
+      const { [cle]: _avant, ...reste } = e;
+      return raison === null ? (cle in e ? reste : e) : { ...reste, [cle]: raison };
+    });
+  const aEcrire = (): Id[] =>
+    !enContinu || !branche
+      ? []
+      : Object.values(etat.atelier.processus)
+          .filter((p) => !croisements.some((c) => c.id === p.id))
+          .filter((p) => (branche.parId[p.id] === undefined ? aMettre.has(p.id) : changeDepuis(enregistres[p.id], p)))
+          .map((p) => p.id);
+  const enAttente = aEcrire();
+  const listeEnAttente = useRef(enAttente);
+  listeEnAttente.current = enAttente;
+  // Une lecture et une écriture qui se croisent se prendraient l'une l'autre pour un collègue : chacune attend son tour.
+  const file = useRef<Promise<void>>(Promise.resolve());
+  const aSonTour = (travail: () => Promise<void>) => (file.current = file.current.then(travail, travail));
+  const ecrireCeQuiAttend = () =>
+    aSonTour(async () => {
+      for (const id of listeEnAttente.current) {
+        if (!brancheActuelle.current) return;
+        try {
+          await ecrireDansLeDossier(brancheActuelle.current, id);
+          compterEchec(id, null);
+          nePlusMettre((x) => x === id);
+        } catch (e) {
+          compterEchec(id, raisonDe(e));
+          reessayer((n) => n + 1);
+        }
       }
     });
+  const relireEnSilence = () =>
+    aSonTour(async () => {
+      try {
+        const deja = brancheActuelle.current;
+        const acces = deja?.acces ?? (await retenu?.rouvrir());
+        if (!acces) return;
+        await lireLeDossier(acces, deja?.connus ?? retenu?.connus ?? {}, false);
+        compterEchec(OUVERTURE, null);
+      } catch (e) {
+        // Une relecture manquée ne gêne personne ; sans première lecture, rien ne peut s'enregistrer.
+        if (brancheActuelle.current) return;
+        compterEchec(OUVERTURE, raisonDe(e));
+        reessayer((n) => n + 1);
+      }
+    });
+  useEffect(() => {
+    if (!enContinu || !retenu || branche) return;
+    if (!essai) return void relireEnSilence();
+    const minuterie = setTimeout(() => void relireEnSilence(), APRES_UN_ECHEC);
+    return () => clearTimeout(minuterie);
+  }, [retenu, branche, essai]);
+  useEffect(() => {
+    if (!enAttente.length) return;
+    const minuterie = setTimeout(() => void ecrireCeQuiAttend(), enAttente.some((id) => !(id in echecs)) ? APRES_LA_FRAPPE : APRES_UN_ECHEC);
+    return () => clearTimeout(minuterie);
+  }, [etat.atelier, enAttente.join('\n'), essai]);
+  // Quitter la page des yeux enregistre sans attendre ; y revenir montre ce que les collègues ont fait entre-temps.
+  const auRegard = useRef<() => void>(() => undefined);
+  auRegard.current = () => void (document.visibilityState === 'hidden' ? ecrireCeQuiAttend() : relireEnSilence());
+  useEffect(() => {
+    if (!enContinu) return;
+    const regard = () => auRegard.current();
+    document.addEventListener('visibilitychange', regard);
+    window.addEventListener('focus', regard);
+    return () => {
+      document.removeEventListener('visibilitychange', regard);
+      window.removeEventListener('focus', regard);
+    };
+  }, [enContinu]);
+  const suiviContinu =
+    !enContinu || !processus || !branche
+      ? null
+      : branche.parId[processus.id] === undefined && !aMettre.has(processus.id)
+        ? 'ici'
+        : croisements.some((c) => c.id === processus.id)
+          ? 'attend'
+          : !enAttente.includes(processus.id)
+            ? 'enregistre'
+            : processus.id in echecs
+              ? 'attend'
+              : 'en-cours';
+  // Un échec ne vaut que tant que son processus attend encore : annuler le changement, ou le retirer, l'efface.
+  const echec = Object.entries(echecs).find(([cle]) => (cle === OUVERTURE ? !branche : enAttente.includes(cle)))?.[1];
 
   const croisement = croisements[0];
   const trancheLeCroisement = (c: Croisement) => {
@@ -796,7 +967,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     const r = ouvrirFichier(etat.atelier, c.fichier, 'remplacer', gen);
     if (!r.ok) return;
     trancheLeCroisement(c);
-    envoyer({ type: 'geste', geste: () => reussite({ atelier: r.valeur.atelier, ouvert: c.id }) });
+    envoyer(enContinu ? { type: 'recevoir', atelier: r.valeur.atelier, ouvert: c.id, remplaces: true } : { type: 'geste', geste: () => reussite({ atelier: r.valeur.atelier, ouvert: c.id }) });
     noterEnregistre((e) => ({ ...e, [c.id]: JSON.stringify(c.fichier.processus) }));
     choisir(null);
   };
@@ -804,10 +975,11 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     const r = separerLesVersions(etat.atelier, c.id, c.fichier, t.dossier.maVersion, gen);
     if (!r.ok) return;
     trancheLeCroisement(c);
-    envoyer({ type: 'geste', geste: () => reussite({ atelier: r.valeur.atelier, ouvert: r.valeur.copieId }) });
+    envoyer(enContinu ? { type: 'recevoir', atelier: r.valeur.atelier, ouvert: r.valeur.copieId, remplaces: true } : { type: 'geste', geste: () => reussite({ atelier: r.valeur.atelier, ouvert: r.valeur.copieId }) });
+    mettreEnCommun(r.valeur.copieId);
     noterEnregistre((e) => ({ ...e, [c.id]: JSON.stringify(c.fichier.processus) }));
     choisir(null);
-    donnerAvis(t.dossier.copieGardee(t.cite(r.valeur.atelier.processus[r.valeur.copieId]!.nom.trim() || t.sansNom)));
+    donnerAvis((enContinu ? t.dossier.continu : t.dossier).copieGardee(t.cite(r.valeur.atelier.processus[r.valeur.copieId]!.nom.trim() || t.sansNom)));
   };
 
   // Supprimer passe par une confirmation où l'on tape le mot demandé.
@@ -818,7 +990,8 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const [enPleinEcran, passerEnPleinEcran] = useState(false);
   useEffect(() => pleinEcran?.suivre(passerEnPleinEcran), [pleinEcran]);
 
-  const retirerDeLAtelier = (id: Id) =>
+  const retirerDeLAtelier = (id: Id) => {
+    nePlusMettre((x) => x === id);
     envoyer({
       type: 'geste',
       geste: ({ atelier, ouvert }) => {
@@ -826,6 +999,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
         return r.ok ? reussite({ atelier: r.valeur, ouvert: ouvert === id ? (Object.keys(r.valeur.processus)[0] ?? null) : ouvert }) : r;
       },
     });
+  };
   const supprimerLeProcessus = () => {
     demanderSuppression(false);
     if (!processus) return;
@@ -855,6 +1029,11 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const ouvrir = (id: Id) => {
     envoyer({ type: 'geste', geste: ({ atelier }) => reussite({ atelier, ouvert: id }) });
     choisir(null);
+  };
+  /** Le même geste, demandé dans la liste ou par un lien du voisinage : la page passe de l'un à l'autre sous les yeux. */
+  const passerA = (id: Id) => {
+    const ordre = Object.entries(parService).sort(([a], [b]) => a.localeCompare(b, 'fr')).flatMap(([, les]) => les.map((p) => p.id));
+    changerDeProcessusEnBeaute(etat.ouvert !== null && ordre.indexOf(id) < ordre.indexOf(etat.ouvert) ? -1 : 1, () => ouvrir(id));
   };
   // Une étape du guide commence : dérouler se lance depuis la légende, que cache un symbole choisi ; le récit doit se voir.
   const preparerLEtape = (etape: EtapeDuGuide) => {
@@ -959,6 +1138,18 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     donnerAvis(t.coach.ecarteAvis);
   };
 
+  const relireLeDossierBranche = () => void aSonTour(async () => void (branche && (await relireLeDossier(branche.acces, brancheActuelle.current?.connus))));
+
+  const dans: DansLAtelier = {
+    atelier: etat.atelier,
+    ouvert: processus ? processus.id : null,
+    langue: apparence.langue,
+    ouvrir,
+    renommer: renommerPartout,
+    retirer: retirerDeLAtelier,
+    relireLeDossier: () => void (enContinu ? relireLeDossierBranche() : branche ? relireLeDossier(branche.acces, branche.connus) : rouvrirLeDossier()),
+  };
+
   const recit = (
     <section id="le-recit" tabIndex={-1} aria-label={t.zones.recit} className="relative min-h-0 min-w-0 outline-none overflow-y-auto overflow-x-hidden px-5 pb-[45vh]" onClick={() => choisir(null)}>
       {processus && (
@@ -967,20 +1158,23 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             processus={processus}
             conseils={conseils.filter((c) => c.cible.sorte === 'cadre' && !BORNES.has(c.cible.champ))}
             surEcarter={ecarterLeConseil}
+            servicesConnus={servicesDesAutres(etat.atelier, processus.id)}
+            servicesEnPlus={servicesEnPlus && (() => servicesEnPlus(apparence.langue))}
             surChange={(cadre) => surProcessus((p) => definirCadre(p, cadre), `cadre:${Object.keys(cadre).join()}`)}
           >
             <Suivi
               processus={processus}
               surAvancement={(a) => surProcessus((p) => definirAvancement(p, a))}
-              nom={monNom}
+              nom={enContinu ? null : monNom}
               surNom={(n) => {
                 nommer(n);
                 garderSignataire?.(n);
               }}
             />
-            <Voisinage voisinage={voisinage(etat.atelier, processus.id)} surOuvrir={ouvrir} />
+            <Voisinage voisinage={voisinage(etat.atelier, processus.id)} surOuvrir={passerA} />
             <Rejeux processus={processus} surRetirer={(id) => surProcessus((p) => retirerRejeu(p, id))} />
           </Cadre>
+          {avantLesEtapes?.(dans)}
           <Recit
             atelier={etat.atelier}
             processus={processus}
@@ -1004,6 +1198,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             surMontrerActeur={montrerActeur}
             surRenommer={ouvrirLeRenommage}
             surPlanche={ouvrirLaPlanche}
+            {...(sousLEtape ? { sousLEtape: (etape: Id) => sousLEtape(dans, etape) } : {})}
           />
           {conseils.some((c) => c.cible.sorte === 'processus') && (
             <div className="mt-6 rounded-2xl border border-trait bg-feuille px-4 py-3" aria-label={t.coach.zone}>
@@ -1052,35 +1247,73 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
           <ChoixDuProcessus
             etiquette={t.barre.processus}
             ouvert={etat.ouvert}
+            aucun={t.vide.aucun}
             actions={[
               { libelle: t.renommer.ouvrir, aide: t.renommer.ouvrirAide, signe: 'pencil', surClic: () => ouvrirLeRenommage('') },
               { libelle: t.exemples.ajouter, aide: t.exemples.aide, signe: 'plus', surClic: ajouterLesExemples },
             ]}
-            surChoix={ouvrir}
+            surChoix={passerA}
             groupes={Object.entries(parService)
               .sort(([a], [b]) => a.localeCompare(b, 'fr'))
               .map(([service, processus]) => ({ service, processus }))}
           />
         </span>
-        {aCoteDuChoix?.({ atelier: etat.atelier, langue: apparence.langue, ouvrir, renommer: renommerPartout, retirer: retirerDeLAtelier, relireLeDossier: () => void (branche ? relireLeDossier(branche.acces, branche.connus) : rouvrirLeDossier()) })}
-        <Bouton onClick={nouveauProcessus} title={t.barre.nouveau} aria-label={t.barre.nouveau}>
+        {aCoteDuChoix?.(dans)}
+        <Bouton onClick={demanderUnProcessus} title={t.barre.nouveau} aria-label={t.barre.nouveau}>
           <Icone nom="plus" />
           <span className={MOT}>{t.barre.nouveau}</span>
         </Bouton>
-        <Fichier surOuvrir={(choisi) => void ouvrirLeFichier(choisi)} surDossier={dossiers ? () => void choisirLeDossier() : null} dejaUnDossier={!!(branche || retenu)} />
+        {processus && (
+          <MenuDEnTete repere="processus" titre={t.barre.ceProcessus} dataGuide="exporter">
+            {entreesDuProcessus && <Rubrique>{entreesDuProcessus(dans)}</Rubrique>}
+            {telecharger && (
+              <Exporter
+                atelier={etat.atelier}
+                processusId={processus.id}
+                nom={processus.nom}
+                langue={apparence.langue}
+                dessiner={() =>
+                  graphe && disposition
+                    ? schemaEnSvg({ graphe, disposition, nomsAppeles, teintes: teintesDuProcessus(processus), titre: processus.nom.trim() || t.sansNom, langue: apparence.langue })
+                    : null
+                }
+                telecharger={telecharger}
+                enPlus={sortiesEnPlus}
+              />
+            )}
+            <Rubrique>
+              <Entree icone="trash-2" titre={t.barre.supprimer} danger surClic={() => demanderSuppression(true)} />
+            </Rubrique>
+          </MenuDEnTete>
+        )}
+        {apresCeProcessus?.(dans)}
         {/* Le dossier partagé, une fois branché : relire ce que les collègues y ont mis reste à un clic. */}
-        {branche ? (
-          <Bouton onClick={() => void relireLeDossier(branche.acces, branche.connus)} title={t.dossier.relireAide(branche.acces.nom)} aria-label={branche.acces.nom}>
+        {branche && !enContinu ? (
+          <Bouton onClick={relireLeDossierBranche} title={t.dossier.relireAide(branche.acces.nom)} aria-label={branche.acces.nom}>
             <Icone nom="folder-sync" />
             <span className={NOM_DU_DOSSIER}>{branche.acces.nom}</span>
           </Bouton>
-        ) : retenu ? (
+        ) : retenu && !enContinu ? (
           <Bouton onClick={() => void rouvrirLeDossier()} title={`${t.dossier.rouvrir(retenu.nom)}. ${t.dossier.rouvrirAide}`} aria-label={t.dossier.rouvrir(retenu.nom)}>
             <Icone nom="folder-sync" className="text-accent" />
             <span className={NOM_DU_DOSSIER}>{t.dossier.rouvrir(retenu.nom)}</span>
           </Bouton>
         ) : null}
-        {(telecharger || branche || retenu) && (
+        {suiviContinu && branche && (
+          <span className="flex items-center gap-1.5" data-guide="garder">
+            {suiviContinu === 'ici' ? (
+              <Bouton onClick={() => mettreEnCommun(processus!.id)} title={t.dossier.continu.mettreAide(branche.acces.nom)}>
+                <Icone nom="save" />
+                {t.dossier.continu.mettre}
+              </Bouton>
+            ) : (
+              <span title={suiviContinu === 'attend' ? t.dossier.continu.attendAide : t.dossier.continu.enregistreAide(branche.acces.nom)} className={`min-w-[7.5rem] whitespace-nowrap px-2.5 text-[12px] ${suiviContinu === 'attend' ? 'text-chaud' : 'text-encre-douce'}`}>
+                {suiviContinu === 'attend' ? t.dossier.continu.attend : suiviContinu === 'en-cours' ? t.dossier.continu.enCours : t.fichier.enregistre}
+              </span>
+            )}
+          </span>
+        )}
+        {!enContinu && (telecharger || branche || retenu) && (
           <span className="flex items-center gap-1.5" data-guide="garder">
             <Bouton
               onClick={enregistrer}
@@ -1106,25 +1339,6 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             )}
           </span>
         )}
-        <Bouton onClick={() => demanderSuppression(true)} disabled={!processus} title={t.barre.supprimer} aria-label={t.barre.supprimer}>
-          <Icone nom="trash-2" />
-          <span className="hidden min-[1760px]:inline">{t.barre.supprimer}</span>
-        </Bouton>
-        {telecharger && processus && (
-          <Exporter
-            atelier={etat.atelier}
-            processusId={processus.id}
-            nom={processus.nom}
-            langue={apparence.langue}
-            dessiner={() =>
-              graphe && disposition
-                ? schemaEnSvg({ graphe, disposition, nomsAppeles, teintes: teintesDuProcessus(processus), titre: processus.nom.trim() || t.sansNom, langue: apparence.langue })
-                : null
-            }
-            telecharger={telecharger}
-            enPlus={sortiesEnPlus}
-          />
-        )}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
           <Bouton onClick={() => envoyer({ type: 'annuler' })} disabled={!etat.passe.length} title={t.barre.annulerAide} aria-label={t.barre.annuler}>
             <Icone nom="undo-2" />
@@ -1135,104 +1349,103 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             <span className="hidden min-[1760px]:inline">{t.barre.retablir}</span>
           </Bouton>
           <span className="mx-1 h-5 w-px bg-trait" aria-hidden="true" />
-          <Bouton
-            onClick={() => basculer({ recitADroite: !apparence.recitADroite })}
-            title={apparence.recitADroite ? t.barre.recitAGauche : t.barre.recitADroite}
-            aria-label={apparence.recitADroite ? t.barre.recitAGauche : t.barre.recitADroite}
-          >
-            <Icone nom="arrow-left-right" />
-          </Bouton>
-          <Bouton
-            onClick={(e) => {
-              const theme = apparence.theme === 'nuit' ? 'jour' : 'nuit';
-              basculerEnBeaute('encre', e.currentTarget, () => {
-                basculer({ theme });
-                document.documentElement.dataset.theme = theme;
-              });
-            }}
-            title={apparence.theme === 'nuit' ? t.barre.versJour : t.barre.versNuit}
-            aria-label={apparence.theme === 'nuit' ? t.barre.versJour : t.barre.versNuit}
-          >
-            {/* Le soleil et la lune pivotent l'un dans l'autre : la clé fait renaître l'icône, qui entre en tournant. */}
-            <span key={apparence.theme} className="entre-en-tournant flex">
-              <Icone nom={apparence.theme === 'nuit' ? 'sun' : 'moon'} />
-            </span>
-          </Bouton>
-          {/* Écrit dans l'autre langue, il en porte la marque ; son nom reprend ce qu'il affiche (« EN »), pour qui le dicte. */}
-          <Bouton
-            onClick={(e) => {
-              const langue = apparence.langue === 'fr' ? 'en' : 'fr';
-              const traduit = traduireLExemple(etat.atelier, apparence.langue, langue);
-              basculerEnBeaute('langue', e.currentTarget, () => {
-                basculer({ langue });
-                if (traduit) envoyer({ type: 'traduire-l-exemple', atelier: traduit });
-                document.documentElement.lang = langue;
-              });
-            }}
-            title={t.barre.autreLangue}
-            aria-label={`${t.barre.autreLangueCourt} — ${t.barre.autreLangue}`}
-            lang={apparence.langue === 'fr' ? 'en' : 'fr'}
-          >
-            <Icone nom="languages" />
-            {/* « EN » devient « FR » comme une carte qu'on retourne. */}
-            <span key={apparence.langue} className="se-retourne inline-block">
-              {t.barre.autreLangueCourt}
-            </span>
-          </Bouton>
-          {guide && (
-            <Guide
-              memoire={guide}
-              processus={processus}
-              releve={releve}
-              nomDe={(id) => etat.atelier.processus[id]?.nom ?? null}
-              surCommencer={() => {
-                replierRecit(false);
-                changerDeroule(null);
-                return nouveauProcessus();
-              }}
-              surRevenir={ouvrir}
-              surEtape={preparerLEtape}
-            />
-          )}
           {moyensDeLAvis && <DonnerUnAvis moyens={moyensDeLAvis} />}
+          <MenuDEnTete repere="menu" titre={t.barre.menu} aDroite>
+            {entreesDuMenu && <Rubrique>{entreesDuMenu(dans)}</Rubrique>}
+            <Rubrique>
+              <Fichier surOuvrir={(choisi) => void ouvrirLeFichier(choisi)} surDossier={enContinu ? undefined : dossiers ? () => void choisirLeDossier() : null} dejaUnDossier={!!(branche || retenu)} />
+              {/* Tenu en continu, le dossier se relit de lui-même : le relire à la main est rare. */}
+              {branche && enContinu && <Entree icone="folder-sync" titre={branche.acces.nom} aide={t.dossier.relireAide(branche.acces.nom)} surClic={relireLeDossierBranche} />}
+            </Rubrique>
+            <Rubrique titre={t.barre.affichage}>
+              <Entree
+                icone={apparence.theme === 'nuit' ? 'sun' : 'moon'}
+                titre={apparence.theme === 'nuit' ? t.barre.versJour : t.barre.versNuit}
+                surClic={(depuis) => {
+                  const theme = apparence.theme === 'nuit' ? 'jour' : 'nuit';
+                  basculerEnBeaute('encre', depuis, () => {
+                    basculer({ theme });
+                    document.documentElement.dataset.theme = theme;
+                  });
+                }}
+              />
+              {/* Écrit dans l'autre langue, il en porte la marque. */}
+              <Entree
+                icone="languages"
+                titre={t.barre.autreLangue}
+                attributs={{ lang: apparence.langue === 'fr' ? 'en' : 'fr' }}
+                surClic={(depuis) => {
+                  const langue = apparence.langue === 'fr' ? 'en' : 'fr';
+                  const traduit = traduireLExemple(etat.atelier, apparence.langue, langue);
+                  basculerEnBeaute('langue', depuis, () => {
+                    basculer({ langue });
+                    if (traduit) envoyer({ type: 'traduire-l-exemple', atelier: traduit });
+                    document.documentElement.lang = langue;
+                  });
+                }}
+              />
+              <Entree icone="arrow-left-right" titre={apparence.recitADroite ? t.barre.recitAGauche : t.barre.recitADroite} surClic={() => basculer({ recitADroite: !apparence.recitADroite })} />
+            </Rubrique>
+            {guide && (
+              <Rubrique>
+                <Guide
+                  memoire={guide}
+                  processus={processus}
+                  releve={releve}
+                  enContinu={enContinu}
+                  nomDe={(id) => etat.atelier.processus[id]?.nom ?? null}
+                  surCommencer={() => {
+                    replierRecit(false);
+                    changerDeroule(null);
+                    return nouveauProcessus();
+                  }}
+                  surRevenir={ouvrir}
+                  surEtape={preparerLEtape}
+                />
+              </Rubrique>
+            )}
+          </MenuDEnTete>
         </span>
       </header>
 
       {aTrancher && (
-        <div role="alert" className="apparait flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="alert" className="apparait flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[14px] text-encre">
           <span className="flex-1">{t.fichier.different(t.cite(aTrancher.processus.nom.trim() || t.sansNom))}</span>
-          <button type="button" onClick={() => entrer(aTrancher, 'remplacer')} className="rounded-lg bg-feuille px-2.5 py-1 font-medium text-encre hover:bg-creux">
+          <button type="button" onClick={() => entrer(aTrancher, 'remplacer')} className={BORDE_PETIT}>
             {t.fichier.remplacer}
           </button>
-          <button type="button" onClick={() => entrer(aTrancher, 'copie')} className="rounded-lg bg-feuille px-2.5 py-1 font-medium text-encre hover:bg-creux">
+          <button type="button" onClick={() => entrer(aTrancher, 'copie')} className={BORDE_PETIT}>
             {t.fichier.copie}
           </button>
-          <button type="button" onClick={() => trancher(null)} className="font-medium text-chaud hover:underline">
+          <button type="button" onClick={() => trancher(null)} className={DISCRET_PETIT}>
             {t.fichier.annuler}
           </button>
         </div>
       )}
       {enLecture && (
-        <div role="status" className="apparait flex items-center gap-2 border-b border-trait bg-accent-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="status" className="apparait flex items-center gap-2 border-b border-trait bg-accent-doux px-5 py-2.5 text-[14px] text-encre">
           <Icone nom="folder-sync" taille={15} />
           {t.dossier.lecture(enLecture)}
         </div>
       )}
       {croisement && (
-        <div role="alert" className="apparait flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="alert" className="apparait flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[14px] text-encre">
           <span className="flex-1">
             {t.dossier.croise(t.cite(croisement.fichier.processus.nom.trim() || t.sansNom))}
             {croisements.length > 1 && <span className="text-encre-douce"> {t.dossier.autresCroisements(croisements.length - 1)}</span>}
           </span>
-          <button type="button" onClick={() => prendreLaVersionDuDossier(croisement)} className="rounded-lg bg-feuille px-2.5 py-1 font-medium text-encre hover:bg-creux">
+          <button type="button" onClick={() => prendreLaVersionDuDossier(croisement)} className={BORDE_PETIT}>
             {t.dossier.prendre}
           </button>
-          <button type="button" onClick={() => garderLesDeux(croisement)} className="rounded-lg bg-feuille px-2.5 py-1 font-medium text-encre hover:bg-creux">
+          <button type="button" onClick={() => garderLesDeux(croisement)} className={BORDE_PETIT}>
             {t.dossier.lesDeux}
           </button>
-          <button type="button" onClick={() => signalerCroisements((x) => x.slice(1))} className="font-medium text-chaud hover:underline">
-            {t.dossier.plusTard}
-          </button>
+          {/* En continu, remettre à plus tard laisserait la personne écrire une version qui ne s'enregistre plus. */}
+          {!enContinu && (
+            <button type="button" onClick={() => signalerCroisements((x) => x.slice(1))} className={DISCRET_PETIT}>
+              {t.dossier.plusTard}
+            </button>
+          )}
         </div>
       )}
       {aSupprimer && processus && (
@@ -1249,20 +1462,27 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
         <Renommer atelier={etat.atelier} nomDeDepart={aRenommer} surValider={renommerPartout} surFermer={fermerLeRenommage} />
       )}
       {avis && (
-        <div role="status" className="apparait flex items-start gap-3 border-b border-trait bg-accent-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="status" className="apparait flex items-start gap-3 border-b border-trait bg-accent-doux px-5 py-2.5 text-[14px] text-encre">
           <span className="flex-1">{avis}</span>
-          <button type="button" onClick={() => donnerAvis(null)} className="font-medium text-accent hover:underline">
+          <button type="button" onClick={() => donnerAvis(null)} className={DISCRET_PETIT}>
             {t.fichier.compris}
           </button>
         </div>
       )}
+      {creationOuverte &&
+        aLaCreation?.({ langue: apparence.langue, atelier: etat.atelier, service: processus?.service ?? '', creer: nouveauProcessus, fermer: () => ouvrirLaCreation(false) })}
+      {echec && (
+        <div role="alert" className="apparait border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[14px] text-encre">
+          {t.dossier.continu.echec(echec)}
+        </div>
+      )}
       {nonGarde && (
-        <div role="alert" className="apparait flex items-start gap-3 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="alert" className="apparait flex items-start gap-3 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[14px] text-encre">
           <span className="flex-1">{t.memoire.nonGarde}</span>
         </div>
       )}
       {rapport && (
-        <div role="status" className="apparait flex items-start gap-3 border-b border-trait bg-accent-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="status" className="apparait flex items-start gap-3 border-b border-trait bg-accent-doux px-5 py-2.5 text-[14px] text-encre">
           <div className="flex-1">
             <p>{rapport.titre}</p>
             {rapport.lignes.length > 0 && (
@@ -1276,15 +1496,15 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               </details>
             )}
           </div>
-          <button type="button" onClick={() => montrerLeRapport(null)} className="font-medium text-accent hover:underline">
+          <button type="button" onClick={() => montrerLeRapport(null)} className={DISCRET_PETIT}>
             {t.fichier.compris}
           </button>
         </div>
       )}
       {etat.refus && (
-        <div role="alert" className="apparait flex items-start gap-3 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[13.5px] text-encre">
+        <div role="alert" className="apparait flex items-start gap-3 border-b border-chaud/30 bg-chaud-doux px-5 py-2.5 text-[14px] text-encre">
           <span className="flex-1">{direRefus(t, etat.refus, etat.atelier)}</span>
-          <button type="button" onClick={() => envoyer({ type: 'oublier-le-refus' })} className="font-medium text-chaud hover:underline">
+          <button type="button" onClick={() => envoyer({ type: 'oublier-le-refus' })} className={DISCRET_PETIT}>
             {t.refus.compris}
           </button>
         </div>
@@ -1305,7 +1525,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             className={`relative flex outline-none min-h-0 min-w-0 flex-col bg-papier ${recitReplie ? '' : apparence.recitADroite ? 'border-r' : 'border-l'} border-trait`}
           >
             <h2 className="sr-only">{t.zones.schema}</h2>
-            <div className={`absolute top-3 z-30 flex gap-0.5 rounded-xl border border-trait bg-feuille p-1 shadow-feuille ${apparence.recitADroite ? 'right-3' : 'left-3'}`}>
+            <div className={`outils-du-schema absolute top-3 z-30 flex gap-0.5 rounded-xl border border-trait bg-feuille p-1 shadow-feuille ${apparence.recitADroite ? 'right-3' : 'left-3'}`}>
               {!enPleinEcran && (
                 <button
                   type="button"
@@ -1341,7 +1561,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
             {constats.length > 0 && (
               <ul className="grid gap-1.5 border-b border-chaud/30 bg-chaud-doux px-5 py-3" aria-label={t.zones.constats}>
                 {constats.map((c) => (
-                  <li key={`${c.cible}${c.titre}`} className="text-[13.5px] text-encre">
+                  <li key={`${c.cible}${c.titre}`} className="text-[14px] text-encre">
                     <button type="button" className="text-left" onClick={() => choisir(c.cible)}>
                       <span className="font-semibold">{c.titre}</span> <span className="text-encre-douce">{c.quoiFaire}</span>
                     </button>
@@ -1349,7 +1569,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
                 ))}
               </ul>
             )}
-            <div className="relative min-h-0 flex-1 overflow-auto p-4 pt-14">
+            <div className="feuille-du-schema relative min-h-0 flex-1 overflow-auto p-4 pt-14">
               <Schema
                 graphe={graphe}
                 disposition={disposition}
@@ -1358,6 +1578,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
                 nomsAppeles={nomsAppeles}
                 teintes={teintesDuProcessus(processus)}
                 acteurMontre={acteurMontre}
+                {...(auCoinDuSymbole ? { auCoin: (etape: Id) => auCoinDuSymbole(dans, etape) } : {})}
                 designes={
                   new Set(
                     enCours
@@ -1411,12 +1632,17 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
         </main>
       ) : (
         <main className="grid flex-1 place-items-center">
+          {/* Le dossier se lit encore : dire « vide » serait faux, et proposer d'écrire, trop tôt. */}
+          {enContinu && !branche && !echec ? (
+            <p role="status" className="text-[14px] text-encre-douce">{retenu ? t.dossier.lecture(retenu.nom) : ''}</p>
+          ) : (
           <div className="text-center">
-            <p className="text-xl font-semibold">{t.vide.titre}</p>
-            <button type="button" onClick={nouveauProcessus} className="mt-3 rounded-full bg-accent px-4 py-2 text-[14px] font-medium text-feuille">
+            <p className="text-[20px] font-semibold">{t.vide.titre}</p>
+            <button type="button" onClick={demanderUnProcessus} className={`mt-3 ${PLEIN}`}>
               {t.vide.action}
             </button>
           </div>
+          )}
         </main>
       )}
     </div>

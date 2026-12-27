@@ -1,11 +1,10 @@
 import { useRef, useState } from 'react';
 import type { Conseil as ConseilDuCoach, ConseilADire } from '@atelier/projections';
 import { useTextes } from '../textes/langue';
+import { DISCRET, GESTE, PLEIN } from './boutons';
 
 /** Écarte un conseil, avec la raison que la personne en donne. */
 export type SurEcarter = (conseil: ConseilDuCoach, motif: string) => void;
-
-const PETIT = 'rounded-md px-1.5 py-0.5 text-[12px] text-encre-douce transition-colors hover:bg-creux hover:text-encre focus-visible:outline-2 focus-visible:outline-accent';
 
 /** La raison, obligatoire : sans elle, les collègues ne sauraient pas pourquoi la règle ne vaut pas ici. */
 const Motif = ({ conseil, surEcarter, surRenoncer }: { conseil: ConseilADire; surEcarter: SurEcarter; surRenoncer: () => void }) => {
@@ -34,10 +33,10 @@ const Motif = ({ conseil, surEcarter, surRenoncer }: { conseil: ConseilADire; su
         <input autoFocus required value={motif} onChange={(e) => ecrire(e.target.value)} placeholder={t.coach.motifExemple} className="blanc mt-0.5 block w-full text-encre" />
       </label>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={!motif.trim()} className="rounded-lg bg-accent px-2.5 py-1 font-medium text-feuille disabled:opacity-40">
+        <button type="submit" disabled={!motif.trim()} className={PLEIN}>
           {t.coach.ecarterCeConseil}
         </button>
-        <button type="button" onClick={surRenoncer} className={PETIT}>
+        <button type="button" onClick={surRenoncer} className={DISCRET}>
           {t.coach.garderLeConseil}
         </button>
       </div>
@@ -55,7 +54,7 @@ export const Conseil = ({ conseil, deplie, surEcarter }: { conseil: ConseilADire
   const [enTrain, demander] = useState(false);
   const bouton = useRef<HTMLButtonElement>(null);
   return (
-    <div data-conseil={conseil.regle} className="apparait mt-1.5 flex items-start gap-2 text-[12.5px] leading-relaxed">
+    <div data-conseil={conseil.regle} className="apparait mt-1.5 flex items-start gap-2 text-[13px] leading-relaxed">
       <span aria-hidden="true" className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent/70" />
       <div className="min-w-0 flex-1">
         <p className="font-medium text-accent">
@@ -87,7 +86,7 @@ export const Conseil = ({ conseil, deplie, surEcarter }: { conseil: ConseilADire
                   e.stopPropagation();
                   demander(true);
                 }}
-                className={`-ml-1.5 ${PETIT}`}
+                className={`-ml-2 ${GESTE}`}
               >
                 {t.coach.ecarter}
               </button>

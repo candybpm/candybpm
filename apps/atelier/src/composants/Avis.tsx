@@ -2,11 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ADRESSE_DES_AVIS, LONGUEUR_DU_LIEN_MAX, lienDuCourriel, type MoyensDeLAvis } from '../adaptateurs/avis';
 import { HORS_CAPTURE } from '../adaptateurs/capture';
 import { useTextes } from '../textes/langue';
+import { BORDE_PETIT, CASE, CHAMP, DISCRET, PLEIN } from './boutons';
 import { Capture } from './Capture';
 import { Icone } from './Icone';
 
-const DISCRET = 'rounded-full px-3.5 py-1.5 text-[13.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre';
-const PRINCIPAL = 'bouton-sucre rounded-full px-4 py-2 text-[13.5px] font-semibold text-white disabled:opacity-35';
 const FICHIER = 'candybpm-capture.png';
 
 /** Le mail préparé : son texte, l'image si on en a joint une, et si elle est bien dans le presse-papiers. */
@@ -116,13 +115,13 @@ export const Avis = ({
         onSubmit={(e) => e.preventDefault()}
         // Annuler une frappe, ici, n'annule pas un geste du récit derrière la fenêtre.
         onKeyDown={(e) => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && e.stopPropagation()}
-        className={`apparait flex max-h-[94vh] w-full flex-col overflow-hidden rounded-3xl border border-trait bg-feuille shadow-feuille ${photo && !prepare ? 'max-w-4xl' : 'max-w-lg'}`}
+        className={`apparait flex max-h-[94vh] w-full flex-col overflow-hidden rounded-[20px] border border-trait bg-feuille shadow-feuille ${photo && !prepare ? 'max-w-4xl' : 'max-w-lg'}`}
       >
         {/* Le ruban sucré de candyBPM, comme sur la carte « À propos ». */}
         <span aria-hidden="true" className="ruban-sucre block h-1 w-full shrink-0" />
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5 pt-5">
           <h2 id={idTitre} ref={titre} tabIndex={-1} className="flex items-center gap-3 text-[20px] font-semibold tracking-tight text-encre outline-none">
-            <span className="bouton-sucre grid h-10 w-10 shrink-0 place-items-center rounded-full text-white">
+            <span className="pastille-sucree grid h-10 w-10 shrink-0 place-items-center rounded-full text-white">
               <Icone nom={prepare ? 'check' : 'message-circle-heart'} taille={20} />
             </span>
             {prepare ? t.avis.pret : t.avis.titre}
@@ -135,16 +134,16 @@ export const Avis = ({
                 {t.avis.sansMessagerie} <span className="select-all font-medium text-encre">{ADRESSE_DES_AVIS}</span>
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" onClick={() => void copier(moyens.copierLeTexte(prepare.corps), t.avis.texteCopie)} className={`${DISCRET} border border-trait`}>
+                <button type="button" onClick={() => void copier(moyens.copierLeTexte(prepare.corps), t.avis.texteCopie)} className={BORDE_PETIT}>
                   {t.avis.copierLeTexte}
                 </button>
                 {prepare.copiee && (
-                  <button type="button" onClick={() => void copier(moyens.copierLImage(prepare.image!), t.avis.imageCopiee)} className={`${DISCRET} border border-trait`}>
+                  <button type="button" onClick={() => void copier(moyens.copierLImage(prepare.image!), t.avis.imageCopiee)} className={BORDE_PETIT}>
                     {t.avis.copierLImage}
                   </button>
                 )}
                 {prepare.image && (
-                  <button type="button" onClick={() => void telecharger(prepare.image!)} className={`${DISCRET} border border-trait`}>
+                  <button type="button" onClick={() => void telecharger(prepare.image!)} className={BORDE_PETIT}>
                     {t.avis.telechargerLImage}
                   </button>
                 )}
@@ -158,7 +157,7 @@ export const Avis = ({
               <label htmlFor={idTexte} className="mt-4 block text-[15px] font-medium text-encre">
                 {t.avis.question}
               </label>
-              <p id={idAide} className="mt-0.5 text-[13.5px] leading-relaxed text-encre-douce">
+              <p id={idAide} className="mt-0.5 text-[14px] leading-relaxed text-encre-douce">
                 {t.avis.questionAide}
               </p>
               <textarea
@@ -168,7 +167,7 @@ export const Avis = ({
                 rows={photo ? 2 : 4}
                 value={commentaire}
                 onChange={(e) => ecrire(e.target.value)}
-                className="champ-avis mt-2.5 block w-full resize-y rounded-2xl border border-trait-fort bg-papier px-4 py-3 text-[14.5px] font-normal leading-relaxed text-encre focus:border-accent"
+                className={`${CHAMP} resize-y leading-relaxed`}
               />
               <p role="status" className="text-[13px] text-chaud">
                 {tropLong ? t.avis.tropLong : rate ? t.avis.captureRatee : ''}
@@ -182,7 +181,7 @@ export const Avis = ({
                     montrer(null);
                     vouloirJoindre(e.target.checked);
                   }}
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-(--accent)"
+                  className={CASE}
                 />
                 <span>
                   {t.avis.joindre}
@@ -204,7 +203,7 @@ export const Avis = ({
                 ecrire('');
                 surFermer();
               }}
-              className={PRINCIPAL}
+              className={PLEIN}
             >
               {t.avis.terminer}
             </button>
@@ -213,7 +212,7 @@ export const Avis = ({
               <button type="button" onClick={surFermer} className={DISCRET}>
                 {t.avis.annuler}
               </button>
-              <button type="button" disabled={!commentaire.trim() || tropLong || (joindre && !photo)} onClick={() => void ecrireLeMail()} className={PRINCIPAL}>
+              <button type="button" disabled={!commentaire.trim() || tropLong || (joindre && !photo)} onClick={() => void ecrireLeMail()} className={PLEIN}>
                 {t.avis.valider}
               </button>
             </>

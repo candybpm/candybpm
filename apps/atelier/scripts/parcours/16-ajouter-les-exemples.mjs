@@ -1,4 +1,5 @@
 /** PR #20 : « Ajouter les exemples » ajoute les exemples à jour sans rien remplacer, et « Annuler » défait l'ajout d'un coup. */
+import { dansCeProcessus } from '../barre.mjs';
 
 /** Les noms de la liste « Processus », dans l'ordre affiché. */
 const lesProcessus = async (onglet) => {
@@ -20,7 +21,7 @@ export const parcours = [
       await p.choisirProcessus(/^Payer un fournisseur/);
       await champ('C’est réussi quand').fill('Fournisseur payé, version de la maison');
       await p.choisirProcessus(/^Clôturer le mois/);
-      await onglet.getByRole('button', { name: 'Supprimer', exact: true }).click();
+      await dansCeProcessus(onglet, 'Supprimer');
       await onglet.getByRole('textbox', { name: /Pour confirmer, tapez SUPPRIMER/ }).fill('SUPPRIMER');
       await onglet.getByRole('button', { name: 'Supprimer définitivement' }).click();
       await p.attendre(200);

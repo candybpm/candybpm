@@ -1,5 +1,5 @@
 import { bordsSerres, couper, estUneBoiteMarquee, estUnMoment, ligneDuLibelle, ouvreUnCadre, placeDuLibelleDuBord, PONT, pontsDe, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point, type Pont } from '@atelier/projections';
-import { Fragment, useMemo } from 'react';
+import { Fragment, useMemo, type ReactNode } from 'react';
 import { useTextes } from '../textes/langue';
 import { Barres, Crochet, Cylindre, Feuille, Symbole } from './Symbole';
 import { teinteDe, type Teintes } from './teintes';
@@ -19,6 +19,10 @@ interface Props {
   readonly teintes?: Teintes;
   /** L'acteur survolé dans le récit : son couloir s'éclaire de sa couleur. */
   readonly acteurMontre?: string | null;
+  /** Ce qu'une page bâtie sur l'atelier pose au coin du symbole d'une étape, en haut à droite. */
+  readonly auCoin?: (etape: string) => ReactNode;
+  /** Pour une image, qui ne défile pas : les noms des acteurs sont écrits dans le même dessin que leurs bandes. */
+  readonly nomsDansLesBandes?: boolean;
 }
 
 /** Où dessiner le jeton d'une flèche : juste avant sa pointe, devant le symbole qu'il attend. */
@@ -100,74 +104,108 @@ const BANDE = 104;
 /** Un nom coupé finit par « … » : la souris le lit alors en entier, dans l'infobulle de sa bande. */
 const estTronque = (lignes: readonly string[]): boolean => lignes.at(-1)?.endsWith('…') ?? false;
 
-/**
- * Les noms des acteurs, dans une colonne qui reste visible quand on fait défiler le schéma vers la droite.
- * Collée au bord intérieur de la zone, pas à son bord : l'ombre pleine, couleur du fond, masque la marge
- * de gauche, sans quoi le schéma défilerait visiblement dans cette fente.
- */
-const Acteurs = ({ disposition, teintes, acteurMontre }: { disposition: Disposition; teintes: Teintes; acteurMontre: string | null }) => {
+/** Une bande de la colonne de gauche : le couloir d'un acteur, ou la piscine d'un partenaire. */
+interface Bande {
+  readonly cle: string;
+  readonly nom: string;
+  readonly y: number;
+  readonly hauteur: number;
+  readonly lignes: string[];
+  /** Le couloir d'un acteur nommé porte sa pastille de couleur. */
+  readonly teinte: string | null;
+  readonly montre: boolean;
+  readonly partenaire: boolean;
+}
+
+const bandesDe = (disposition: Disposition, teintes: Teintes, acteurMontre: string | null, aPreciser: string): Bande[] => [
+  ...disposition.couloirs.map(({ acteur, y, hauteur }, i) => ({
+    cle: acteur || `sans-${i}`,
+    nom: acteur || aPreciser,
+    y,
+    hauteur,
+    lignes: couper(acteur || aPreciser, 13, 3),
+    teinte: acteur ? teinteDe(teintes, acteur) : null,
+    montre: acteurMontre !== null && acteur.trim() === acteurMontre,
+    partenaire: false,
+  })),
+  ...disposition.piscines.map(({ partenaire, y, hauteur }) => ({ cle: `piscine-${partenaire}`, nom: partenaire, y, hauteur, lignes: couper(partenaire, 13, 2), teinte: null, montre: false, partenaire: true })),
+];
+
+/** Le nom d'une bande, centré sur `milieu`, avec sa pastille ou sa mention. */
+const NomDeLaBande = ({ bande, milieu }: { bande: Bande; milieu: number }) => {
   const t = useTextes();
+  const { lignes, teinte, partenaire } = bande;
+  const x = 12 + BANDE / 2;
+  const haut = milieu - (lignes.length - 1) * 7.5 + (partenaire ? -2 : 4);
+  const nomme = partenaire || teinte !== null;
   return (
-    <svg
-      width={12 + BANDE}
-      height={disposition.hauteur}
-      aria-hidden="true"
-      className="pointer-events-none sticky left-0 z-10 shadow-[-24px_0_0_0_var(--fond)] [grid-area:1/1]"
-    >
-      <rect x={0} y={0} width={12} height={disposition.hauteur} fill="var(--fond, #fff)" />
-      {disposition.couloirs.map((couloir, i) => {
-        const nom = couloir.acteur || t.schema.acteurAPreciser;
-        const lignes = couper(nom, 13, 3);
-        const teinte = teinteDe(teintes, couloir.acteur);
-        const montre = acteurMontre !== null && couloir.acteur.trim() === acteurMontre;
-        const haut = couloir.y + couloir.hauteur / 2 - (lignes.length - 1) * 7.5 + 4;
-        const tronque = estTronque(lignes);
-        return (
-          <g key={couloir.acteur || `sans-${i}`} data-bande={nom} className={tronque ? 'pointer-events-auto' : undefined}>
-            {tronque && <title>{nom}</title>}
-            <rect
-              x={12}
-              y={couloir.y}
-              width={BANDE}
-              height={couloir.hauteur}
-              fill={montre ? `color-mix(in srgb, ${teinte} 16%, var(--bande, #fff))` : 'var(--bande, #fff)'}
-              stroke="var(--trait, #000)"
-              style={{ transition: 'fill 180ms ease' }}
-            />
-            {couloir.acteur && <circle cx={12 + BANDE / 2} cy={haut - 21} r={4} fill={teinte} stroke={`color-mix(in srgb, ${teinte} 22%, transparent)`} strokeWidth={5} paintOrder="stroke" />}
-            <Lignes
-              lignes={lignes}
-              x={12 + BANDE / 2}
-              y={couloir.y + couloir.hauteur / 2 - (lignes.length - 1) * 7.5 + 4}
-              fontSize={12.5}
-              fontWeight={600}
-              fontStyle={couloir.acteur ? 'normal' : 'italic'}
-              fill={couloir.acteur ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'}
-            />
-          </g>
-        );
-      })}
-      {disposition.piscines.map((piscine) => {
-        const lignes = couper(piscine.partenaire, 13, 2);
-        const haut = piscine.y + piscine.hauteur / 2 - (lignes.length - 1) * 7.5 - 2;
-        const tronque = estTronque(lignes);
-        return (
-          <g key={`piscine-${piscine.partenaire}`} data-bande={piscine.partenaire} className={tronque ? 'pointer-events-auto' : undefined}>
-            {tronque && <title>{piscine.partenaire}</title>}
-            <rect x={12} y={piscine.y} width={BANDE} height={piscine.hauteur} fill="var(--bande, #fff)" stroke="var(--encre-douce, #000)" strokeWidth={1.25} />
-            <Lignes lignes={lignes} x={12 + BANDE / 2} y={haut} fontSize={12.5} fontWeight={600} fill="var(--encre, #000)" />
-            <text x={12 + BANDE / 2} y={haut + (lignes.length - 1) * 15 + 15} textAnchor="middle" fontSize={10.5} fill="var(--encre-douce, #000)">
-              {t.schema.horsDuProcessus}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
+    <>
+      {teinte && <circle cx={x} cy={haut - 21} r={4} fill={teinte} stroke={`color-mix(in srgb, ${teinte} 22%, transparent)`} strokeWidth={5} paintOrder="stroke" />}
+      <Lignes lignes={lignes} x={x} y={haut} fontSize={12.5} fontWeight={600} fontStyle={nomme ? 'normal' : 'italic'} fill={nomme ? 'var(--encre, #000)' : 'var(--encre-douce, #000)'} />
+      {partenaire && (
+        <text x={x} y={haut + (lignes.length - 1) * 15 + 15} textAnchor="middle" fontSize={10.5} fill="var(--encre-douce, #000)">
+          {t.schema.horsDuProcessus}
+        </text>
+      )}
+    </>
   );
 };
 
-export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, designes, jetons, teintes = new Map(), acteurMontre = null }: Props) => {
+/**
+ * Les bandes des acteurs, dans une colonne qui reste visible quand on fait défiler le schéma vers la droite.
+ * Collée au bord intérieur de la zone, pas à son bord : l'ombre pleine, couleur du fond, masque la marge
+ * de gauche, sans quoi le schéma défilerait visiblement dans cette fente.
+ */
+const Acteurs = ({ bandes, hauteur, avecNoms }: { bandes: readonly Bande[]; hauteur: number; avecNoms: boolean }) => (
+  <svg width={12 + BANDE} height={hauteur} aria-hidden="true" className="pointer-events-none sticky left-0 z-10 shadow-[-24px_0_0_0_var(--fond)] [grid-area:1/1]">
+    <rect x={0} y={0} width={12} height={hauteur} fill="var(--fond, #fff)" />
+    {bandes.map((bande) => {
+      const tronque = estTronque(bande.lignes);
+      return (
+        <g key={bande.cle} data-bande={bande.nom} className={tronque ? 'pointer-events-auto' : undefined}>
+          {tronque && <title>{bande.nom}</title>}
+          <rect
+            x={12}
+            y={bande.y}
+            width={BANDE}
+            height={bande.hauteur}
+            fill={bande.montre && bande.teinte ? `color-mix(in srgb, ${bande.teinte} 16%, var(--bande, #fff))` : 'var(--bande, #fff)'}
+            stroke={bande.partenaire ? 'var(--encre-douce, #000)' : 'var(--trait, #000)'}
+            strokeWidth={bande.partenaire ? 1.25 : undefined}
+            style={{ transition: 'fill 180ms ease' }}
+          />
+          {avecNoms && <NomDeLaBande bande={bande} milieu={bande.y + bande.hauteur / 2} />}
+        </g>
+      );
+    })}
+  </svg>
+);
+
+/** La place laissée au-dessus et au-dessous des lignes d'un nom : la pastille tient dans celle du haut. */
+const MARGE_DU_NOM = 26;
+
+/**
+ * Les noms des bandes : au milieu de la leur, et, quand elle dépasse du cadre, au plus près de ce milieu dans la part
+ * qu'on en voit. Le navigateur s'en charge seul (`sticky`), sans suivre le défilement : le nom ne tremble pas.
+ */
+const NomsDesBandes = ({ bandes }: { bandes: readonly Bande[] }) => (
+  <div aria-hidden="true" className="pointer-events-none sticky left-0 z-10 [grid-area:1/1]" style={{ width: 12 + BANDE }}>
+    {bandes.map((bande) => {
+      const hauteur = bande.lignes.length * 15 + 2 * MARGE_DU_NOM;
+      return (
+        <div key={bande.cle} className="absolute inset-x-0 flex items-center" style={{ top: bande.y, height: bande.hauteur }}>
+          <svg data-nom-de-bande={bande.nom} width={12 + BANDE} height={hauteur} className="sticky top-0 bottom-0 shrink-0">
+            <NomDeLaBande bande={bande} milieu={hauteur / 2} />
+          </svg>
+        </div>
+      );
+    })}
+  </div>
+);
+
+export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, designes, jetons, teintes = new Map(), acteurMontre = null, auCoin, nomsDansLesBandes = false }: Props) => {
   const t = useTextes();
+  const bandes = bandesDe(disposition, teintes, acteurMontre, t.schema.acteurAPreciser);
   const places = new Map(disposition.noeuds.map((n) => [n.id, n]));
   const arcs = new Map(graphe.arcs.map((a) => [a.id, a]));
   const ponts = useMemo(() => pontsDe(disposition), [disposition]);
@@ -176,7 +214,8 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
 
   return (
     <div className="grid w-max">
-    <Acteurs disposition={disposition} teintes={teintes} acteurMontre={acteurMontre} />
+    <Acteurs bandes={bandes} hauteur={disposition.hauteur} avecNoms={nomsDansLesBandes} />
+    {!nomsDansLesBandes && <NomsDesBandes bandes={bandes} />}
     <svg
       width={disposition.largeur}
       height={disposition.hauteur}
@@ -509,6 +548,20 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
           </Fragment>
         );
       })}
+      {auCoin &&
+        graphe.noeuds.map((noeud) => {
+          const { origine } = noeud;
+          const place = places.get(noeud.id);
+          // Une étape a un seul symbole à son nom ; un sous-processus déplié est montré par son cadre.
+          const cadre = ouvreUnCadre(noeud.genre) ? disposition.cadres.find((c) => c.id === noeud.dans) : undefined;
+          if (!place || origine.sorte !== 'etape' || (!cadre && noeud.id !== origine.etapeId)) return null;
+          const [x, y] = cadre ? [cadre.x + cadre.largeur, cadre.y] : [place.x + place.demiLargeur, place.y - place.demiHauteur];
+          return (
+            <g key={`coin-${noeud.id}`} data-coin={origine.etapeId} className="pointer-events-none" transform={`translate(${x} ${y})`}>
+              {auCoin(origine.etapeId)}
+            </g>
+          );
+        })}
       {jetons &&
         disposition.arcs.map((trace) => {
           const n = jetons[trace.id] ?? 0;

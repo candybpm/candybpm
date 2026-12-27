@@ -83,7 +83,7 @@ export const parcours = [
 
       // Le pas à pas : on relance, puis le temps est écoulé.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
       const relancer = zone.getByRole('button', { name: /Relancer sans attendre la fin/ });
       for (let i = 0; i < 4 && !(await relancer.count()); i++) {

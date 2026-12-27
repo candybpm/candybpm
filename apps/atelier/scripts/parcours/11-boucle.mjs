@@ -11,7 +11,7 @@ const position = async (symbole) => (await symbole.getAttribute('transform')).ma
 
 /** Exporte le processus ouvert par le menu « Exporter ». */
 const exporter = async (p, nom) => {
-  await p.onglet.locator('summary', { hasText: /^Exporter/ }).click();
+  await p.onglet.locator('[data-menu="processus"] > summary').click();
   return p.telecharger(() => p.onglet.getByRole('menuitem', { name: nom }).or(p.onglet.getByRole('button', { name: nom })).first().click());
 };
 
@@ -52,7 +52,7 @@ export const parcours = [
 
       // Le pas à pas : « Répondre « Non » et recommencer », puis « Revenir au début de la boucle ».
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Répondre « Non » et recommencer')).click();
       await p.voir('le jeton repart en arrière, par les corrections s’il y en a, pour un nouveau tour.', p.zoneDuDeroulement());
       await (await avancerJusqua(p, 'Revenir au début de la boucle')).click();

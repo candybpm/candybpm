@@ -50,7 +50,7 @@ export const parcours = [
       await p.voir('● Modifié depuis l’enregistrement', barre(p));
 
       // Annuler la fenêtre « Ouvrir… » ne change rien.
-      await onglet.locator('summary', { hasText: /^Fichier/ }).click();
+      await onglet.locator('[data-menu="menu"] > summary').click();
       await p.attendre(300);
       await p.capture('menu-fichier');
       // Rien de la page ne passe par-dessus le menu : on le sonde tous les 12 px.
@@ -61,7 +61,7 @@ export const parcours = [
         for (let x = r.left + 8; x < r.right - 8; x += 12) for (let y = r.top + 8; y < r.bottom - 8; y += 12) if (!menu.contains(document.elementFromPoint(x, y))) n++;
         return n;
       });
-      p.verifier(perces === 0, `Rien ne devait recouvrir le menu « Fichier » : ${perces} points recouverts.`);
+      p.verifier(perces === 0, `Rien ne devait recouvrir le menu : ${perces} points recouverts.`);
       const [fenetre] = await Promise.all([onglet.waitForEvent('filechooser'), onglet.locator('label', { hasText: 'Ouvrir…' }).click()]);
       await fenetre.setFiles([]);
       await p.attendre(200);

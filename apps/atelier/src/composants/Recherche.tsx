@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTextes } from '../textes/langue';
+import { GESTE_LIEN } from './boutons';
 
 /** Une proposition prête à montrer. Sans `poser`, elle dit seulement où cela se raconte. */
 export interface Trouvaille {
@@ -32,12 +33,12 @@ export const Recherche = ({ trouver, surPlanche }: { trouver: (texte: string) =>
   }, [dit, trouvailles.length]);
   return (
     <div ref={zone} data-recherche className="mx-2.5 mt-1.5 mb-1 scroll-mb-3 border-t border-trait pt-2">
-      <label htmlFor={id} className="block text-[12.5px] font-medium text-encre">
+      <label htmlFor={id} className="block text-[13px] font-medium text-encre">
         {mots.etiquette}
       </label>
       <input
         id={id}
-        className="blanc mt-0.5 w-full text-[13.5px]"
+        className="blanc mt-0.5 w-full text-[14px]"
         value={texte}
         placeholder={mots.exemple}
         autoComplete="off"
@@ -59,8 +60,8 @@ export const Recherche = ({ trouver, surPlanche }: { trouver: (texte: string) =>
               <>
                 {x.symbole}
                 <span className="min-w-0">
-                  <span className={`block text-[13.5px] ${x.poser ? 'font-medium text-encre' : 'text-encre-douce'}`}>{x.titre}</span>
-                  {x.lieu && <span className="block text-[12.5px] text-encre-douce">{x.lieu}</span>}
+                  <span className={`block text-[14px] ${x.poser ? 'font-medium text-encre' : 'text-encre-douce'}`}>{x.titre}</span>
+                  {x.lieu && <span className="block text-[13px] text-encre-douce">{x.lieu}</span>}
                 </span>
               </>
             );
@@ -79,16 +80,16 @@ export const Recherche = ({ trouver, surPlanche }: { trouver: (texte: string) =>
         </ul>
       )}
       {dit && !trouvailles.length && (
-        <div data-rien className="mt-1.5 text-[12.5px] text-encre-douce">
+        <div data-rien className="mt-1.5 text-[13px] text-encre-douce">
           <p>{mots.rien}</p>
-          <button type="button" onClick={surPlanche} className="mt-1 rounded-lg px-1.5 py-1 text-[12.5px] font-medium text-accent hover:bg-accent-doux">
+          <button type="button" onClick={surPlanche} className={`mt-1 ${GESTE_LIEN}`}>
             {mots.voirLaPlanche}
           </button>
         </div>
       )}
       {/* Un imprévu n'est pas une étape de plus, mais c'est ici qu'on le cherche : on dit où il se raconte. */}
       {!dit && (
-        <p data-ailleurs className="mt-1.5 text-[12.5px] text-encre-douce">
+        <p data-ailleurs className="mt-1.5 text-[13px] text-encre-douce">
           {t.recit.ailleursQueDansLeMenu}
         </p>
       )}

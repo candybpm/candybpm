@@ -57,7 +57,7 @@ export const parcours = [
 
       // Le pas à pas : le logiciel laisse passer le jeton sans que personne n'agisse.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Répondre « Oui »')).click();
       await (await avancerJusqua(p, 'Logiciel comptable, seul : « Enregistrer le paiement en comptabilité »')).click();
       const zone = p.zoneDuDeroulement();
@@ -66,13 +66,13 @@ export const parcours = [
       await zone.getByRole('button', { name: 'Arrêter' }).click();
 
       // Les exports.
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const procedure = await p.telecharger(() => onglet.getByRole('button', { name: /^La procédure rédigée/ }).click());
       // La procédure met une espace insécable devant les deux-points : on la lit comme une espace.
       procedure.contenu = procedure.contenu.replace(/[\u00a0\u202f]/g, ' ');
       p.verifier(procedure.contenu.includes('**Logiciel comptable** (logiciel, sans intervention) : Enregistrer le paiement en comptabilité.'), 'La procédure devait contenir « Logiciel comptable (logiciel, sans intervention) : Enregistrer le paiement en comptabilité. ».');
       p.verifier(procedure.contenu.includes('**GED** (logiciel, sans intervention) : Archiver la facture.'), 'La procédure devait contenir « GED (logiciel, sans intervention) : Archiver la facture. ».');
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const bpmn = await p.telecharger(() => onglet.getByRole('button', { name: /^Le schéma en BPMN 2\.0/ }).click());
       const services = [...bpmn.contenu.matchAll(/<bpmn:serviceTask\b[^>]*name="([^"]*)"/g)].map((m) => m[1]);
       p.verifier(services.includes('Enregistrer le paiement en comptabilité') && services.includes('Archiver la facture'), `Le BPMN devait porter deux serviceTask, « Enregistrer le paiement en comptabilité » et « Archiver la facture » ; il porte : ${services.join(', ') || 'aucune'}.`);

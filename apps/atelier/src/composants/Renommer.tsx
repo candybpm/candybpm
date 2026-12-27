@@ -1,12 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { emploisDuNom, nomsEmployes, nomsProches, phrasesQuiCitent, rejeuxPerimes, renommer, reunitDeuxNoms, type Atelier, type EndroitDuNom } from '@atelier/domaine';
 import { useTextes } from '../textes/langue';
+import { CASE, CHAMP, DISCRET, GESTE_LIEN, PLEIN } from './boutons';
 import { Icone } from './Icone';
 
 const cleDe = (e: EndroitDuNom) => `${e.role}:${e.processusId}`;
 
-const CHAMP = 'mt-1 block w-full min-w-0 rounded-lg border border-trait-fort bg-papier px-3 py-2 text-[14px] text-encre focus:border-accent';
-const DISCRET = 'rounded-lg px-2 py-1 text-[13px] font-medium text-accent hover:bg-accent-doux';
 
 /**
  * Renommer partout, sans automatisme : la personne choisit le nom, écrit le nouveau, puis coche un à un les endroits
@@ -88,7 +87,7 @@ export const Renommer = ({
         className="apparait flex max-h-[min(46rem,92vh)] w-full max-w-xl flex-col rounded-2xl border border-trait bg-feuille shadow-feuille"
       >
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
-          <h2 id={idTitre} className="flex items-center gap-2 text-[16px] font-semibold text-encre">
+          <h2 id={idTitre} className="flex items-center gap-2 text-[17px] font-semibold text-encre">
             <span className="grid h-8 w-8 place-items-center rounded-full bg-accent-doux text-accent">
               <Icone nom="pencil" taille={16} />
             </span>
@@ -100,17 +99,17 @@ export const Renommer = ({
 
           {!ancien && proches.length > 0 && (
             <section aria-label={t.renommer.proches} className="mt-4 rounded-xl bg-papier px-3.5 py-3">
-              <h3 className="text-[13.5px] font-semibold text-encre">{t.renommer.proches}</h3>
+              <h3 className="text-[14px] font-semibold text-encre">{t.renommer.proches}</h3>
               <p className="text-[13px] text-encre-douce">{t.renommer.prochesQuestion}</p>
               <ul className="mt-1.5 space-y-1">
                 {proches.map(([a, b]) => (
-                  <li key={`${a}\n${b}`} className="flex flex-wrap items-center gap-x-2 text-[13.5px] text-encre">
+                  <li key={`${a}\n${b}`} className="flex flex-wrap items-center gap-x-2 text-[14px] text-encre">
                     <span className="min-w-0 flex-1 basis-40">{t.renommer.paire(t.cite(a), t.cite(b))}</span>
                     {[
                       [b, a],
                       [a, b],
                     ].map(([remplace = '', garde = '']) => (
-                      <button key={garde} type="button" onClick={() => partirDe(remplace, garde)} className={DISCRET}>
+                      <button key={garde} type="button" onClick={() => partirDe(remplace, garde)} className={GESTE_LIEN}>
                         {t.renommer.garder(t.cite(garde))}
                       </button>
                     ))}
@@ -134,7 +133,7 @@ export const Renommer = ({
             </label>
             <label className="block min-w-0 text-[13px] text-encre">
               {t.renommer.nouveau}
-              <input value={nouveau} onChange={(e) => ecrireNouveau(e.target.value)} list={idNoms} autoComplete="off" disabled={!ancien} className={`${CHAMP} disabled:opacity-50`} />
+              <input value={nouveau} onChange={(e) => ecrireNouveau(e.target.value)} list={idNoms} autoComplete="off" disabled={!ancien} className={`${CHAMP} disabled:opacity-45`} />
               <datalist id={idNoms}>
                 {noms.filter((n) => n !== ancien).map((n) => (
                   <option key={n} value={n} />
@@ -145,7 +144,7 @@ export const Renommer = ({
 
           {emplois.length > 0 && (
             <fieldset className="mt-4 min-w-0">
-              <legend className="text-[13.5px] font-semibold text-encre">{t.renommer.ou(t.cite(ancien))}</legend>
+              <legend className="text-[14px] font-semibold text-encre">{t.renommer.ou(t.cite(ancien))}</legend>
               <p className="text-[13px] text-encre-douce">{t.renommer.ouAide}</p>
               <ul className="mt-2 space-y-1.5">
                 {emplois.map((e) => {
@@ -156,8 +155,8 @@ export const Renommer = ({
                   const reunit = vers !== '' && vers !== ancien && reunitDeuxNoms(atelier, e, vers);
                   return (
                     <li key={cle}>
-                      <label className={`flex cursor-pointer gap-2.5 rounded-xl border px-3 py-2 text-[13.5px] text-encre ${coches.has(cle) ? 'border-accent bg-accent-doux/60' : 'border-trait hover:bg-papier'}`}>
-                        <input type="checkbox" checked={coches.has(cle)} onChange={() => basculer(cle)} className="mt-0.5 h-4 w-4 shrink-0 accent-(--accent)" />
+                      <label className={`flex cursor-pointer gap-2.5 rounded-xl border px-3 py-2 text-[14px] text-encre ${coches.has(cle) ? 'border-accent bg-accent-doux/60' : 'border-trait hover:bg-papier'}`}>
+                        <input type="checkbox" checked={coches.has(cle)} onChange={() => basculer(cle)} className={CASE} />
                         <span className="min-w-0">
                           <span className="font-medium">{p.nom.trim() || t.sansNom}</span>{' '}
                           <span className="text-encre-douce">{t.renommer.roles[e.role](e.fois)}</span>
@@ -171,7 +170,7 @@ export const Renommer = ({
                 })}
               </ul>
               {emplois.length > 1 && (
-                <button type="button" onClick={() => cocher(choisis.length === emplois.length ? new Set() : new Set(emplois.map(cleDe)))} className={`mt-1.5 ${DISCRET}`}>
+                <button type="button" onClick={() => cocher(choisis.length === emplois.length ? new Set() : new Set(emplois.map(cleDe)))} className={`mt-1.5 ${GESTE_LIEN}`}>
                   {choisis.length === emplois.length ? t.renommer.toutDecocher : t.renommer.toutCocher(emplois.length)}
                 </button>
               )}
@@ -203,14 +202,14 @@ export const Renommer = ({
                     : t.renommer.bilan(t.cite(ancien), t.cite(vers), choisis.length, emplois.length)}
           </p>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <button type="button" onClick={surFermer} className="rounded-lg px-3 py-1.5 text-[13.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre">
+            <button type="button" onClick={surFermer} className={DISCRET}>
               {t.renommer.annuler}
             </button>
             <button
               type="button"
               disabled={!pret.ok}
               onClick={() => surValider(ancien, vers, choisis)}
-              className="rounded-lg bg-accent px-3 py-1.5 text-[13.5px] font-medium text-feuille transition-opacity hover:opacity-90 disabled:opacity-35"
+              className={PLEIN}
             >
               {t.renommer.valider(choisis.length)}
             </button>

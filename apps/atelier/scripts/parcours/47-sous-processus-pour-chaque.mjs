@@ -74,7 +74,7 @@ export const parcours = [
       await p.attendre(500);
       p.verifier((await barresDuCadre(p)) === 'a-la-suite', 'Le schéma relu devait garder les barres du cadre.');
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       for (let i = 0; i < 4 && !(await onglet.getByText('On en suit un seul ici', { exact: false }).count()); i++) {
         await p.zoneDuDeroulement().getByRole('button', { name: /Commencer|Entrer dans le sous-processus|Calculer/ }).first().click();
         await p.attendre(200);

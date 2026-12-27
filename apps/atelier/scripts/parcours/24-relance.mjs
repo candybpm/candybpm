@@ -1,4 +1,5 @@
 /** PR #31, #35 : relancer sans interrompre le travail, une fois ou à chaque délai (minuterie à cycle). */
+import { dansLeMenu } from '../barre.mjs';
 import { avancerJusqua } from './39-echec-de-sous-processus.mjs';
 import { etapeDuChamp, exporter } from './20-pour-chaque.mjs';
 
@@ -51,7 +52,7 @@ export const parcours = [
 
       // 2. Le pas à pas : la relance part sans arrêter le travail, et repart tant qu'il n'est pas fait.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
       await (await avancerJusqua(p, 'Chargé RH : « Créer le dossier du collaborateur »')).click();
       await (await avancerJusqua(p, 'Lancer les chemins en même temps')).click();
@@ -140,7 +141,7 @@ export const parcours = [
       p.verifier(unique && /cancelActivity="false"/.test(unique) && !unique.includes('timeCycle'), 'Le BPMN devait porter la relance unique « 2 jours sans réponse » en cancelActivity="false", sans timeCycle.');
 
       // 5. En anglais, le choix se lit « Follow up: once | at every delay ».
-      await onglet.getByRole('button', { name: 'EN — Switch to English' }).click();
+      await dansLeMenu(onglet, 'Switch to English');
       await p.attendre(300);
       const groupe = onglet.getByRole('region', { name: 'The story' }).getByRole('group', { name: 'Follow up:' }).first();
       p.verifier(await groupe.getByRole('radio', { name: 'once' }).count(), 'En anglais, le choix devait proposer « once ».');

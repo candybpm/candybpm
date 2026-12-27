@@ -18,7 +18,7 @@ const moyens = (): MoyensDeLAvis => ({
 describe('donner un avis', () => {
   it('garde ce qu’on a commencé quand la fenêtre se referme, et rend le focus au bouton', () => {
     render(<DonnerUnAvis moyens={moyens()} />);
-    const bouton = screen.getByRole('button', { name: 'Donner un avis' });
+    const bouton = screen.getByRole('button', { name: /^Donner un avis/ });
     fireEvent.click(bouton);
     fireEvent.change(screen.getByRole('textbox', { name: 'Que voulez-vous nous dire ?' }), { target: { value: 'Une idée' } });
     fireEvent.keyDown(window, { key: 'Escape' });

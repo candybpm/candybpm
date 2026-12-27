@@ -21,6 +21,8 @@
   --encre-douce: #5d6576;
   --trait: #e2e5eb;
   --trait-fort: #c9ced8;
+  /* Le contour d'un champ se voit sans effort : au moins 3 pour 1 sur les fonds de la page (WCAG 1.4.11). */
+  --bord-champ: #7b8495;
   --accent: #4338ca;
   --accent-doux: #eef0ff;
   --chaud: #b45309;
@@ -56,6 +58,7 @@
   --encre-douce: #9aa2b3;
   --trait: #262b37;
   --trait-fort: #353b4a;
+  --bord-champ: #6d7588;
   --accent: #a5b4fc;
   --accent-doux: #232748;
   --chaud: #f5b35f;
@@ -91,6 +94,7 @@
     --encre-douce: #9aa2b3;
     --trait: #262b37;
     --trait-fort: #353b4a;
+    --bord-champ: #6d7588;
     --accent: #a5b4fc;
     --accent-doux: #232748;
     --chaud: #f5b35f;
@@ -161,12 +165,12 @@ svg [role='button']:focus-visible {
 
 /* Dans la couche des composants : une classe utilitaire posée sur un blanc (taille, graisse) l'emporte. */
 @layer components {
-  /* Un blanc dans une phrase. Vide, c'est une case : un fond et un trait plein disent « à compléter » (WCAG 1.4.11).
-     Rempli, il redevient du texte, souligné d'un pointillé qui dit « modifiable ». */
+  /* Un blanc dans une phrase. Un seul trait, plein, vide ou rempli : il dit « ici, on écrit » (3 pour 1 au moins, WCAG 1.4.11).
+     Vide, la case a en plus un fond et son exemple en italique : il reste à la compléter. */
   .blanc {
-    background: color-mix(in srgb, var(--encre-douce) 9%, transparent);
+    background: color-mix(in srgb, var(--encre-douce) 11%, transparent);
     border: 0;
-    border-bottom: 1.5px solid var(--encre-douce);
+    border-bottom: 1.5px solid var(--bord-champ);
     border-radius: 4px 4px 0 0;
     padding: 1px 2px;
     color: var(--encre);
@@ -206,7 +210,11 @@ svg [role='button']:focus-visible {
   }
   .blanc:not(:placeholder-shown) {
     background: transparent;
-    border-bottom: 1.5px dotted color-mix(in srgb, var(--encre-douce) 75%, transparent);
+  }
+  /* Une liste n'a pas de texte d'exemple : son choix vide en tient lieu, elle est donc à compléter elle aussi. */
+  select.blanc:has(option[value='']:checked) {
+    background: color-mix(in srgb, var(--encre-douce) 11%, transparent);
+    font-style: italic;
   }
   /* Rempli, « Qui ? » n'est plus écrit dans la case : la question revient au-dessus dès qu'on vise le nom ou qu'on l'écrit.
      Hors du flux, pour que rien ne bouge ; muette pour un lecteur d'écran, qui lit déjà l'étiquette du champ. */
@@ -231,8 +239,8 @@ svg [role='button']:focus-visible {
     pointer-events: none;
   }
   .blanc:hover {
-    background: color-mix(in srgb, var(--encre-douce) 9%, transparent);
-    border-bottom-color: var(--encre-douce);
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    border-bottom-color: var(--accent);
   }
   /* Les acteurs connus se proposent à la frappe ; la flèche de Chromium laissait un trou après le nom. */
   .blanc[list]::-webkit-calendar-picker-indicator {
@@ -249,11 +257,16 @@ svg [role='button']:focus-visible {
   }
   .blanc:focus,
   .blanc:focus:not(:placeholder-shown) {
-    outline: none;
-    border-bottom: 1.5px solid var(--accent);
+    border-bottom-color: var(--accent);
     background: var(--accent-doux);
-    border-radius: 3px 3px 0 0;
   }
+}
+/* Le champ où l'on écrit a un cadre, et rien d'autre : son trait s'efface sous lui. Hors des couches, comme le contour
+   de focus de toute la page, qu'il ajuste. */
+.blanc:focus-visible {
+  border-bottom-color: transparent;
+  border-radius: 4px;
+  outline-offset: 1px;
 }
 
 @keyframes apparaitre {
@@ -418,6 +431,12 @@ svg [role='button']:focus-visible {
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--teinte) var(--part-du-voile), var(--feuille));
 }
 
+/* Un menu de l'en-tête peut recouvrir une partie des boutons posés sur le schéma, et n'en laisser qu'une cible trop
+   étroite (WCAG 2.5.8) : ils s'effacent tant qu'il est ouvert. En plein écran, l'en-tête n'est pas là : ils restent. */
+header:has(details[open]) ~ main #le-schema:not(:fullscreen) .outils-du-schema {
+  visibility: hidden;
+}
+
 /* L'en-tête du récit reste en haut quand on descend dans un long récit. */
 .entete-collante {
   background: color-mix(in srgb, var(--fond) 94%, transparent);
@@ -463,6 +482,96 @@ svg [role='button']:focus-visible {
 [data-bascule='langue']::view-transition-new(root) {
   animation: langue-apparait 460ms 90ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+
+/*
+ * D'un processus à l'autre. Le récit et le schéma s'animent chacun de leur côté, le reste de la page ne bouge pas :
+ * on garde ses repères. Le récit d'avant s'écarte ; le nouveau arrive du côté où il est dans la liste (--sens) et se
+ * déroule de haut en bas, pendant que son schéma se dessine de gauche à droite, comme il se lit.
+ */
+[data-bascule='processus'] #le-recit {
+  view-transition-name: recit;
+}
+[data-bascule='processus'] .feuille-du-schema {
+  view-transition-name: schema;
+}
+[data-bascule='processus'] .outils-du-schema {
+  view-transition-name: outils;
+}
+[data-bascule^='processus']::view-transition-old(root) {
+  animation: processus-s-efface 160ms ease-in both;
+}
+[data-bascule^='processus']::view-transition-new(root) {
+  animation: processus-parait 260ms ease-out both;
+}
+[data-bascule='processus']::view-transition-old(root) {
+  animation: none;
+  opacity: 0;
+}
+[data-bascule='processus']::view-transition-new(root) {
+  animation: none;
+}
+[data-bascule='processus']::view-transition-group(recit),
+[data-bascule='processus']::view-transition-group(schema) {
+  overflow: clip;
+  animation-duration: 1ms;
+}
+[data-bascule='processus']::view-transition-old(recit),
+[data-bascule='processus']::view-transition-new(recit),
+[data-bascule='processus']::view-transition-old(schema),
+[data-bascule='processus']::view-transition-new(schema) {
+  mix-blend-mode: normal;
+}
+[data-bascule='processus']::view-transition-old(outils),
+[data-bascule='processus']::view-transition-new(outils) {
+  animation: none;
+}
+[data-bascule='processus']::view-transition-old(outils) {
+  opacity: 0;
+}
+[data-bascule='processus']::view-transition-old(recit) {
+  animation: recit-s-ecarte 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+[data-bascule='processus']::view-transition-old(schema) {
+  animation: schema-s-estompe 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+/* Le bord flou d'un cache, qui se retire : le nouveau contenu paraît derrière lui. */
+[data-bascule='processus']::view-transition-new(recit) {
+  mask: linear-gradient(to bottom, #000 40%, transparent 60%) 0 0 / 100% 250% no-repeat;
+  animation:
+    recit-arrive 460ms 110ms cubic-bezier(0.16, 1, 0.3, 1) both,
+    recit-se-deroule 520ms 110ms cubic-bezier(0.3, 0.6, 0.3, 1) both;
+}
+[data-bascule='processus']::view-transition-new(schema) {
+  mask: linear-gradient(to right, #000 40%, transparent 60%) 0 0 / 250% 100% no-repeat;
+  animation: schema-se-dessine 560ms 130ms cubic-bezier(0.35, 0.4, 0.3, 1) both;
+}
+@keyframes processus-s-efface {
+  to { opacity: 0; }
+}
+@keyframes processus-parait {
+  from { opacity: 0; }
+}
+@keyframes recit-s-ecarte {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--sens, 1) * -28px)) scale(0.985);
+  }
+}
+@keyframes recit-arrive {
+  from { transform: translateX(calc(var(--sens, 1) * 44px)); }
+}
+@keyframes recit-se-deroule {
+  from { mask-position: 0 100%; }
+}
+@keyframes schema-s-estompe {
+  to {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+@keyframes schema-se-dessine {
+  from { mask-position: 100% 0; }
+}
 @keyframes langue-s-efface {
   to {
     opacity: 0;
@@ -477,48 +586,12 @@ svg [role='button']:focus-visible {
     transform: translateY(6px);
   }
 }
-.entre-en-tournant {
-  animation: entre-en-tournant 520ms cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-@keyframes entre-en-tournant {
-  from {
-    opacity: 0;
-    transform: rotate(-120deg) scale(0.4);
-  }
-}
-.se-retourne {
-  animation: se-retourne 480ms cubic-bezier(0.34, 1.4, 0.64, 1);
-  transform-origin: 50% 60%;
-}
-@keyframes se-retourne {
-  from {
-    opacity: 0;
-    transform: perspective(120px) rotateX(-90deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .entre-en-tournant,
-  .se-retourne {
-    animation: none;
-  }
-}
-
 /* « Donner un avis » : les couleurs sucrées de candyBPM, en liseré tout autour. Le texte garde l'encre, donc son contraste. */
 .ruban-sucre {
   background: linear-gradient(90deg, var(--sucre), var(--sucre-second) 55%, #4338ca);
 }
-.bouton-sucre {
+.pastille-sucree {
   background: linear-gradient(120deg, var(--sucre-fonce), var(--sucre-fonce-second) 60%, #4338ca);
-  transition: filter 200ms, transform 200ms;
-}
-button.bouton-sucre:not(:disabled):hover {
-  filter: brightness(1.08);
-  transform: translateY(-1px);
-}
-/* Le champ garde ses coins ronds quand on y écrit. */
-.champ-avis:focus-visible {
-  border-radius: 1rem;
-  outline-offset: 1px;
 }
 .bouton-avis {
   --fond-avis: var(--color-feuille);
@@ -566,43 +639,18 @@ button.bouton-sucre:not(:disabled):hover {
 }
 
 /*
- * Le guide (composants/Guide.tsx). Le bouton de l'en-tête, discret ; la carte, qui glisse d'une cible à l'autre et la
+ * Le guide (composants/Guide.tsx). La carte, qui glisse d'une cible à l'autre et la
  * touche d'un bec court ; le halo sur ce qu'il faut toucher ; quelques confettis quand un geste est acquis.
  */
-.bouton-guide {
+/* Guide en cours : un point sucré sur « Menu » le rappelle, sans rien dire de plus que la carte n'ait déjà dit. */
+[data-menu='menu']:has([data-en-cours]) > summary {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-left: 0.25rem;
-  padding: 0.3rem 0.75rem 0.3rem 0.6rem;
-  border: 1.5px solid var(--trait-fort);
-  border-radius: 999px;
-  background: var(--feuille);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--encre);
-  transition: border-color 200ms, background-color 200ms, transform 250ms;
 }
-.bouton-guide svg {
-  color: var(--accent);
-  transition: transform 500ms cubic-bezier(0.3, 1.8, 0.5, 1);
-}
-.bouton-guide:hover {
-  border-color: var(--accent);
-  background: var(--accent-doux);
-  transform: translateY(-1px);
-}
-.bouton-guide:hover svg {
-  transform: rotate(45deg);
-}
-/* Guide en cours : un point sucré le rappelle, sans rien dire de plus qu'un lecteur d'écran ne sache déjà par la carte. */
-.bouton-guide[data-en-cours]::after {
+[data-menu='menu']:has([data-en-cours]) > summary::after {
   content: '';
   position: absolute;
-  top: -3px;
-  right: -2px;
+  top: 1px;
+  right: 1px;
   width: 9px;
   height: 9px;
   border-radius: 999px;

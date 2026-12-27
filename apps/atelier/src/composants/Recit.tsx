@@ -53,6 +53,7 @@ import { chercherUnGeste, genreDeLEscalade, genreDuBord, genreDuMoment, GENRE_DE
 import { Conseil, type SurEcarter } from './Conseil';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
+import { BORDE_PETIT, DISCRET_PETIT } from './boutons';
 import { nommerLEtape } from '../textes/dire';
 import type { Textes } from '../textes/fr';
 import { Vignette, VignetteDeBase, VignetteDeDocument, VignetteDeNote, VignetteParDefaut } from './Symbole';
@@ -133,6 +134,8 @@ interface Proprietes {
   /** L'acteur survolé dans l'en-tête, que le schéma montre aussi sur son couloir. */
   readonly acteurMontre: string | null;
   readonly surMontrerActeur: (acteur: string | null) => void;
+  /** Ce qu'une page bâtie sur l'atelier écrit sous une étape. */
+  readonly sousLEtape?: (etape: Id) => ReactNode;
 }
 
 interface Contexte extends Proprietes {
@@ -161,6 +164,7 @@ export const Blanc = ({
   liste,
   fort = false,
   aLaLigne = false,
+  aide,
   className = '',
 }: {
   valeur: string;
@@ -172,11 +176,14 @@ export const Blanc = ({
   fort?: boolean;
   /** Passe à la ligne plutôt que d'être rogné quand la place manque (320 px, texte espacé : RGAA 10.11, 10.12). */
   aLaLigne?: boolean;
+  /** L'identifiant du texte qui complète l'étiquette pour un lecteur d'écran. */
+  aide?: string | undefined;
   className?: string;
 }) =>
   aLaLigne ? (
     <textarea
       rows={1}
+      aria-describedby={aide}
       className={`blanc w-full ${fort ? 'font-semibold' : ''} ${className}`}
       value={valeur}
       aria-label={etiquette}
@@ -204,7 +211,7 @@ export const Blanc = ({
  * Le schéma dessine ce partenaire dans sa propre piscine, reliée à l'enveloppe par un flux de message.
  */
 const LePartenaire = ({ emis, valeur, surChange, t }: { emis: boolean; valeur: string | undefined; surChange: (v: string) => void; t: Textes }) => (
-  <p data-partenaire className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-encre-douce">
+  <p data-partenaire className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] text-encre-douce">
     <span>{emis ? t.recit.envoyeA : t.recit.recuDe}</span>
     <Blanc
       valeur={valeur ?? ''}
@@ -339,12 +346,12 @@ const Menu = ({
                 data-geste={geste}
                 disabled={empechements[geste] !== undefined}
                 onClick={() => surChoix(geste)}
-                className="flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-accent-doux disabled:cursor-not-allowed disabled:opacity-55 disabled:hover:bg-transparent"
+                className="flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-accent-doux disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
               >
                 <Vignette genre={appelSeul ? 'appel' : GENRE_DU_GESTE[geste]} taille={34} boucle={geste === 'recommencer'} />
                 <span className="min-w-0">
                   <span className="block text-[14px] font-medium text-encre">{titre}</span>
-                  <span className="block text-[12.5px] text-encre-douce">{empechements[geste] ?? aide}</span>
+                  <span className="block text-[13px] text-encre-douce">{empechements[geste] ?? aide}</span>
                 </span>
               </button>
             </li>
@@ -402,7 +409,7 @@ const Ensuite = ({
               {ouvert ? '−' : '+'}
             </span>
           </span>{' '}
-          <span className={`text-[13.5px] font-medium transition-colors ${ouvert ? 'text-encre' : 'text-accent group-hover/suite:underline group-hover/suite:underline-offset-2'}`}>
+          <span className={`text-[14px] font-medium transition-colors ${ouvert ? 'text-encre' : 'text-accent group-hover/suite:underline group-hover/suite:underline-offset-2'}`}>
             {ouvert ? t.recit.fermer : invite}
           </span>
         </button>
@@ -419,7 +426,7 @@ const Ensuite = ({
         type="button"
         aria-expanded={ouvert}
         onClick={() => ouvrir(!ouvert)}
-        className="inline-flex items-center gap-1.5 rounded-full bg-feuille px-3 py-1 text-[12.5px] font-medium text-accent ring-1 ring-trait transition-colors hover:bg-accent-doux hover:ring-accent/50"
+        className="inline-flex items-center gap-1.5 rounded-full bg-feuille px-3 py-1 text-[13px] font-medium text-accent ring-1 ring-trait transition-colors hover:bg-accent-doux hover:ring-accent/50"
       >
         {ouvert ? t.recit.fermer : `+ ${invite}`}
       </button>
@@ -440,7 +447,7 @@ const Outil = ({ nom, signe, surClic, inactif = false, ouvert }: { nom: string; 
       e.stopPropagation();
       surClic();
     }}
-    className="grid h-7 w-7 place-items-center rounded-lg text-[13px] text-encre-douce transition-colors hover:bg-creux hover:text-encre disabled:opacity-30 disabled:hover:bg-transparent"
+    className="grid h-7 w-7 place-items-center rounded-lg text-[13px] text-encre-douce transition-colors hover:bg-creux hover:text-encre disabled:opacity-45 disabled:hover:bg-transparent"
   >
     <Icone nom={signe} taille={15} />
   </button>
@@ -752,7 +759,7 @@ const LaReprise = ({ etape, ctx }: { etape: Extract<Etape, { type: 'reprise' }>;
           <span>{t.recit.onCorrige}</span>
         </EnteteDeBranche>
         <Liste etapes={correction.etapes} conteneur={correction.id} ctx={ctx} invite={correction.etapes.length ? t.recit.ensuite : t.recit.quelleCorrection} heritage={etape.acteur} />
-        <p className="mt-1 flex items-center gap-1.5 px-1.5 text-[12.5px] font-medium text-chaud">
+        <p className="mt-1 flex items-center gap-1.5 px-1.5 text-[13px] font-medium text-chaud">
           <Icone nom="rotate-ccw" taille={14} />
           {t.recit.onRecommence}
         </p>
@@ -808,7 +815,7 @@ const Sinon = ({ actif, t, surChange }: { actif: boolean; t: Textes; surChange: 
     aria-pressed={actif}
     title={actif ? t.recit.sinonRetirer : t.recit.sinonAide}
     onClick={() => surChange(!actif)}
-    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[12.5px] ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[13px] ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
       actif ? 'bg-accent-doux font-medium text-accent ring-accent' : 'text-encre-douce ring-trait hover:bg-feuille hover:text-encre'
     }`}
   >
@@ -841,7 +848,7 @@ const LeChemin = ({ etape, chemin, rang, ctx }: { etape: Etape; chemin: Chemin; 
         {deCourse ? (
           <>
             {/* Le symbole est une liste : une réponse (enveloppe), une date ou un délai (horloge), une condition (feuille lignée). */}
-            <span className="relative inline-flex shrink-0 items-center rounded-md transition-colors hover:bg-feuille has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent">
+            <span className="relative inline-flex shrink-0 items-center rounded-lg transition-colors hover:bg-feuille has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent">
               <Vignette genre={`attente-${deCourse.nature}`} taille={24} />
               <Icone nom="chevron-down" taille={12} className="text-encre-douce" />
               <select
@@ -914,7 +921,7 @@ const LesChemins = ({ etape, chemins, depuis = 0, invite, ctx }: { etape: Etape;
     <button
       type="button"
       onClick={() => ctx.gestes.ajouterChemin(etape.id)}
-      className="rounded-full px-2 py-0.5 text-[12.5px] font-medium text-accent transition-colors hover:bg-accent-doux"
+      className="rounded-full px-2 py-0.5 text-[13px] font-medium text-accent transition-colors hover:bg-accent-doux"
     >
       {invite}
     </button>
@@ -958,7 +965,7 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
   const nouvelle: Fin = ctx.enMemeTemps ? { libelle: '', arreteTout: true } : { libelle: '' };
   const option = 'flex cursor-pointer whitespace-nowrap items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent';
   return (
-    <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-1.5 text-[12.5px]">
+    <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-1.5 text-[13px]">
       <legend className="float-left mr-0.5 text-encre-douce">{'reponse' in chemin
           ? chemin.parDefaut && !chemin.reponse.trim()
             ? t.recit.apresLesAutresCas
@@ -966,7 +973,7 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
           : chemin.nature === 'echeance' || chemin.nature === 'message' || chemin.nature === 'condition'
             ? t.recit.apresEvenement(chemin.libelle)
             : t.recit.apresSecours}</legend>
-      <span className="inline-flex max-w-full flex-wrap rounded-[1.1rem] bg-feuille p-0.5 ring-1 ring-trait">
+      <span className="inline-flex max-w-full flex-wrap rounded-2xl bg-feuille p-0.5 ring-1 ring-trait">
         <label className={`${option} ${termine || rejoint ? 'text-encre-douce hover:text-encre' : 'bg-accent-doux font-medium text-accent'}`}>
           <input type="radio" name={nom} className="sr-only" checked={!termine && !rejoint} onChange={() => changerLaFin(null)} />
           <Icone nom="arrow-down" taille={13} />
@@ -1010,7 +1017,7 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
           value={visee !== null && rejoignables.has(visee) ? visee : ''}
           autoFocus={enChoix}
           onChange={(e) => e.target.value && rejoindre(e.target.value)}
-          className="blanc max-w-full min-w-0 cursor-pointer truncate pr-1 text-[13.5px] font-medium text-encre"
+          className="blanc max-w-full min-w-0 cursor-pointer truncate pr-1 text-[14px] font-medium text-encre"
         >
           <option value="">{t.recit.rejoindreLaquelle}</option>
           {[...parChemin].map(([ou, etapes]) => (
@@ -1031,7 +1038,7 @@ const Issue = ({ chemin, ctx }: { chemin: Extract<Chemin, { reponse: string }> |
           etiquette={echoue ? t.recit.echecDuCadreEtiquette : t.recit.issue}
           exemple={echoue ? t.recit.echecDuCadreExemple : t.recit.issueExemple}
           fort
-          className="text-[13.5px] text-encre"
+          className="text-[14px] text-encre"
           surChange={(libelle) => gestes.reformulerChemin(chemin.id, { fin: { ...fin, libelle } })}
         />
       )}
@@ -1157,7 +1164,7 @@ const LImprevu = ({ etape, imprevu, ctx }: { etape: EtapeABords; imprevu: Imprev
       )}
       <Liste etapes={imprevu.etapes} conteneur={imprevu.id} ctx={ctx} invite={imprevu.etapes.length ? t.recit.ensuite : mots.invite} heritage={etape.acteur} />
       {aCote ? (
-        <p data-relance-faite className="mt-1.5 flex items-center gap-1.5 px-1.5 text-[12.5px] text-encre-douce">
+        <p data-relance-faite className="mt-1.5 flex items-center gap-1.5 px-1.5 text-[13px] text-encre-douce">
           <Vignette genre="fin" taille={15} />
           {imprevu.nature === 'escalade'
             ? t.recit.escaladeTraitee
@@ -1286,7 +1293,7 @@ const LesNotes = ({ notes, ctx }: { notes: readonly NoteDEtape[]; ctx: Contexte 
 };
 
 /** Une pastille sous l'étape : une des questions, ou un des mots qui la précisent. */
-const PASTILLE = 'inline-flex items-center gap-1.5 rounded-full bg-feuille py-1 pr-3 pl-1.5 text-[12.5px] font-medium ring-1 ring-trait transition-colors';
+const PASTILLE = 'inline-flex items-center gap-1.5 rounded-full bg-feuille py-1 pr-3 pl-1.5 text-[13px] font-medium ring-1 ring-trait transition-colors';
 const TEINTES = {
   accent: 'text-accent hover:bg-accent-doux hover:ring-accent/40',
   chaud: 'text-chaud hover:bg-chaud-doux hover:ring-chaud/40',
@@ -1497,7 +1504,7 @@ const Questions = ({ etape, ctx }: { etape: Etape; ctx: Contexte }) => {
       </div>
       {choisie && (
         <div role="group" aria-label={choisie.texte} data-mots className={`apparait mt-1.5 rounded-2xl px-2.5 py-2 ${choisie.teinte === 'chaud' ? 'bg-chaud-doux' : 'bg-creux'}`}>
-          <p className="mb-1.5 text-[12.5px] text-encre-douce">{choisie.invite}</p>
+          <p className="mb-1.5 text-[13px] text-encre-douce">{choisie.invite}</p>
           <div className="flex flex-wrap gap-1.5">
             {choisie.mots.map((mot) => (
               <button
@@ -1580,10 +1587,10 @@ const ChangerEn = ({ etape, ctx, acteurDAvant, fermer }: { etape: Etape; ctx: Co
           ))}
         </ul>
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" onClick={() => changer(aValider.geste)} className="rounded-full bg-feuille px-3 py-1 text-[12.5px] font-medium text-chaud ring-1 ring-chaud/50 hover:ring-chaud">
+          <button type="button" onClick={() => changer(aValider.geste)} className={BORDE_PETIT}>
             {t.recit.changerQuandMeme}
           </button>
-          <button type="button" onClick={fermer} className="rounded-full bg-feuille px-3 py-1 text-[12.5px] font-medium text-encre ring-1 ring-trait hover:ring-encre/40">
+          <button type="button" onClick={fermer} className={DISCRET_PETIT}>
             {t.recit.garderLEtape}
           </button>
         </div>
@@ -1747,6 +1754,7 @@ const Ligne = ({ etape, rang, total, conteneur, ctx, acteurDAvant }: { etape: Et
       {etape.type === 'sous-processus' && <LeSousProcessus etape={etape} ctx={ctx} />}
       {etape.type === 'activite' && etape.documents && <LesDocuments documents={etape.documents} ctx={ctx} />}
       {etape.notes && <LesNotes notes={etape.notes} ctx={ctx} />}
+      <EnPlus etape={etape.id} ctx={ctx} />
       {aDesBords(etape) && (etape.imprevus ?? []).length > 0 && (
         <ul className={`${SOUS} mt-2 grid min-w-0 gap-2`}>
           {(etape.imprevus ?? []).map((imprevu) => (
@@ -1756,7 +1764,7 @@ const Ligne = ({ etape, rang, total, conteneur, ctx, acteurDAvant }: { etape: Et
       )}
       {chemins.length > 0 && (
         <div className={`${SOUS} mt-2 min-w-0`}>
-          {etape.type === 'inclusive' && <p className="mb-1.5 px-1.5 text-[12.5px] leading-snug text-encre-douce">{t.recit.inclusiveAide}</p>}
+          {etape.type === 'inclusive' && <p className="mb-1.5 px-1.5 text-[13px] leading-snug text-encre-douce">{t.recit.inclusiveAide}</p>}
           <LesChemins
             etape={etape}
             chemins={chemins}
@@ -1774,6 +1782,14 @@ const Ligne = ({ etape, rang, total, conteneur, ctx, acteurDAvant }: { etape: Et
     </li>
   );
 };
+
+/** Ce qu'une page bâtie sur l'atelier ajoute sous l'étape : y cliquer ne change pas l'étape choisie. */
+const EnPlus = ({ etape, ctx }: { etape: Id; ctx: Contexte }) =>
+  ctx.sousLEtape ? (
+    <div data-en-plus className={`${SOUS} mt-2 min-w-0 empty:hidden`} onClick={(e) => e.stopPropagation()} onFocus={(e) => e.stopPropagation()}>
+      {ctx.sousLEtape(etape)}
+    </div>
+  ) : null;
 
 /** Une suite d'étapes sur son fil, terminée par la perle vide de l'étape qui vient. */
 const Liste = ({
@@ -1834,9 +1850,9 @@ const ChoixDeBorne = <N extends string>({
 }) => {
   const option = 'flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent';
   return (
-    <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px]">
+    <fieldset className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
       <legend className="float-left mr-0.5 text-encre-douce">{legende}</legend>
-      <span className="inline-flex flex-wrap rounded-[1.1rem] bg-feuille p-0.5 ring-1 ring-trait">
+      <span className="inline-flex flex-wrap rounded-2xl bg-feuille p-0.5 ring-1 ring-trait">
         {choix.map((c) => (
           <label key={c.valeur} className={`${option} ${actuelle === c.valeur ? 'bg-accent-doux font-medium text-accent' : c.empeche ? 'cursor-not-allowed text-encre-douce opacity-50' : 'text-encre-douce hover:text-encre'}`}>
             <input type="radio" name={nom} className="sr-only" checked={actuelle === c.valeur} disabled={c.empeche} onChange={(e) => surChoix(c.valeur, e.currentTarget)} />
@@ -1903,7 +1919,7 @@ const Borne = ({ champ, ctx }: { champ: 'declencheur' | 'resultat'; ctx: Context
             genre={champ === 'resultat' ? GENRE_DE_LA_FIN[ctx.processus.natureDuResultat ?? 'aucune'] : GENRE_DU_DEBUT[ctx.processus.natureDuDeclencheur ?? 'aucune']} taille={32} choisi={ctx.borneChoisie === champ} />
         </div>
         <div className="min-w-0">
-          <p className={`text-[11.5px] font-semibold uppercase tracking-[0.07em] ${champ === 'declencheur' ? 'text-[var(--sym-debut)]' : 'text-[var(--sym-fin)]'}`}>{invite}</p>
+          <p className={`text-[12px] font-semibold uppercase tracking-[0.07em] ${champ === 'declencheur' ? 'text-[var(--sym-debut)]' : 'text-[var(--sym-fin)]'}`}>{invite}</p>
           <Texte valeur={ctx.processus[champ]} etiquette={invite} exemple={exemple} className={ACTION} surChange={(v) => ctx.surCadre({ [champ]: v })} />
           {champ === 'declencheur' ? <NatureDuDebut ctx={ctx} /> : <NatureDeLaFin ctx={ctx} />}
           {(champ === 'declencheur' ? ctx.processus.natureDuDeclencheur === 'message' : ctx.processus.natureDuResultat === 'message') && (
@@ -1996,6 +2012,7 @@ const LeMoment = ({ moment, ctx }: { moment: ATOutMoment; ctx: Contexte }) => {
         ))}
       </div>
       {moment.notes && <LesNotes notes={moment.notes} ctx={ctx} />}
+      <EnPlus etape={moment.id} ctx={ctx} />
       <Liste
         etapes={contenu.etapes}
         conteneur={contenu.id}
@@ -2003,7 +2020,7 @@ const LeMoment = ({ moment, ctx }: { moment: ATOutMoment; ctx: Contexte }) => {
         invite={contenu.etapes.length ? t.recit.ensuite : t.recit.queFaitOnSiCelaArrive}
         heritage=""
       />
-      <p data-moment-fini className="mt-1.5 flex items-center gap-1.5 px-1.5 text-[12.5px] text-encre-douce">
+      <p data-moment-fini className="mt-1.5 flex items-center gap-1.5 px-1.5 text-[13px] text-encre-douce">
         <Vignette genre="fin" taille={15} />
         {t.recit.momentFini[effet]}
       </p>
@@ -2061,7 +2078,7 @@ const Intervenants = ({ ctx }: { ctx: Contexte }) => {
                 epingler(fixe === nom ? null : nom);
                 ctx.surMontrerActeur(fixe === nom ? null : nom);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ring-1 transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[13px] font-medium ring-1 transition-colors ${
                 fixe === nom || ctx.acteurMontre === nom ? 'bg-feuille text-encre ring-trait-fort shadow-feuille' : 'bg-feuille/60 text-encre-douce ring-trait hover:text-encre'
               }`}
             >
@@ -2079,7 +2096,7 @@ const Intervenants = ({ ctx }: { ctx: Contexte }) => {
                 e.stopPropagation();
                 ctx.surRenommer(fixe);
               }}
-              className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-left text-[12.5px] font-medium text-accent hover:bg-accent-doux"
+              className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-left text-[13px] font-medium text-accent hover:bg-accent-doux"
             >
               <Icone nom="pencil" taille={12} />
               {t.renommer.ouvrirPour(t.cite(fixe))}
@@ -2140,10 +2157,10 @@ export const Recit = (props: Proprietes) => {
         ))}
       </datalist>
       <div ref={entete} className="entete-collante sticky top-0 z-20 -mx-5 mt-5 px-5 pt-3 pb-2.5">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.zones.titreRecit}</h2>
+        <h2 className="text-[12px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.zones.titreRecit}</h2>
         <Intervenants ctx={ctx} />
       </div>
-      {vide && <p className="mt-1 mb-1 max-w-prose rounded-2xl bg-accent-doux/60 px-4 py-3 text-[13.5px] leading-relaxed text-encre">{t.recit.accueil}</p>}
+      {vide && <p className="mt-1 mb-1 max-w-prose rounded-2xl bg-accent-doux/60 px-4 py-3 text-[14px] leading-relaxed text-encre">{t.recit.accueil}</p>}
       <Liste
         etapes={ctx.processus.etapes}
         conteneur="racine"
@@ -2156,8 +2173,8 @@ export const Recit = (props: Proprietes) => {
       <CeQuiPeutArriver ctx={ctx} />
       {ctx.processus.etapes.length > 1 && (
         <p className="mt-3 pl-1.5 text-[12px] text-encre-douce">
-          <kbd className="rounded border border-trait bg-feuille px-1 font-sans text-[11px]">{t.recit.toucheAlt}</kbd> + <kbd className="rounded border border-trait bg-feuille px-1 font-sans text-[11px]">↑</kbd>
-          <kbd className="ml-0.5 rounded border border-trait bg-feuille px-1 font-sans text-[11px]">↓</kbd> {t.recit.raccourci}
+          <kbd className="rounded border border-trait bg-feuille px-1 font-sans text-[12px]">{t.recit.toucheAlt}</kbd> + <kbd className="rounded border border-trait bg-feuille px-1 font-sans text-[12px]">↑</kbd>
+          <kbd className="ml-0.5 rounded border border-trait bg-feuille px-1 font-sans text-[12px]">↓</kbd> {t.recit.raccourci}
         </p>
       )}
     </div>

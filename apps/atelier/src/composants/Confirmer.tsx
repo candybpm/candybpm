@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { useTextes } from '../textes/langue';
+import { CHAMP, DISCRET, PRUDENCE } from './boutons';
 import { Icone } from './Icone';
 
 /**
@@ -31,7 +32,7 @@ export const Confirmer = ({ titre, explication, bouton, surConfirmer, surAnnuler
         }}
         className="apparait w-full max-w-md rounded-2xl border border-trait bg-feuille p-5 shadow-feuille"
       >
-        <h2 id={idTitre} className="flex items-center gap-2 text-[16px] font-semibold text-encre">
+        <h2 id={idTitre} className="flex items-center gap-2 text-[17px] font-semibold text-encre">
           <span className="grid h-8 w-8 place-items-center rounded-full bg-chaud-doux text-chaud">
             <Icone nom="triangle-alert" taille={17} />
           </span>
@@ -48,17 +49,17 @@ export const Confirmer = ({ titre, explication, bouton, surConfirmer, surAnnuler
             onChange={(e) => ecrire(e.target.value)}
             autoComplete="off"
             spellCheck={false}
-            className="mt-1.5 block w-full rounded-lg border border-trait bg-papier px-3 py-2 font-mono text-[14px] tracking-wider text-encre outline-none focus:border-chaud"
+            className={`${CHAMP} font-mono tracking-wider`}
           />
         </label>
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={surAnnuler} className="rounded-lg px-3 py-1.5 text-[13.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre">
+          <button type="button" onClick={surAnnuler} className={DISCRET}>
             {t.confirmer.annuler}
           </button>
           <button
             type="submit"
             disabled={!juste}
-            className="flex items-center gap-1.5 rounded-lg bg-chaud px-3 py-1.5 text-[13.5px] font-medium text-feuille transition-opacity hover:opacity-90 disabled:opacity-35"
+            className={PRUDENCE}
           >
             <Icone nom="trash-2" taille={15} />
             {bouton ?? t.confirmer.supprimer}

@@ -79,7 +79,7 @@ export const parcours = [
 
       // Pas à pas : le chemin par défaut est un choix, et le récit dit pourquoi on le suit.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
       await zone.getByRole('button', { name: 'Suivre le chemin par défaut : aucune autre réponse ne convient' }).click();
       await p.voir('aucune des autres réponses ne convient', zone);

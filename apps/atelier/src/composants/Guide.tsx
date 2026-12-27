@@ -5,10 +5,13 @@ import { HORS_CAPTURE } from '../adaptateurs/capture';
 import { ETAPES_DU_GUIDE, ON_Y_ECRIT, acquise, type EtapeDuGuide, type EtatDuGuide, type MemoireDuGuide, type Releve } from '../etat/guide';
 import { auMilieu, poser, type Boite, type Cote, type Pose } from '../etat/pose';
 import { useTextes } from '../textes/langue';
+import { DISCRET, GESTE, PLEIN } from './boutons';
 import { Icone } from './Icone';
+import { rendreLeFocusAuMenu } from './menu';
+import { Entree } from './MenuDEnTete';
 
 /**
- * Le guide, à la première visite et sous son bouton ensuite. Une fenêtre d'accueil dit ce qu'on va faire ; puis une
+ * Le guide, à la toute première visite et sous son bouton ensuite. Une fenêtre d'accueil dit ce qu'on va faire ; puis une
  * carte se pose à côté de ce qu'il faut toucher, et n'avance que lorsque le processus a réellement changé.
  * Rien n'est bloqué : toute la page reste utilisable, on peut passer une étape ou quitter à tout moment.
  */
@@ -226,8 +229,6 @@ const Dessin = ({ lignes }: { lignes: readonly string[] }) => (
   </svg>
 );
 
-const DISCRET = 'rounded-full px-3.5 py-1.5 text-[13.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre';
-const PRINCIPAL = 'bouton-sucre rounded-full px-4 py-2 text-[13.5px] font-semibold text-white';
 
 /** La fenêtre d'accueil : une idée, trois promesses, un bouton. Échap, « Plus tard » ou un clic à côté la referment. */
 const Accueil = ({ enCours, surCommencer, surReprendre, surFermer }: { enCours: boolean; surCommencer: () => void; surReprendre: () => void; surFermer: () => void }) => {
@@ -260,21 +261,21 @@ const Accueil = ({ enCours, surCommencer, surReprendre, surFermer }: { enCours: 
         aria-labelledby={idTitre}
         aria-describedby={idTexte}
         onClick={(e) => e.stopPropagation()}
-        className="guide-accueil relative w-full max-w-[33rem] overflow-hidden rounded-3xl border border-trait bg-feuille shadow-feuille"
+        className="guide-accueil relative w-full max-w-[33rem] overflow-hidden rounded-[20px] border border-trait bg-feuille shadow-feuille"
       >
         <div className="ruban-sucre h-1.5" />
-        <button type="button" onClick={surFermer} aria-label={t.guide.accueil.fermer} title={t.guide.accueil.fermer} className="absolute right-3 top-4 grid h-8 w-8 place-items-center rounded-full text-encre-douce hover:bg-creux hover:text-encre">
+        <button type="button" onClick={surFermer} aria-label={t.guide.accueil.fermer} title={t.guide.accueil.fermer} className="absolute right-3 top-4 grid h-8 w-8 place-items-center rounded-lg text-encre-douce hover:bg-creux hover:text-encre">
           <Icone nom="x" taille={17} />
         </button>
         <div className="px-6 pt-5 pb-5 sm:px-7">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-encre-douce">{t.guide.accueil.surtitre}</p>
-          <h2 id={idTitre} className="mt-1 pr-8 text-[23px] font-semibold leading-tight tracking-tight text-encre">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-encre-douce">{t.guide.accueil.surtitre}</p>
+          <h2 id={idTitre} className="mt-1 pr-8 text-[24px] font-semibold leading-tight tracking-tight text-encre">
             {t.guide.accueil.titre}
           </h2>
           <div className="mt-4 rounded-2xl border border-trait bg-papier px-3 py-2">
             <Dessin lignes={t.guide.accueil.recit} />
           </div>
-          <p id={idTexte} className="mt-4 text-[14.5px] leading-relaxed text-encre">
+          <p id={idTexte} className="mt-4 text-[15px] leading-relaxed text-encre">
             {t.guide.accueil.texte}
           </p>
           <ol className="mt-3 grid gap-1.5">
@@ -291,13 +292,13 @@ const Accueil = ({ enCours, surCommencer, surReprendre, surFermer }: { enCours: 
             {t.guide.accueil.essai} {t.guide.accueil.retrouver}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-            <span className="mr-auto text-[12.5px] text-encre-douce">{t.guide.accueil.duree}</span>
+            <span className="mr-auto text-[13px] text-encre-douce">{t.guide.accueil.duree}</span>
             {enCours ? (
               <>
                 <button type="button" onClick={surCommencer} className={DISCRET}>
                   {t.guide.accueil.recommencer}
                 </button>
-                <button ref={principal} type="button" onClick={surReprendre} className={PRINCIPAL}>
+                <button ref={principal} type="button" onClick={surReprendre} className={PLEIN}>
                   {t.guide.accueil.reprendre}
                 </button>
               </>
@@ -306,7 +307,7 @@ const Accueil = ({ enCours, surCommencer, surReprendre, surFermer }: { enCours: 
                 <button type="button" onClick={surFermer} className={DISCRET}>
                   {t.guide.accueil.plusTard}
                 </button>
-                <button ref={principal} type="button" onClick={surCommencer} className={PRINCIPAL}>
+                <button ref={principal} type="button" onClick={surCommencer} className={PLEIN}>
                   {t.guide.accueil.commencer}
                 </button>
               </>
@@ -323,6 +324,8 @@ export interface PropsDuGuide {
   /** Le processus ouvert, et ce que l'écran en relève. */
   readonly processus: Processus | undefined;
   readonly releve: Releve;
+  /** Vrai : rien n'est à enregistrer soi-même, et le guide le dit autrement. */
+  readonly enContinu?: boolean;
   /** Le nom d'un processus de l'atelier ; `null` s'il n'y est plus. */
   readonly nomDe: (id: Id) => string | null;
   /** Ouvre un processus d'essai, vide, et rend son identifiant. */
@@ -332,11 +335,13 @@ export interface PropsDuGuide {
   readonly surEtape: (etape: EtapeDuGuide) => void;
 }
 
-/** Le bouton de l'en-tête, la fenêtre d'accueil et la carte qui suit les gestes. */
-export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surRevenir, surEtape }: PropsDuGuide) => {
+/** L'entrée du menu, la fenêtre d'accueil et la carte qui suit les gestes. */
+export const Guide = ({ memoire, processus, releve, enContinu = false, nomDe, surCommencer, surRevenir, surEtape }: PropsDuGuide) => {
   const t = useTextes();
   const [etat, changerSeul] = useState<EtatDuGuide>(memoire.relire);
   const [accueil, montrerLAccueil] = useState(etat.statut === 'neuf');
+  // Un guide laissé en route à une visite précédente attend sous son bouton : il ne revient pas de lui-même.
+  const [enAttente, mettreEnAttente] = useState(etat.statut === 'en-cours');
   const changer = useCallback(
     (suivant: EtatDuGuide) => {
       changerSeul(suivant);
@@ -344,6 +349,10 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
     },
     [memoire],
   );
+  // Montré, c'est vu : même si on recharge ou ferme la page sans y répondre, l'accueil ne s'impose plus.
+  useEffect(() => {
+    if (etat.statut === 'neuf') changer({ statut: 'passe', etape: 0, processusId: null });
+  }, [etat.statut, changer]);
   const bouton = useRef<HTMLButtonElement>(null);
   const carte = useRef<HTMLElement>(null);
   const [depart, noterLeDepart] = useState<{ cle: string; releve: Releve } | null>(null);
@@ -352,9 +361,9 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
 
   const enCours = etat.statut === 'en-cours';
   const essai = enCours && etat.processusId !== null ? nomDe(etat.processusId) : null;
-  const suit = enCours && processus?.id === etat.processusId;
+  const suit = enCours && !enAttente && processus?.id === etat.processusId;
   const courante = enCours ? ETAPES_DU_GUIDE[etat.etape] : undefined;
-  const bravo = enCours && courante === undefined;
+  const bravo = enCours && !enAttente && courante === undefined;
   const cibles = courante && suit && !accueil ? ciblesDe(courante, processus) : [];
   const vue = useVue(cibles, carte, bravo);
   const total = ETAPES_DU_GUIDE.length;
@@ -399,6 +408,7 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
   const commencer = () => {
     const processusId = surCommencer();
     montrerLAccueil(false);
+    mettreEnAttente(false);
     noterLeDepart(null);
     changer({ statut: 'en-cours', etape: 0, processusId });
     surEtape('nom');
@@ -407,38 +417,36 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
   };
   const fermerLAccueil = () => {
     montrerLAccueil(false);
-    if (etat.statut === 'neuf') changer({ statut: 'passe', etape: 0, processusId: null });
-    bouton.current?.focus();
+    rendreLeFocusAuMenu(bouton.current);
   };
   const quitter = (statut: 'fini' | 'passe') => {
     changer({ statut, etape: 0, processusId: null });
-    bouton.current?.focus();
+    rendreLeFocusAuMenu(bouton.current);
   };
 
   const mots = courante ? (t.guide.etapes[courante] as { titre: string; texte: string } & Record<string, string>) : null;
-  const consigne = mots ? ((vue?.cible ? mots[vue.cible] : undefined) ?? mots.texte) : '';
+  const consigne = mots ? ((vue?.cible && vue.cible !== 'texte' ? mots[vue.cible] : undefined) ?? (enContinu ? mots.texteEnContinu : undefined) ?? mots.texte) : '';
   const pose = vue?.pose;
 
   return (
     <>
-      <button ref={bouton} type="button" onClick={() => montrerLAccueil(true)} title={t.guide.boutonAide} aria-label={t.guide.bouton} aria-haspopup="dialog" className="bouton-guide" data-en-cours={enCours || undefined}>
-        <Icone nom="compass" />
-        <span className="hidden min-[480px]:inline">{t.guide.bouton}</span>
-      </button>
+      <Entree refBouton={bouton} icone="compass" titre={t.guide.bouton} aide={t.guide.boutonAide} attributs={{ 'aria-haspopup': 'dialog', 'data-en-cours': enCours ? '' : undefined }} surClic={() => montrerLAccueil(true)} />
       {accueil &&
         createPortal(
           <Accueil
-            enCours={enCours && !bravo}
+            enCours={courante !== undefined}
             surCommencer={commencer}
             surReprendre={() => {
               montrerLAccueil(false);
-              if (etat.processusId !== null && !suit) surRevenir(etat.processusId);
+              mettreEnAttente(false);
+              if (etat.processusId !== null && processus?.id !== etat.processusId) surRevenir(etat.processusId);
             }}
             surFermer={fermerLAccueil}
           />,
           document.body,
         )}
       {enCours &&
+        !enAttente &&
         !accueil &&
         createPortal(
           <>
@@ -465,11 +473,11 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
                 <span className="guide-pastille">
                   <Icone nom={bravo ? 'party-popper' : 'compass'} taille={14} />
                 </span>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-encre-douce">
+                <p className="text-[12px] font-semibold uppercase tracking-[0.09em] text-encre-douce">
                   {t.guide.zone}
                   {courante && <span className="font-medium normal-case tracking-normal"> · {t.guide.progression(etat.etape + 1, total)}</span>}
                 </p>
-                <button type="button" onClick={() => quitter(bravo ? 'fini' : 'passe')} title={t.guide.quitter} aria-label={t.guide.quitter} className="-mr-1.5 ml-auto grid h-7 w-7 place-items-center rounded-full text-encre-douce hover:bg-creux hover:text-encre">
+                <button type="button" onClick={() => quitter(bravo ? 'fini' : 'passe')} title={t.guide.quitter} aria-label={t.guide.quitter} className="-mr-1.5 ml-auto grid h-7 w-7 place-items-center rounded-lg text-encre-douce hover:bg-creux hover:text-encre">
                   <Icone nom="x" taille={15} />
                 </button>
               </div>
@@ -480,19 +488,19 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
               </ol>
               {bravo ? (
                 <div key="fin" className="apparait">
-                  <h2 className="text-[16px] font-semibold leading-snug tracking-tight text-encre">{t.guide.fin.titre}</h2>
-                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-encre">{t.guide.fin.texte}</p>
+                  <h2 className="text-[17px] font-semibold leading-snug tracking-tight text-encre">{t.guide.fin.titre}</h2>
+                  <p className="mt-1.5 text-[14px] leading-relaxed text-encre">{t.guide.fin.texte}</p>
                   <div className="mt-3 flex justify-end">
-                    <button type="button" onClick={() => quitter('fini')} className={PRINCIPAL}>
+                    <button type="button" onClick={() => quitter('fini')} className={PLEIN}>
                       {t.guide.fin.fermer}
                     </button>
                   </div>
                 </div>
               ) : !suit ? (
                 <div key="ailleurs" className="apparait">
-                  <p className="text-[13.5px] leading-relaxed text-encre">{t.guide.ailleurs(t.cite(essai?.trim() || t.sansNom))}</p>
+                  <p className="text-[14px] leading-relaxed text-encre">{t.guide.ailleurs(t.cite(essai?.trim() || t.sansNom))}</p>
                   <div className="mt-3 flex justify-end">
-                    <button type="button" onClick={() => etat.processusId !== null && surRevenir(etat.processusId)} className={PRINCIPAL}>
+                    <button type="button" onClick={() => etat.processusId !== null && surRevenir(etat.processusId)} className={PLEIN}>
                       {t.guide.revenir}
                     </button>
                   </div>
@@ -500,17 +508,17 @@ export const Guide = ({ memoire, processus, releve, nomDe, surCommencer, surReve
               ) : (
                 mots && (
                   <div key={courante} className="apparait">
-                    <h2 className="text-[16px] font-semibold leading-snug tracking-tight text-encre">{mots.titre}</h2>
-                    <p key={vue?.cible ?? ''} className="apparait mt-1.5 text-[13.5px] leading-relaxed text-encre">
+                    <h2 className="text-[17px] font-semibold leading-snug tracking-tight text-encre">{mots.titre}</h2>
+                    <p key={vue?.cible ?? ''} className="apparait mt-1.5 text-[14px] leading-relaxed text-encre">
                       {consigne}
                     </p>
                     <div className="mt-3 flex items-center justify-end gap-1">
                       {courante === 'garder' ? (
-                        <button type="button" onClick={() => avancer(false)} className={PRINCIPAL}>
+                        <button type="button" onClick={() => avancer(false)} className={PLEIN}>
                           {t.guide.terminer}
                         </button>
                       ) : (
-                        <button type="button" onClick={() => avancer(false)} className="rounded-full px-2.5 py-1 text-[12.5px] font-medium text-encre-douce hover:bg-creux hover:text-encre">
+                        <button type="button" onClick={() => avancer(false)} className={GESTE}>
                           {t.guide.passer}
                         </button>
                       )}

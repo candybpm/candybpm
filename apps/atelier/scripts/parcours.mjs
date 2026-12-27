@@ -64,7 +64,10 @@ const outils = (onglet, id) => {
     choisirProcessus: async (nom) => {
       await onglet.getByRole('combobox', { name: /^(Processus|Process)$/ }).click();
       await onglet.getByRole('listbox').getByRole('option', { name: nom }).first().click();
-      await onglet.waitForTimeout(300);
+      // Le passage d'un processus à l'autre s'anime : on attend qu'il ait fini, comme le ferait une personne.
+      await onglet.waitForTimeout(80);
+      await onglet.waitForFunction(() => !document.documentElement.dataset.bascule);
+      await onglet.waitForTimeout(200);
     },
     /** Le schéma, et un de ses symboles, par le nom que lit un lecteur d'écran. */
     schema: () => onglet.locator('svg[role="group"]').first(),
@@ -100,7 +103,7 @@ const outils = (onglet, id) => {
       await onglet.waitForTimeout(200);
     },
     /** Le panneau du pas à pas, une fois lancé. */
-    zoneDuDeroulement: () => onglet.locator('[aria-label="Dérouler le processus"], [aria-label="Step through the process"]').first(),
+    zoneDuDeroulement: () => onglet.locator('[aria-label="Vérifier le processus pas à pas"], [aria-label="Check the process step by step"]').first(),
     attendre: (ms) => onglet.waitForTimeout(ms),
   };
   return p;

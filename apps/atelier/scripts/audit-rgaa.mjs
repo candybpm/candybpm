@@ -10,6 +10,7 @@
  *
  * Le résultat s'écrit dans audit.json ; le script échoue s'il reste une violation ou un contrôle en défaut.
  */
+import { dansCeProcessus, dansLeMenu } from './barre.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -76,6 +77,8 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   const choisirProcessus = async (re) => {
     await onglet.getByRole('combobox', { name: /^(Processus|Process)$/ }).click();
     await onglet.getByRole('listbox').getByRole('option', { name: re }).click();
+    await onglet.waitForTimeout(80);
+    await onglet.waitForFunction(() => !document.documentElement.dataset.bascule);
     await onglet.waitForTimeout(300);
   };
 
@@ -113,19 +116,19 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await onglet.getByRole('button', { name: /^(Annuler|Undo)$/ }).click();
 
   await choisirProcessus(/Accueillir|Welcome/);
-  await onglet.getByRole('button', { name: /Dérouler pas à pas|Step through/ }).click();
+  await onglet.getByRole('button', { name: /Vérifier pas à pas|Check step by step/ }).click();
   await onglet.waitForTimeout(300);
   await auditer(onglet, `${theme} · déroulement`);
   await onglet.keyboard.press('Escape');
 
-  await onglet.locator('summary', { hasText: /^(Exporter|Export)\b/ }).click();
+  await onglet.locator('[data-menu="processus"] > summary').click();
   await onglet.waitForTimeout(200);
-  await auditer(onglet, `${theme} · menu d'export`);
+  await auditer(onglet, `${theme} · menu Ce processus`);
   await onglet.keyboard.press('Escape');
 
-  await onglet.locator('summary', { hasText: /^(Fichier|File)\b/ }).click();
+  await onglet.locator('[data-menu="menu"] > summary').click();
   await onglet.waitForTimeout(300);
-  await auditer(onglet, `${theme} · menu Fichier`);
+  await auditer(onglet, `${theme} · menu au bout de la barre`);
   await onglet.keyboard.press('Escape');
 
   await onglet.locator('header summary', { hasText: /^v\d/ }).click();
@@ -134,7 +137,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await onglet.keyboard.press('Escape');
 
   // Le guide : sa fenêtre d'accueil, puis la carte posée contre le nom à écrire. On quitte, et l'on revient à l'exemple.
-  await onglet.getByRole('button', { name: 'Guide', exact: true }).click();
+  await dansLeMenu(onglet, 'Guide');
   await onglet.waitForTimeout(3400);
   await auditer(onglet, `${theme} · accueil du guide`);
   await onglet.getByRole('dialog').getByRole('button', { name: /^(Commencer le guide|Start the guide)$/ }).click();
@@ -157,7 +160,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await auditer(onglet, `${theme} · avis, le mail préparé`);
   await onglet.keyboard.press('Escape');
 
-  await onglet.getByRole('button', { name: /^(Supprimer|Delete)$/ }).click();
+  await dansCeProcessus(onglet, /^(Supprimer|Delete)$/);
   await onglet.waitForTimeout(200);
   await auditer(onglet, `${theme} · confirmation`);
   await onglet.keyboard.press('Escape');
@@ -220,7 +223,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   await auditer(onglet, `${theme} · conseils écartés`);
 
   // 8.7 : changer de langue change celle de la page.
-  await onglet.getByRole('button', { name: fr ? /English/i : /français/i }).first().click();
+  await dansLeMenu(onglet, fr ? /English/i : /français/i);
   await onglet.waitForTimeout(300);
   const autre = await onglet.evaluate(() => document.documentElement.lang);
   if (autre === lang) defauts.push(`${theme} : la langue de la page ne suit pas celle de l'interface (${lang} → ${autre}) (8.7)`);
@@ -331,7 +334,7 @@ for (const [theme, langue] of [['light', 'fr-FR'], ['dark', 'en-GB']]) {
   const onglet = await contexte.newPage();
   await onglet.goto(page);
   await onglet.waitForTimeout(400);
-  await onglet.getByRole('button', { name: /Dérouler pas à pas/ }).click();
+  await onglet.getByRole('button', { name: /Vérifier pas à pas/ }).click();
   await onglet.waitForTimeout(300);
   const animees = await onglet.evaluate(() =>
     [...document.querySelectorAll('*')]

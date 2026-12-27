@@ -46,7 +46,7 @@ export const parcours = [
       p.verifier(apres === avant + 1, `Le schéma devait dessiner la nouvelle activité malgré le conseil ; ${avant} → ${apres} rectangles « Faire le bilan d’intégration ».`);
       await p.nePasVoir('Ce que le schéma ne peut pas encore dire juste');
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       p.verifier(await p.zoneDuDeroulement().isVisible(), 'Le pas à pas devait se lancer malgré le conseil.');
     },
   },

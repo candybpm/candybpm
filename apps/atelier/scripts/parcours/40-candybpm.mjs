@@ -1,4 +1,5 @@
 /** Le nom candyBPM et son logo : une version par ambiance, transparente ; l'anneau dans l'onglet. */
+import { dansLeMenu } from '../barre.mjs';
 
 /** La version du logo qui se voit, s'il est construit dans la page : son nom et son ambiance. */
 const logoVisible = (onglet) =>
@@ -33,7 +34,7 @@ export const parcours = [
       await p.capture('jour', onglet.locator('header'));
 
       // La nuit, la version où « BPM » s'éclaircit prend la place.
-      await onglet.getByRole('button', { name: /mode nuit|nuit/i }).first().click();
+      await dansLeMenu(onglet, /mode nuit|nuit/i);
       await p.attendre(200);
       vus = await logoVisible(onglet);
       p.verifier(vus.length === 1 && vus[0].ambiance === 'nuit', `La nuit, seul le logo de la nuit devait se voir ; vu : ${JSON.stringify(vus)}.`);

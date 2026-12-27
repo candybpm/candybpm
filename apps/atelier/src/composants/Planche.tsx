@@ -70,7 +70,7 @@ export const Planche = ({ presents, surFermer }: { presents: ReadonlySet<CleDeLe
             <h2 id={idTitre} className="text-[17px] font-semibold text-encre">
               {t.planche.titre}
             </h2>
-            <p id={idTexte} className="mt-0.5 text-[13.5px] leading-relaxed text-encre-douce">
+            <p id={idTexte} className="mt-0.5 text-[14px] leading-relaxed text-encre-douce">
               {t.planche.explication}
             </p>
           </div>
@@ -92,8 +92,8 @@ export const Planche = ({ presents, surFermer }: { presents: ReadonlySet<CleDeLe
                       <button type="button" aria-expanded={deplie} onClick={() => ouvrir(deplie ? null : s.cle)} className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left">
                         <VignetteDeCle cle={s.cle} taille={38} />
                         <span className="min-w-0">
-                          <span className="block text-[13.5px] font-medium text-encre">{t.planche.mots[s.cle]}</span>
-                          <span className="block text-[12.5px] text-encre-douce">{s.symbole}</span>
+                          <span className="block text-[14px] font-medium text-encre">{t.planche.mots[s.cle]}</span>
+                          <span className="block text-[13px] text-encre-douce">{s.symbole}</span>
                           {presents.has(s.cle) && <span className="block text-[12px] font-medium text-accent">{t.planche.present}</span>}
                         </span>
                       </button>

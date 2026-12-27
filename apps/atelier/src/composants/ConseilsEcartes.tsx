@@ -21,7 +21,7 @@ export const ConseilsEcartes = ({
   const t = useTextes();
   if (!ecartes.length) return null;
   return (
-    <details data-conseils-ecartes className="mt-4 rounded-2xl border border-trait px-4 py-2.5 text-[12.5px] leading-relaxed" onClick={(e) => e.stopPropagation()}>
+    <details data-conseils-ecartes className="mt-4 rounded-2xl border border-trait px-4 py-2.5 text-[13px] leading-relaxed" onClick={(e) => e.stopPropagation()}>
       <summary className="cursor-pointer font-medium text-encre-douce hover:text-encre">{t.coach.ecartes}</summary>
       <ul className="mt-1.5 grid gap-2">
         {ecartes.map(({ conseil, motif, date }) => {
@@ -46,7 +46,7 @@ export const ConseilsEcartes = ({
                 type="button"
                 aria-label={t.coach.retablirLeConseil(conseil.titre)}
                 onClick={() => surRetablir(conseil)}
-                className="shrink-0 rounded-md px-1.5 py-0.5 text-encre-douce ring-1 ring-trait transition-colors hover:bg-creux hover:text-encre"
+                className="shrink-0 rounded-lg px-1.5 py-0.5 text-encre-douce ring-1 ring-trait transition-colors hover:bg-creux hover:text-encre"
               >
                 {t.coach.retablir}
               </button>

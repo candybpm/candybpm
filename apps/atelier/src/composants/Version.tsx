@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useTextes, type Langue } from '../textes/langue';
 import { Icone } from './Icone';
+import { PLEIN } from './boutons';
 
 /** La version construite dans la page (vite.config.ts) ; dans les tests, il n'y en a pas. */
 const VERSION = typeof __VERSION__ === 'undefined' ? null : __VERSION__;
@@ -48,7 +49,7 @@ export const Version = ({ langue }: { langue: Langue }) => {
 
   return (
     <details ref={menu} className="group sm:relative">
-      <summary className="flex cursor-pointer list-none items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums tracking-wide text-encre-douce ring-1 ring-inset ring-trait transition-colors hover:bg-creux hover:text-encre group-open:bg-creux group-open:text-encre [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center rounded-full px-2 py-0.5 text-[12px] font-semibold tabular-nums tracking-wide text-encre-douce ring-1 ring-inset ring-trait transition-colors hover:bg-creux hover:text-encre group-open:bg-creux group-open:text-encre [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true">{t.version.pastille(NUMERO)}</span>
         <span className="sr-only">{t.version.nom(NUMERO)}</span>
       </summary>
@@ -57,19 +58,19 @@ export const Version = ({ langue }: { langue: Langue }) => {
         {/* Le ruban sucré de candyBPM, en haut de la carte : un trait sur toute la largeur, jamais sur le côté. */}
         <span aria-hidden="true" className="block h-[3px] w-full" style={{ background: 'linear-gradient(90deg, var(--sucre), var(--sucre-second) 55%, #4338ca)' }} />
         <div className="px-4 pb-4 pt-3.5">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-encre-douce">{t.version.titre}</p>
-          <p className="mt-0.5 text-[28px] font-semibold leading-tight tracking-tight tabular-nums text-encre">{NUMERO}</p>
-          <p className="text-[12.5px] text-encre-douce">
+          <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-encre-douce">{t.version.titre}</p>
+          <p className="mt-0.5 text-[24px] font-semibold leading-tight tracking-tight tabular-nums text-encre">{NUMERO}</p>
+          <p className="text-[13px] text-encre-douce">
             {VERSION ? t.version.construite(jourLisible(VERSION.construite, langue)) : t.version.developpement}
           </p>
-          <p className="mt-3 border-t border-trait pt-3 text-[12.5px] leading-snug text-encre-douce">{t.version.horsLigne}</p>
+          <p className="mt-3 border-t border-trait pt-3 text-[13px] leading-snug text-encre-douce">{t.version.horsLigne}</p>
           <a
             href={adresseDeVerification(NUMERO, langue)}
             target="_blank"
             rel="noopener noreferrer"
             title={t.version.verifierAide}
             onClick={() => menu.current?.removeAttribute('open')}
-            className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-accent px-3.5 py-2.5 text-[13.5px] font-medium text-feuille no-underline transition-opacity hover:opacity-90"
+            className={`${PLEIN} mt-3 w-full no-underline`}
           >
             <span>
               {t.version.verifier}
@@ -78,7 +79,7 @@ export const Version = ({ langue }: { langue: Langue }) => {
             <Icone nom="arrow-up-right" />
           </a>
           <p className="mt-2.5 text-[12px] leading-snug text-encre-douce">{t.version.avant}</p>
-          <p className="mt-3 border-t border-trait pt-3 text-[12.5px] leading-snug text-encre-douce">
+          <p className="mt-3 border-t border-trait pt-3 text-[13px] leading-snug text-encre-douce">
             <strong className="font-semibold text-encre">{conditions.titre}</strong> {conditions.texte}{' '}
             {conditions.lien && (
               <a href={conditions.lien.adresse} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap text-accent underline underline-offset-2">

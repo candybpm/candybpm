@@ -16,7 +16,7 @@ export const parcours = [
       // Le coach invite à rejouer un cas réel dès trois étapes.
       await p.voir('Rejouez un cas réel', recit);
 
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
       const champ = zone.getByRole('textbox', { name: 'Cas réel suivi' });
       p.verifier((await champ.getAttribute('placeholder')) === 'facultatif : quel cas réel ? (ex. facture Dupont du 2 décembre)', 'Le champ « Cas réel suivi » devait proposer « facultatif : quel cas réel ? (ex. facture Dupont du 2 décembre) ».');
@@ -88,7 +88,7 @@ export const parcours = [
       await p.voir('suivi jusqu’au bout', rejoues);
 
       // La procédure exportée contient une section « Cas réels rejoués ».
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const procedure = (await p.telecharger(() => onglet.getByRole('menuitem', { name: /La procédure rédigée/ }).or(onglet.getByRole('button', { name: /La procédure rédigée/ })).first().click())).contenu.replace(/[  ]/g, ' ');
       p.verifier(procedure.includes('## Cas réels rejoués'), 'La procédure devait contenir une section « Cas réels rejoués ».');
       p.verifier(/Facture Dupont du 2 décembre.*: écart constaté : on a relancé le fournisseur avant de payer/.test(procedure), 'La procédure devait dire l’écart constaté sur « Facture Dupont du 2 décembre ».');

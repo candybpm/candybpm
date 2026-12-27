@@ -136,7 +136,7 @@ export const parcours = [
     jouer: async (p) => {
       const { onglet } = p;
       await p.choisirProcessus(/^Payer un fournisseur/);
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const bpmn = await p.telecharger(() => onglet.getByRole('button', { name: /^Le schéma en BPMN 2\.0/ }).click());
       p.verifier(bpmn.nom === 'payer-un-fournisseur.bpmn', `Le fichier devait s'appeler payer-un-fournisseur.bpmn ; il s'appelle ${bpmn.nom}.`);
 

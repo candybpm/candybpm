@@ -48,7 +48,7 @@ export const parcours = [
 
       // 2. Le pas à pas propose les deux événements ; seul le chemin choisi est suivi.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
       const delai = await avancerJusqua(p, '« 5 jours sans accusé de réception » arrive en premier');
       p.verifier(await zone.getByRole('button', { name: '« Accusé de réception » arrive en premier' }).isVisible(), 'Le pas à pas devait proposer aussi « « Accusé de réception » arrive en premier ».');

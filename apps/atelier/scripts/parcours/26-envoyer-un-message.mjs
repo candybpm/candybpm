@@ -11,7 +11,7 @@ export const recit = (p) => p.onglet.getByRole('region', { name: /^(Le récit|Th
  * typographie française (avant « : », dans « » ) deviennent des espaces simples, pour comparer au texte attendu.
  */
 export const exporter = async (p, nom) => {
-  await p.onglet.locator('summary', { hasText: /^(Exporter|Export)\b/ }).click();
+  await p.onglet.locator('[data-menu="processus"] > summary').click();
   const fichier = await p.telecharger(() => p.onglet.getByRole('menuitem', { name: nom }).or(p.onglet.getByRole('button', { name: nom })).first().click());
   return { ...fichier, contenu: fichier.contenu.replace(/[  ]/g, ' ') };
 };
@@ -48,7 +48,7 @@ export const bandes = (p) =>
         nom: g.getAttribute('data-bande'),
         y: Number(r?.getAttribute('y')),
         h: Number(r?.getAttribute('height')),
-        texte: [...g.querySelectorAll('text')].map((t) => t.textContent).join(' '),
+        texte: [...(zone.querySelector(`[data-nom-de-bande="${CSS.escape(g.getAttribute('data-bande'))}"]`)?.querySelectorAll('text') ?? [])].map((t) => t.textContent).join(' '),
         infobulle: g.querySelector(':scope > title')?.textContent ?? null,
       };
     }),
@@ -88,7 +88,7 @@ export const parcours = [
 
       // 4 (pas à pas). Le jeton traverse l'envoi sans s'arrêter : le pas suivant propose aussitôt la course.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Acheteur envoie : « Bon de commande »')).click();
       await p.voir('Acheteur envoie le message : « Bon de commande ». L’enveloppe pleine laisse passer le jeton aussitôt');
       const zone = p.zoneDuDeroulement();

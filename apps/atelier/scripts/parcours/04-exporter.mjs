@@ -1,4 +1,5 @@
 /** PR #6 : exporter le schéma en BPMN 2.0, processus appelés compris, et la procédure rédigée dans la langue de l'écran. */
+import { dansLeMenu } from '../barre.mjs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -19,13 +20,40 @@ const contreLesSchemas = (chemin) => {
   }
 };
 
-/** Ouvre « Exporter ▾ » et choisit une entrée ; rend le fichier téléchargé. */
+/** Ouvre « Ce processus » et choisit une entrée ; rend le fichier téléchargé. */
 const exporter = async (p, entree) => {
-  await p.onglet.locator('summary', { hasText: /^(Exporter|Export)\b/ }).click();
+  await p.onglet.locator('[data-menu="processus"] > summary').click();
   return p.telecharger(() => p.onglet.getByRole('button', { name: entree }).first().click());
 };
 
 export const parcours = [
+  {
+    id: 'P04 b',
+    ecran: { width: 1440, height: 900 },
+    titre: 'Un menu de l’en-tête ouvert efface les boutons posés sur le schéma ; ils reviennent quand il se referme, clavier compris',
+    jouer: async (p) => {
+      const { onglet } = p;
+      const bouton = onglet.getByRole('button', { name: 'Schéma en plein écran' });
+      const menu = onglet.locator('[data-menu="processus"] > summary');
+      const ouvert = () => menu.evaluate((s) => s.parentElement.open);
+      p.verifier(await bouton.isVisible(), 'Menu fermé, « Schéma en plein écran » devait se voir.');
+      await menu.click();
+      p.verifier(await bouton.isHidden(), 'Menu « Ce processus » ouvert, « Schéma en plein écran » ne devait pas dépasser à moitié du menu.');
+      await p.capture('menu-ouvert');
+      await onglet.keyboard.press('Escape');
+      p.verifier(await bouton.isVisible(), 'Après Échap, « Schéma en plein écran » devait revenir.');
+
+      // Au clavier : on ouvre, puis on traverse le menu jusqu'à en sortir.
+      await menu.focus();
+      await onglet.keyboard.press('Enter');
+      p.verifier(await ouvert(), 'Entrée devait ouvrir le menu « Ce processus ».');
+      await onglet.keyboard.press('Tab');
+      p.verifier(await ouvert(), 'Passer à la première entrée du menu ne devait pas le refermer.');
+      for (let i = 0; i < 12 && (await ouvert()); i += 1) await onglet.keyboard.press('Tab');
+      p.verifier(!(await ouvert()), 'Sortir du menu avec Tab devait le refermer.');
+      p.verifier(await bouton.isVisible(), 'Le menu quitté au clavier, « Schéma en plein écran » devait revenir.');
+    },
+  },
   {
     id: 'P04',
     titre: 'Exporter : le BPMN 2.0 valide avec ses processus appelés, la procédure en français puis en anglais',
@@ -60,7 +88,7 @@ export const parcours = [
         p.verifier(lisible(procedure.contenu).includes(lisible(attendu)), `La procédure française devait contenir « ${attendu} ».`);
 
       // En anglais, la procédure suit la langue de l'écran ; l'exemple, intact, aussi (P43).
-      await onglet.getByRole('button', { name: 'EN — Switch to English' }).click();
+      await dansLeMenu(onglet, 'Switch to English');
       const enAnglais = await exporter(p, /^The written procedure/);
       p.verifier(enAnglais.nom.endsWith('.md'), `La procédure anglaise devait être un fichier .md ; c’est ${enAnglais.nom}.`);
       for (const attendu of ['It all starts when', '## Steps', 'It succeeds when', '**Manager** asks: Is the probation period successful?'])

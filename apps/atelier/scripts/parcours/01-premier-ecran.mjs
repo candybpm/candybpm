@@ -1,4 +1,5 @@
 /** PR #3 : le premier écran. Les phrases à trous, « Et ensuite ? », la lecture d'un symbole, le refus expliqué. */
+import { dansCeProcessus } from '../barre.mjs';
 
 /** Le texte tel qu'on le lit : espaces insécables et retours à la ligne ramenés à une espace. */
 export const lisible = (texte) => texte.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -109,7 +110,7 @@ export const parcours = [
 
       // Supprimer un processus encore appelé : le refus est expliqué, et rien ne disparaît.
       await p.choisirProcessus(/Commander auprès d’un fournisseur/);
-      await onglet.getByRole('button', { name: 'Supprimer', exact: true }).click();
+      await dansCeProcessus(onglet, 'Supprimer');
       await onglet.getByRole('textbox', { name: 'Pour confirmer, tapez SUPPRIMER :' }).fill('SUPPRIMER');
       await onglet.getByRole('button', { name: 'Supprimer définitivement' }).click();
       const refus = onglet.getByRole('alert').filter({ hasText: 'Impossible de supprimer' });

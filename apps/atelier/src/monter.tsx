@@ -13,27 +13,25 @@ import { atelierDExemple, traduireLExemple } from './exemple';
 
 /**
  * Branche l'atelier sur le navigateur et le montre dans la page. `enPlus` sert à une page bâtie sur l'atelier, qui lui
- * ajoute quelque chose sans le recopier ; la page de l'atelier n'ajoute rien.
+ * ajoute quelque chose sans le recopier ; la page de l'atelier n'ajoute rien. `sansExemples` : au premier lancement,
+ * l'atelier est vide ; les exemples restent à un clic, dans la liste des processus.
  */
-export const monterLAtelier = (enPlus: Partial<Props> = {}): void => {
+export const monterLAtelier = (enPlus: Partial<Props> = {}, { sansExemples = false }: { readonly sansExemples?: boolean } = {}): void => {
   // La langue que l'adresse demande (?lang=en, depuis le site anglais) passe avant celle du navigateur et de la dernière visite.
   const demandee = langueDeLAdresse(location.search);
   const apparence = demandee ? { ...relireApparence(), langue: demandee } : relireApparence();
   const relu = relire();
   // L'exemple gardé d'une visite en français, rouvert depuis le site anglais, passe en anglais s'il est resté intact.
   const garde = relu && (traduireLExemple(relu, apparence.langue === 'fr' ? 'en' : 'fr', apparence.langue) ?? relu);
-  const exemple = garde ? null : atelierDExemple(identifiantsDuNavigateur, apparence.langue);
-  // Un guide commencé reprend sur son processus d'essai, pas sur le premier de la liste.
-  const { statut, processusId: essai } = memoireDuGuide.relire();
-  const repris = statut === 'en-cours' && essai !== null && garde?.processus[essai] ? essai : null;
+  const exemple = garde || sansExemples ? null : atelierDExemple(identifiantsDuNavigateur, apparence.langue);
   const racine = document.getElementById('racine');
 
   if (racine)
     createRoot(racine).render(
       <StrictMode>
         <Atelier
-          depart={garde ?? exemple!.atelier}
-          ouvert={exemple?.ouvert ?? repris}
+          depart={garde ?? exemple?.atelier ?? { processus: {} }}
+          ouvert={exemple?.ouvert ?? null}
           gen={identifiantsDuNavigateur}
           garder={garder}
           apparence={apparence}

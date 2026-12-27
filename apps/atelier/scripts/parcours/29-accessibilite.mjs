@@ -5,6 +5,7 @@
  * désature sans pâlir, le focus a la couleur d'accent, le bouton de langue, le panneau de la relance, le symbole
  * atteint au clavier se montre en entier, et à 320 px les étiquettes passent au-dessus de leur champ.
  */
+import { dansLeMenu, ouvrirLeMenu } from '../barre.mjs';
 import { etape, recit } from './26-envoyer-un-message.mjs';
 
 /** Où est le focus : son nom, sa boîte à l'écran, la zone qui le contient. */
@@ -98,13 +99,13 @@ export const parcours = [
   },
   {
     id: 'P29c',
-    titre: 'Focus d’accent sur « Ouvrir… », bouton de langue FR/EN, panneau de la relance sans parenthèses',
+    titre: 'Focus d’accent sur « Ouvrir… », entrée de langue marquée, panneau de la relance sans parenthèses',
     jouer: async (p) => {
       const { onglet } = p;
-      // Tab jusqu'au menu « Fichier », Entrée, puis Tab jusqu'à « Ouvrir… » : son contour est la couleur d'accent.
-      const surLeMenu = () => onglet.evaluate(() => document.activeElement?.matches('summary') && /^Fichier/.test(document.activeElement.textContent.trim()));
-      for (let i = 0; i < 15 && !(await surLeMenu()); i++) await onglet.keyboard.press('Tab');
-      p.verifier(await surLeMenu(), 'Tab devait atteindre « Fichier » parmi les premiers arrêts.');
+      // Tab jusqu'au menu au bout de la barre, Entrée, puis Tab jusqu'à « Ouvrir… » : son contour est la couleur d'accent.
+      const surLeMenu = () => onglet.evaluate(() => document.activeElement?.matches('summary') && /^Menu/.test(document.activeElement.textContent.trim()));
+      for (let i = 0; i < 25 && !(await surLeMenu()); i++) await onglet.keyboard.press('Tab');
+      p.verifier(await surLeMenu(), 'Tab devait atteindre « Menu » parmi les premiers arrêts.');
       await onglet.keyboard.press('Enter');
       let trouve = null;
       for (let i = 0; i < 15 && !trouve; i++) {
@@ -123,17 +124,17 @@ export const parcours = [
       p.verifier(contour.couleur === couleurAccent, `Le contour de « Ouvrir… » devait être la couleur d’accent (${couleurAccent}) ; il est ${contour.couleur}.`);
       await p.capture('focus-ouvrir');
       await onglet.keyboard.press('Escape');
-      p.verifier(await surLeMenu(), 'Échap devait refermer le menu et rendre le focus à « Fichier ».');
-      p.verifier(!(await onglet.locator('label', { hasText: 'Ouvrir…' }).isVisible()), 'Échap devait refermer le menu « Fichier ».');
+      p.verifier(await surLeMenu(), 'Échap devait refermer le menu et rendre le focus à « Menu ».');
+      p.verifier(!(await onglet.locator('label', { hasText: 'Ouvrir…' }).isVisible()), 'Échap devait refermer le menu « Menu ».');
 
-      // Le bouton de langue : « EN » en français, « FR » une fois en anglais.
-      await onglet.getByRole('button', { name: /Switch to English/ }).click();
-      await p.attendre(300);
-      const versFr = onglet.getByRole('button', { name: /français/i });
-      p.verifier((await versFr.innerText()).trim() === 'FR', 'En anglais, le bouton de langue devait afficher « FR ».');
-      await versFr.click();
-      await p.attendre(300);
-      p.verifier((await onglet.getByRole('button', { name: /Switch to English/ }).innerText()).trim() === 'EN', 'Revenu en français, le bouton de langue devait afficher « EN ».');
+      // L'entrée de langue se lit dans l'autre langue, et en porte la marque.
+      const entree = async (nom) => (await ouvrirLeMenu(onglet, 'menu')).getByRole('button', { name: nom });
+      p.verifier((await (await entree('Switch to English')).getAttribute('lang')) === 'en', '« Switch to English » devait être marqué en anglais.');
+      await dansLeMenu(onglet, 'Switch to English');
+      await p.attendre(900);
+      p.verifier((await (await entree('Passer en français')).getAttribute('lang')) === 'fr', '« Passer en français » devait être marqué en français.');
+      await dansLeMenu(onglet, 'Passer en français');
+      await p.attendre(900);
 
       // L'horloge de « Ouvrir les accès » : la phrase cite le délai, sans parenthèses.
       await p.choisirProcessus(/Accueillir un nouveau collaborateur/);
@@ -239,7 +240,7 @@ export const parcours = [
       // La nuit, puis le jour par le bouton du thème : que chaque thème garde ses couleurs se juge à l'œil.
       await p.choisirProcessus(/Commander auprès d’un fournisseur/);
       await p.capture('nuit');
-      await p.onglet.getByRole('button', { name: /Passer en mode jour|mode jour/i }).click();
+      await dansLeMenu(p.onglet, /Passer en mode jour|mode jour/i);
       await p.attendre(300);
       await p.capture('jour');
     },

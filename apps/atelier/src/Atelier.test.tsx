@@ -666,7 +666,7 @@ describe('l’écran de l’atelier', () => {
     const u = userEvent.setup();
     ouvrir();
 
-    await u.click(screen.getByRole('button', { name: 'EN — Switch to English' }));
+    await u.click(screen.getByRole('button', { name: 'Switch to English' }));
     await u.click(screen.getByRole('button', { name: 'Switch to night mode' }));
     await u.click(screen.getByRole('button', { name: 'Move the story to the right' }));
 
@@ -681,14 +681,14 @@ describe('l’écran de l’atelier', () => {
     const u = userEvent.setup();
     ouvrir();
 
-    await u.click(screen.getByRole('button', { name: 'EN — Switch to English' }));
+    await u.click(screen.getByRole('button', { name: 'Switch to English' }));
     expect(screen.getByLabelText('Process name')).toHaveProperty('value', 'Welcome a new employee');
     // Ce n'est pas un geste de la personne : rien à annuler.
     expect(screen.getByRole('button', { name: /Undo/ })).toHaveProperty('disabled', true);
 
     await u.clear(screen.getByLabelText('Process name'));
     await u.type(screen.getByLabelText('Process name'), 'Welcome an intern');
-    await u.click(screen.getByRole('button', { name: 'FR — Passer en français' }));
+    await u.click(screen.getByRole('button', { name: 'Passer en français' }));
     expect(screen.getByLabelText('Nom du processus')).toHaveProperty('value', 'Welcome an intern');
   });
 
@@ -840,7 +840,7 @@ describe('l’écran de l’atelier', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(await compterProcessus(u)).toBe(avant);
 
-    await u.click(screen.getByRole('button', { name: 'EN — Switch to English' }));
+    await u.click(screen.getByRole('button', { name: 'Switch to English' }));
     await u.click(screen.getByRole('button', { name: 'Delete' }));
     await u.keyboard('SUPPRIMER');
     expect(screen.getByRole('button', { name: 'Delete for good' })).toHaveProperty('disabled', true);
@@ -899,10 +899,10 @@ describe('l’écran de l’atelier', () => {
       <Atelier depart={atelier} ouvert={ouvert} gen={gen} apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }} telecharger={telecharger} />,
     );
 
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     expect(screen.getByText(/L’export part sans revenir/)).toBeTruthy();
     await u.click(screen.getByRole('button', { name: /Le schéma en BPMN 2\.0/ }));
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     await u.click(screen.getByRole('button', { name: /La procédure rédigée/ }));
 
     const [[bpmn, xml, typeBpmn], [md, texte]] = telecharger.mock.calls as [[string, string, string], [string, string, string]];
@@ -914,7 +914,7 @@ describe('l’écran de l’atelier', () => {
     // La procédure montre l'image du schéma, et l'image sort avec elle.
     expect(texte).toContain('\n![Schéma : Accueillir un nouveau collaborateur](accueillir-un-nouveau-collaborateur.svg)\n');
     expect(telecharger).toHaveBeenCalledTimes(3);
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     await u.click(screen.getByRole('button', { name: /Le schéma en image/ }));
     const [svg, image, typeSvg] = telecharger.mock.calls[3] as [string, string, string];
     expect([svg, typeSvg]).toEqual(['accueillir-un-nouveau-collaborateur.svg', 'image/svg+xml']);
@@ -924,12 +924,12 @@ describe('l’écran de l’atelier', () => {
     expect(dessin.textContent).toContain('Manager');
     expect(image).not.toMatch(/var\(|color-mix|class=|tabindex|aria-|data-|halo/);
 
-    const menu = screen.getByText('Exporter').closest('details')!;
-    await u.click(screen.getByText('Exporter'));
+    const menu = screen.getByText('Ce processus').closest('details')!;
+    await u.click(screen.getByText('Ce processus'));
     expect(menu.open).toBe(true);
     await u.keyboard('{Escape}');
     expect(menu.open).toBe(false);
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     await u.click(screen.getByLabelText('Nom du processus'));
     expect(menu.open).toBe(false);
   });
@@ -954,7 +954,7 @@ describe('l’écran de l’atelier', () => {
     expect(await screen.findByText('Réglages bien rangés.')).toBeTruthy();
     expect(screen.queryByText(/l’atelier ne les garde pas/)).toBeNull();
     expect(aLImport).toHaveBeenCalledWith(expect.objectContaining({ texte: xml, fichier: 'regle.bpmn', langue: 'fr' }));
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     expect(screen.queryByRole('button', { name: /Le schéma en BPMN 2\.0/ })).toBeNull();
     await u.click(screen.getByRole('button', { name: /Le schéma réglé/ }));
     expect(agir).toHaveBeenCalled();
@@ -966,19 +966,19 @@ describe('l’écran de l’atelier', () => {
     const { atelier, ouvert } = atelierDExemple(gen);
     const agir = vi.fn();
     const props = { depart: atelier, ouvert, gen, apparence: { langue: 'fr', theme: 'jour', recitADroite: false }, telecharger: vi.fn() } as const;
-    const choix = () => within(screen.getByText('Exporter').closest('details')!).getAllByRole('button').length;
+    const choix = () => within(screen.getByText('Ce processus').closest('details')!).getAllByRole('button').length;
 
     const { unmount } = render(<Atelier {...props} />);
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     const seul = choix();
     unmount();
 
     render(<Atelier {...props} sortiesEnPlus={(quoi) => [{ cle: 'x', titre: `Autre sortie de ${quoi.nom}`, aide: 'Pour voir', agir: () => agir(quoi.processusId) }]} />);
-    await u.click(screen.getByText('Exporter'));
+    await u.click(screen.getByText('Ce processus'));
     expect(choix()).toBe(seul + 1);
     await u.click(screen.getByRole('button', { name: /Autre sortie de Accueillir un nouveau collaborateur/ }));
     expect(agir).toHaveBeenCalledWith(ouvert);
-    expect(screen.getByText('Exporter').closest('details')!.open).toBe(false);
+    expect(screen.getByText('Ce processus').closest('details')!.open).toBe(false);
   });
 
   it('laisse une page bâtie sur l’atelier ajouter une vue, qui ouvre et renomme comme lui', async () => {
@@ -997,18 +997,47 @@ describe('l’écran de l’atelier', () => {
             <button onClick={() => dans.ouvrir(autre.id)}>Aller ailleurs</button>
             <button onClick={() => dans.renommer(autre.service, 'Service neuf', [{ processusId: autre.id, role: 'service' }])}>Changer le service</button>
             <output aria-label="Vu">{`${dans.langue} ${dans.atelier.processus[autre.id]!.service}`}</output>
+            <output aria-label="À l’écran">{dans.ouvert}</output>
           </>
         )}
       />,
     );
     const choix = screen.getByRole('combobox', { name: 'Processus' });
     expect(choix.textContent).not.toContain(autre.nom);
+    expect(screen.getByLabelText('À l’écran').textContent).toBe(ouvert);
     await u.click(screen.getByText('Aller ailleurs'));
     expect(choix.textContent).toContain(autre.nom);
+    expect(screen.getByLabelText('À l’écran').textContent).toBe(autre.id);
     await u.click(screen.getByText('Changer le service'));
     expect(screen.getByLabelText('Vu').textContent).toBe('fr Service neuf');
     await u.click(screen.getByRole('button', { name: 'Annuler' }));
     expect(screen.getByLabelText('Vu').textContent).toBe(`fr ${autre.service}`);
+  });
+
+  it('laisse une page bâtie sur l’atelier parler d’une étape, sous elle et au coin de son symbole', async () => {
+    const u = userEvent.setup();
+    const gen = compteur();
+    const { atelier, ouvert } = atelierDExemple(gen);
+    const dit = vi.fn();
+    const props = { depart: atelier, ouvert, gen, apparence: { langue: 'fr', theme: 'jour', recitADroite: false } } as const;
+    const { container, unmount } = render(<Atelier {...props} />);
+    expect(container.querySelector('[data-en-plus], [data-coin]')).toBeNull();
+    unmount();
+
+    const { container: page } = render(<Atelier {...props} avantLesEtapes={(dans) => <p>{`Avant les étapes de ${dans.ouvert}`}</p>} sousLEtape={(dans, etape) => <button onClick={() => dit(dans.ouvert, etape)}>{`Parler de ${etape}`}</button>} auCoinDuSymbole={(_, etape) => <title>{`Coin de ${etape}`}</title>} />);
+    const dans = (quoi: string, cle: string) => [...page.querySelectorAll<HTMLElement>(`[${quoi}]`)].map((e) => e.dataset[cle]!);
+    const etapes = dans('data-etape', 'etape');
+    expect(etapes.length).toBeGreaterThan(3);
+    expect(screen.getByText(`Avant les étapes de ${ouvert}`).compareDocumentPosition(page.querySelector('[data-etape]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // Chaque étape du récit a sa place, une seule fois, et aucun symbole ne parle d'une étape qui n'y est pas.
+    expect(page.querySelectorAll('[data-en-plus]')).toHaveLength(etapes.length);
+    const coins = dans('data-coin', 'coin');
+    expect(new Set(coins).size).toBe(coins.length);
+    expect([...coins].sort()).toEqual([...etapes].sort());
+    await u.click(screen.getByText(`Parler de ${etapes[0]}`));
+    expect(dit).toHaveBeenCalledWith(ouvert, etapes[0]);
+    // Y cliquer n'ouvre pas l'étape.
+    expect(page.querySelector('[data-choisi]')).toBeNull();
   });
 
   it('donne un nom de fichier sûr, même sans nom de processus', () => {
@@ -1088,8 +1117,8 @@ describe('l’écran de l’atelier', () => {
     ouvrir();
     await choisirProcessus(u, /Payer un fournisseur/);
     expect(screen.getByText('Rejouez un cas réel')).toBeTruthy();
-    await u.click(screen.getByRole('button', { name: /Dérouler pas à pas/ }));
-    const panneau = () => within(screen.getByRole('complementary', { name: 'Dérouler le processus' }));
+    await u.click(screen.getByRole('button', { name: /Vérifier pas à pas/ }));
+    const panneau = () => within(screen.getByRole('complementary', { name: 'Vérifier le processus pas à pas' }));
 
     await u.type(panneau().getByRole('textbox', { name: /Cas réel suivi/ }), 'Facture Dupont');
     for (let i = 0; i < 12 && !panneau().queryByRole('button', { name: /C’est bien ce qui s’est passé/ }); i++) {
@@ -1116,8 +1145,8 @@ describe('l’écran de l’atelier', () => {
   it('garde un écart constaté en cours de route, avec ce qui s’est passé à la place', async () => {
     const u = userEvent.setup();
     ouvrir();
-    await u.click(screen.getByRole('button', { name: /Dérouler pas à pas/ }));
-    const panneau = () => within(screen.getByRole('complementary', { name: 'Dérouler le processus' }));
+    await u.click(screen.getByRole('button', { name: /Vérifier pas à pas/ }));
+    const panneau = () => within(screen.getByRole('complementary', { name: 'Vérifier le processus pas à pas' }));
     expect(panneau().queryByRole('button', { name: /Ça ne s’est pas passé ainsi/ })).toBeNull();
 
     await u.type(panneau().getByRole('textbox', { name: /Cas réel suivi/ }), 'Arrivée de Mme Leroy');
@@ -1139,8 +1168,8 @@ describe('l’écran de l’atelier', () => {
   it('déroule le processus pas à pas, jeton après jeton, jusqu’au bout', async () => {
     const u = userEvent.setup();
     ouvrir();
-    await u.click(screen.getByRole('button', { name: /Dérouler pas à pas/ }));
-    const panneau = () => within(screen.getByRole('complementary', { name: 'Dérouler le processus' }));
+    await u.click(screen.getByRole('button', { name: /Vérifier pas à pas/ }));
+    const panneau = () => within(screen.getByRole('complementary', { name: 'Vérifier le processus pas à pas' }));
     expect(panneau().getByText(/^Tout commence\s: «\sContrat signé\s»/)).toBeTruthy();
     expect(document.querySelectorAll('[data-jeton]')).toHaveLength(1);
     expect(panneau().getByText('Pour avancer, cliquez :')).toBeTruthy();
@@ -1167,7 +1196,7 @@ describe('l’écran de l’atelier', () => {
     expect(document.querySelectorAll('[data-jeton]')).toHaveLength(0);
 
     await u.click(panneau().getByRole('button', { name: /Arrêter/ }));
-    expect(screen.queryByRole('complementary', { name: 'Dérouler le processus' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Vérifier le processus pas à pas' })).toBeNull();
   });
 
   it('enregistre le processus dans un fichier, et le rouvre sans jamais écraser sans choix', async () => {

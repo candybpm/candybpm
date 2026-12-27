@@ -2,18 +2,20 @@
 /**
  * Le budget de choix : ne pas noyer la personne qui raconte. « Et ensuite ? » propose six gestes, précisés ensuite d'un
  * mot ; sous une étape, trois questions au plus ; dans un geste ou une question, cinq mots au plus. Un symbole de plus
- * doit trouver sa place dans un geste ou une question qui existe, pas à côté.
+ * doit trouver sa place dans un geste ou une question qui existe, pas à côté. La barre du haut a le sien : neuf commandes.
  */
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { creerActivite, creerAppel, creerAttente, creerDecision, creerEnvoi, creerSousProcessus, type Etape } from '@atelier/domaine';
 import { compteur, processusAvec } from '../../../tests/appui/recits';
+import type { MoyensDeLAvis } from './adaptateurs/avis';
 import { Atelier } from './Atelier';
 
 const GESTES_AU_PLUS = 6;
 const QUESTIONS_AU_PLUS = 3;
 const MOTS_AU_PLUS = 5;
+const COMMANDES_AU_PLUS = 9;
 
 afterEach(cleanup);
 
@@ -241,5 +243,19 @@ describe('le budget de choix de « Et ensuite ? »', () => {
     expect(screen.getByText(/Un mot grisé effacerait/)).toBeTruthy();
     await u.click(screen.getByRole('radio', { name: 'un ou plusieurs' }));
     expect(screen.getByLabelText('Que regarde-t-on pour savoir quels chemins suivre ?')).toHaveProperty('value', 'Complet ?');
+  });
+});
+
+describe('le budget de la barre du haut', () => {
+  it('ne montre que ce qui sert à chaque instant, menus refermés', () => {
+    const gen = compteur();
+    const p = processusAvec(gen, [creerActivite(gen, 'A', 'Préparer')]);
+    const moyens = { photographier: async () => null, copierLImage: async () => false, copierLeTexte: async () => false, ouvrirLaMessagerie: () => undefined } as unknown as MoyensDeLAvis;
+    render(
+      <Atelier depart={{ processus: { [p.id]: p } }} ouvert={p.id} gen={gen} apparence={{ langue: 'fr', theme: 'jour', recitADroite: false }} telecharger={() => undefined} moyensDeLAvis={moyens} guide={{ relire: () => ({ statut: 'passe', etape: 0, processusId: null }), garder: () => undefined }} />,
+    );
+    const commandes = [...screen.getByRole('banner').querySelectorAll('button, summary, label')].filter((e) => !e.closest('details > div'));
+    expect(commandes.length).toBeGreaterThan(5);
+    expect(commandes.length, commandes.map((c) => c.textContent).join(', ')).toBeLessThanOrEqual(COMMANDES_AU_PLUS);
   });
 });

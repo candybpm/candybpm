@@ -37,6 +37,11 @@ export type Action =
   | { readonly type: 'signer'; readonly id: Id; readonly modification: Modification | undefined }
   /** L'exemple intact réécrit dans l'autre langue : ce n'est pas un geste de la personne, il ne s'annule pas. */
   | { readonly type: 'traduire-l-exemple'; readonly atelier: Atelier }
+  /**
+   * Ce qui arrive d'un dossier tenu en continu n'est pas un geste de la personne : « Annuler » ne doit pas le défaire,
+   * l'ancienne version repartirait aussitôt dans le dossier. `remplaces` : des processus déjà là ont changé.
+   */
+  | { readonly type: 'recevoir'; readonly atelier: Atelier; readonly ouvert: Id | null; readonly remplaces: boolean }
   | { readonly type: 'annuler' }
   | { readonly type: 'retablir' }
   | { readonly type: 'oublier-le-refus' };
@@ -74,6 +79,12 @@ export const reduire = (etat: Etat, action: Action): Etat => {
     }
     case 'traduire-l-exemple':
       return { ...etat, atelier: action.atelier };
+    case 'recevoir': {
+      const { atelier, ouvert, remplaces } = action;
+      const arrives = Object.entries(atelier.processus).filter(([id]) => !etat.atelier.processus[id]);
+      const avecEux = (i: Instantane): Instantane => ({ ...i, atelier: { ...i.atelier, processus: { ...i.atelier.processus, ...Object.fromEntries(arrives) } } });
+      return { ...etat, atelier, ouvert, refus: null, ...(remplaces ? { passe: [], futur: [], cle: null } : { passe: etat.passe.map(avecEux), futur: etat.futur.map(avecEux) }) };
+    }
     case 'annuler': {
       const avant = etat.passe.at(-1);
       if (!avant) return etat;
@@ -100,6 +111,21 @@ export const surLeProcessusOuvert =
     if (!suivant.ok) return suivant;
     const range = remplacerProcessus(atelier, suivant.valeur);
     return range.ok ? reussite({ atelier: range.valeur, ouvert }) : range;
+  };
+
+/** Le même geste, puis une retouche de chaque processus qu'il a changé : elle entre dans le même pas d'historique. */
+export const retoucher =
+  (geste: Geste, retouche: (avant: Processus, apres: Processus) => Processus): Geste =>
+  (instant) => {
+    const r = geste(instant);
+    if (!r.ok) return r;
+    const { atelier } = r.valeur;
+    const retouches = Object.values(atelier.processus).flatMap((apres) => {
+      const avant = instant.atelier.processus[apres.id];
+      const suivant = avant && avant !== apres ? retouche(avant, apres) : apres;
+      return suivant === apres ? [] : [[apres.id, suivant] as const];
+    });
+    return retouches.length ? reussite({ ...r.valeur, atelier: { ...atelier, processus: { ...atelier.processus, ...Object.fromEntries(retouches) } } }) : r;
   };
 
 /** Un geste sur tout l'atelier. */

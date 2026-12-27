@@ -68,9 +68,9 @@ const NOM_ACCUEIL = nomDeFichier('Accueillir un nouveau collaborateur', 'process
 const noteDeFrais = (): Processus =>
   processusAvec(compteur(), [creerActivite(() => 'act-frais', 'Comptable', 'Contrôler la note de frais')], { id: 'proc-frais', nom: 'Rembourser une note de frais', service: 'Finance' });
 
-/** « Fichier », puis « Dossier partagé… ». */
+/** « Menu », puis « Dossier partagé… ». */
 const choisirLeDossier = async (u: ReturnType<typeof userEvent.setup>, entree = /^Dossier partagé…/) => {
-  await u.click(screen.getByText('Fichier', { selector: 'summary' }));
+  await u.click(screen.getByText('Menu', { selector: 'summary' }));
   await u.click(screen.getByRole('button', { name: entree }));
 };
 
@@ -392,7 +392,12 @@ describe('le dossier partagé', () => {
 
     await u.type(screen.getByLabelText('Vous signez'), 'Camille');
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
-    expect(ecrits).toHaveLength(1);
+    // Le nom vient d'être dit : l'enregistrement sans nom se signe, et l'invite ne revient pas.
+    expect(ecrits).toHaveLength(2);
+    expect(fichierDe(fichiers.get(NOM_ACCUEIL)!).processus.modification?.par).toBe('Camille');
+    expect(screen.queryByText(/Enregistré sans nom/)).toBeNull();
+    await u.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(ecrits).toHaveLength(2);
 
     await u.selectOptions(screen.getByLabelText('Avancement'), 'a-relire');
     await u.click(screen.getByRole('button', { name: 'Enregistrer' }));

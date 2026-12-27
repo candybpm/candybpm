@@ -49,7 +49,7 @@ export const parcours = [
       await p.capture('2-recit');
 
       // L'export de ce récit se rouvre de la même façon.
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const { contenu } = await p.telecharger(() => onglet.getByRole('menuitem', { name: /BPMN/ }).or(onglet.getByRole('button', { name: /BPMN/ })).first().click());
       await ouvrir(contenu);
       await p.attendre(600);

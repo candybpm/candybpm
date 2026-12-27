@@ -2,6 +2,7 @@ import { LECTURE_DES_COULOIRS, legende, lire, repetitionDuCadre, type CleDeLegen
 import { useEffect, useRef } from 'react';
 import { Icone } from './Icone';
 import { useTextes } from '../textes/langue';
+import { GESTE_LIEN, PLEIN } from './boutons';
 import { Vignette, VignetteDeCle } from './Symbole';
 
 interface Props {
@@ -48,7 +49,7 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
             className="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 text-left"
           >
             <Icone nom="chevron-right" taille={15} className={`text-encre-douce transition-transform ${deplie ? 'rotate-90' : ''}`} />
-            <span className="text-[14.5px] font-medium text-encre">{t.lecture.legende}</span>
+            <span className="text-[15px] font-medium text-encre">{t.lecture.legende}</span>
             {!deplie && (
               <span aria-hidden="true" className="flex items-center gap-1">
                 {entrees.map((e) => (
@@ -71,7 +72,7 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
           )}
           {deplie && <p className="text-[13px] text-encre-douce">{t.lecture.invite}</p>}
           {deplie && (
-            <button type="button" onClick={surPlanche} className="rounded-lg px-1.5 py-1 text-[13px] font-medium text-accent hover:bg-accent-doux">
+            <button type="button" onClick={surPlanche} className={GESTE_LIEN}>
               {t.planche.ouvrir}
             </button>
           )}
@@ -79,7 +80,7 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
             type="button"
             onClick={surDerouler}
             data-guide="derouler"
-            className="ml-auto flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-[13px] font-medium text-feuille transition-opacity hover:opacity-90"
+            className={`ml-auto ${PLEIN}`}
           >
             <Icone nom="play" taille={13} />
             {t.derouler.lancer}
@@ -108,11 +109,11 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
         </ul>
         {montree ? (
           <div ref={description} key={montree.cle} aria-live="polite" data-description className="apparait mt-3 max-w-3xl rounded-xl bg-accent-doux/70 px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-accent">
               {montree.symbole} · {montree.forme}
             </p>
             <p className="mt-0.5 text-[14px] leading-relaxed text-encre">{montree.regle}</p>
-            <p className="mt-1 text-[12.5px] text-encre-douce">{t.lecture.designes(montree.noeuds.length)}</p>
+            <p className="mt-1 text-[13px] text-encre-douce">{t.lecture.designes(montree.noeuds.length)}</p>
           </div>
         ) : (
           <p className="mt-2.5 max-w-3xl text-[13px] leading-relaxed text-encre-douce">{LECTURE_DES_COULOIRS[langue]}</p>
@@ -131,13 +132,13 @@ export const Lecture = ({ noeud, graphe, nomAppele, genre, surGenre, ouverte, ep
         </div>
         <div className="grid min-w-0 flex-1 gap-x-8 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.lecture.ceSymbole}</p>
-            <p className="text-lg font-semibold leading-snug tracking-tight text-encre">{lecture.symbole}</p>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-encre-douce">{t.lecture.ceSymbole}</p>
+            <p className="text-[17px] font-semibold leading-snug tracking-tight text-encre">{lecture.symbole}</p>
             <p className="text-[13px] text-encre-douce">{lecture.forme}.</p>
             <p className="mt-2 text-[14px] leading-relaxed text-encre">{lecture.ici}</p>
           </div>
           <div className="rounded-xl bg-accent-doux/70 px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent">{t.lecture.aRetenir}</p>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-accent">{t.lecture.aRetenir}</p>
             <p className="mt-0.5 text-[14px] leading-relaxed text-encre">{lecture.regle}</p>
           </div>
         </div>

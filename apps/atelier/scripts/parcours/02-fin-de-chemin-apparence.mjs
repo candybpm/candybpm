@@ -1,4 +1,5 @@
 /** PR #4, #14 (point 7), #22 : la fin de chemin, le défilement du schéma, le thème, la langue, le côté du récit. */
+import { dansLeMenu, ouvrirLeMenu } from '../barre.mjs';
 import { champ, contient, dansLaVue, finirPar, rectangle } from './01-premier-ecran.mjs';
 
 /** La zone qui fait défiler le schéma. */
@@ -87,16 +88,16 @@ export const parcours = [
       p.verifier(depart.theme === 'jour' && depart.langue === 'fr', `Navigateur français en clair : on attendait jour et fr ; on a ${depart.theme} et ${depart.langue}.`);
 
       // ☾ : le thème bascule. // Les bascules d'ambiance s'animent (parcours P41) : on lit la page une fois l'effet joué.
-      await onglet.getByRole('button', { name: 'Passer en mode nuit' }).click();
+      await dansLeMenu(onglet, 'Passer en mode nuit');
       await p.attendre(700);
       const nuit = await etat(p);
       p.verifier(nuit.theme === 'nuit' && nuit.fond !== depart.fond, `Le thème devait passer en nuit, fond compris ; thème ${nuit.theme}, fond ${depart.fond} → ${nuit.fond}.`);
-      p.verifier(await onglet.getByRole('button', { name: 'Passer en mode jour' }).isVisible(), 'Le bouton devait maintenant s’intituler « Passer en mode jour ».');
+      p.verifier(await (await ouvrirLeMenu(onglet, 'menu')).getByRole('button', { name: 'Passer en mode jour' }).isVisible(), 'Le bouton devait maintenant s’intituler « Passer en mode jour ».');
 
       // EN : toute l'interface bascule. Les exemples naissent au premier lancement dans la langue du système (P02b) ;
       // tant que personne n'y a touché, ils suivent la langue de l'écran. Retouchés, ce sont des données de la
       // personne : la bascule ne réécrit plus leur texte (P43).
-      await onglet.getByRole('button', { name: 'EN — Switch to English' }).click();
+      await dansLeMenu(onglet, 'Switch to English');
       await p.attendre(700);
       p.verifier((await onglet.getByRole('heading', { level: 1 }).getByText('candyBPM').or(onglet.getByRole('heading', { level: 1 }).getByRole('img', { name: 'candyBPM' })).count()) > 0, 'Le titre de la page devait rester « candyBPM » en anglais.');
       p.verifier((await etat(p)).langue === 'en', 'La page devait se déclarer en anglais (lang="en").');
@@ -109,7 +110,7 @@ export const parcours = [
       p.verifier(nom === 'Welcome a new employee', `L’exemple intact devait passer en anglais avec l’écran ; il dit « ${nom} ».`);
 
       // ⇄ : le récit passe à droite.
-      await onglet.getByRole('button', { name: 'Move the story to the right' }).click();
+      await dansLeMenu(onglet, 'Move the story to the right');
       // Les deux zones, par leur nom dans l'une ou l'autre langue.
       const aDroite = async () =>
         (await rectangle(onglet.getByRole('region', { name: /^(Le récit|The story)$/ }))).left > (await rectangle(onglet.getByRole('region', { name: /^(Le schéma|The diagram)$/ }))).left;
@@ -122,14 +123,14 @@ export const parcours = [
       const garde = await etat(p);
       p.verifier(garde.theme === 'nuit' && garde.langue === 'en', `Rechargée, la page devait rester en nuit et en anglais ; on a ${garde.theme} et ${garde.langue}.`);
       p.verifier(await aDroite(), 'Rechargée, la page devait garder le récit à droite.');
-      p.verifier(await onglet.getByRole('button', { name: 'Move the story to the left' }).isVisible(), 'Le bouton devait maintenant s’intituler « Move the story to the left ».');
+      p.verifier(await (await ouvrirLeMenu(onglet, 'menu')).getByRole('button', { name: 'Move the story to the left' }).isVisible(), 'Le bouton devait maintenant s’intituler « Move the story to the left ».');
 
       // Et l'on revient en arrière par les mêmes boutons.
-      await onglet.getByRole('button', { name: 'FR — Passer en français' }).click();
+      await dansLeMenu(onglet, 'Passer en français');
       await p.attendre(700);
-      await onglet.getByRole('button', { name: 'Passer en mode jour' }).click();
+      await dansLeMenu(onglet, 'Passer en mode jour');
       await p.attendre(700);
-      await onglet.getByRole('button', { name: 'Mettre le récit à gauche' }).click();
+      await dansLeMenu(onglet, 'Mettre le récit à gauche');
       const retour = await etat(p);
       p.verifier(retour.theme === 'jour' && retour.langue === 'fr' && !(await aDroite()), 'Les trois boutons devaient ramener jour, français et récit à gauche.');
     },
@@ -145,7 +146,7 @@ export const parcours = [
       p.verifier((await p.onglet.getByRole('heading', { level: 1 }).getByRole('img', { name: 'candyBPM' }).or(p.onglet.getByRole('heading', { level: 1 }).getByText('candyBPM')).count()) > 0, 'Le titre de la page devait rester « candyBPM » en anglais.');
       const nom = await p.onglet.getByRole('textbox', { name: 'Process name' }).inputValue();
       p.verifier(nom === 'Welcome a new employee', `Les exemples devaient être en anglais ; le processus ouvert s’appelle « ${nom} ».`);
-      p.verifier(await p.onglet.getByRole('button', { name: 'FR — Passer en français' }).isVisible(), 'Le bouton devait maintenant s’intituler « FR — Passer en français ».');
+      p.verifier(await (await ouvrirLeMenu(p.onglet, 'menu')).getByRole('button', { name: 'Passer en français' }).isVisible(), 'Le menu devait proposer « Passer en français ».');
     },
   },
 ];

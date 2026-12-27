@@ -4,7 +4,7 @@ import { avancerJusqua } from './39-echec-de-sous-processus.mjs';
 /** Télécharge un des deux exports du menu « Exporter » ; `quoi` est le début de son libellé. */
 export const exporter = async (p, quoi) => {
   const { onglet } = p;
-  await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+  await onglet.locator('[data-menu="processus"] > summary').click();
   return p.telecharger(() => onglet.getByRole('menuitem', { name: quoi }).or(onglet.getByRole('button', { name: quoi })).first().click());
 };
 
@@ -69,7 +69,7 @@ export const parcours = [
 
       // Le pas à pas dit la liste dans le geste (fait avant de rien changer : toute modification arrête le déroulement).
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const geste = 'Acheteur, pour chaque « fournisseur référencé » : « Consulter les fournisseurs référencés »';
       await (await avancerJusqua(p, geste)).click();
       await p.voir('Ce travail a été fait pour chaque « fournisseur référencé », tous en même temps', p.zoneDuDeroulement());

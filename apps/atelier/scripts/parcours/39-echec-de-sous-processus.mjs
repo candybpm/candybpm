@@ -40,7 +40,7 @@ export const parcours = [
 
       // Le pas à pas : « Non » fait échouer le sous-processus, et le jeton sort par le bord.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Répondre « Non »')).click();
       await (await avancerJusqua(p, 'Faire échouer le sous-processus : « Relevé bancaire manquant »')).click();
       await p.voir('Le jeton arrive sur un échec : « Relevé bancaire manquant »');
@@ -61,13 +61,13 @@ export const parcours = [
       await p.attendre(300);
 
       // L'export BPMN porte l'erreur, et se rouvre.
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const bpmn = await p.telecharger(() => onglet.getByRole('menuitem', { name: /Le schéma en BPMN 2.0/ }).or(onglet.getByRole('button', { name: /Le schéma en BPMN 2.0/ })).first().click());
       p.verifier(/<bpmn:errorEventDefinition\b/.test(bpmn.contenu), 'Le fichier BPMN devait porter une errorEventDefinition.');
       p.verifier(bpmn.contenu.includes('Relevés incomplets'), 'Le fichier BPMN devait nommer « Relevés incomplets ».');
 
       // La procédure rédigée dit l'échec et ce qu'on fait alors.
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const procedure = await p.telecharger(() => onglet.getByRole('menuitem', { name: /La procédure rédigée/ }).or(onglet.getByRole('button', { name: /La procédure rédigée/ })).first().click());
       p.verifier(/S’il échoue \(«? ?Relevés incomplets ?»?\), on ne le poursuit pas :/.test(procedure.contenu), 'La procédure devait dire « S’il échoue (Relevés incomplets), on ne le poursuit pas : ».');
       p.verifier(/Le sous-processus échoue : Relevé bancaire manquant, et tout ce qui y est encore en cours s’arrête\./.test(procedure.contenu), 'La procédure devait dire « Le sous-processus échoue : Relevé bancaire manquant, et tout ce qui y est encore en cours s’arrête. ».');

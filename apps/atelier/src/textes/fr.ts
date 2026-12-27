@@ -5,6 +5,9 @@ export const fr = {
   barre: {
     processus: 'Processus',
     nouveau: 'Nouveau',
+    ceProcessus: 'Ce processus',
+    menu: 'Menu',
+    affichage: 'Affichage',
     supprimer: 'Supprimer',
     annuler: 'Annuler',
     retablir: 'Rétablir',
@@ -13,7 +16,6 @@ export const fr = {
     versNuit: 'Passer en mode nuit',
     versJour: 'Passer en mode jour',
     autreLangue: 'Switch to English',
-    autreLangueCourt: 'EN',
     recitADroite: 'Mettre le récit à droite',
     recitAGauche: 'Mettre le récit à gauche',
     replierRecit: 'Replier le récit, pour laisser toute la place au schéma',
@@ -84,7 +86,7 @@ export const fr = {
   },
   guide: {
     bouton: 'Guide',
-    boutonAide: 'Le guide : six gestes pour raconter un premier processus',
+    boutonAide: 'Six gestes pour raconter un premier processus',
     zone: 'Guide',
     accueil: {
       surtitre: 'Bienvenue dans candyBPM',
@@ -92,7 +94,7 @@ export const fr = {
       texte: 'Pas besoin de connaître les symboles. Le guide vous fait raconter un premier processus, en six gestes.',
       points: ['Vous écrivez qui fait quoi, comme à un collègue.', 'Le schéma se dessine à mesure, et s’explique.', 'Vous le déroulez pas à pas, pour vérifier qu’il dit vrai.'],
       essai: 'Le guide ouvre un processus d’essai : les vôtres ne bougent pas.',
-      retrouver: 'Vous le retrouvez à tout moment sous le bouton « Guide ».',
+      retrouver: 'Vous le retrouvez à tout moment dans « Menu », « Guide ».',
       duree: 'À votre rythme',
       commencer: 'Commencer le guide',
       plusTard: 'Plus tard',
@@ -130,13 +132,14 @@ export const fr = {
         saisie: 'Écrivez la question, par exemple « Montant justifié ? ». Regardez le schéma : il se divise en deux chemins.',
       },
       derouler: {
-        titre: 'Déroulez le processus',
-        texte: 'Cliquez « Dérouler pas à pas » : vous allez suivre un dossier, comme dans la vraie vie.',
+        titre: 'Vérifiez le processus',
+        texte: 'Cliquez « Vérifier pas à pas » : vous allez suivre un dossier, comme dans la vraie vie.',
         pas: 'Avancez d’un pas : le jeton suit le chemin, comme un vrai dossier.',
       },
       garder: {
         titre: 'Gardez votre travail',
-        texte: '« Enregistrer » en fait un fichier, à rouvrir ou à partager. « Exporter » le donne en BPMN, en image ou en procédure rédigée.',
+        texte: '« Enregistrer » en fait un fichier, à rouvrir ou à partager. « Ce processus », plus haut, l’exporte en BPMN, en image ou en procédure rédigée.',
+        texteEnContinu: 'Ce processus d’essai reste dans ce navigateur ; « Mettre en commun » le donnerait à vos collègues. « Ce processus », plus haut, l’exporte en BPMN, en image ou en procédure rédigée.',
         menu: 'Chaque ligne est une façon de sortir le processus : pour un outil, pour un document, pour une présentation.',
       },
     },
@@ -167,9 +170,9 @@ export const fr = {
     autreService: 'Un autre service en dépend : prévenez-le avant de changer le déclencheur ou le résultat.',
   },
   derouler: {
-    lancer: 'Dérouler pas à pas',
-    zone: 'Dérouler le processus',
-    titre: 'Déroulement pas à pas',
+    lancer: 'Vérifier pas à pas',
+    zone: 'Vérifier le processus pas à pas',
+    titre: 'Vérification pas à pas',
     numero: (n: number) => `pas ${n}`,
     recommencer: 'Recommencer',
     arreter: 'Arrêter',
@@ -201,7 +204,6 @@ export const fr = {
     parcours: (n: number) => `${n} pas`,
   },
   fichier: {
-    menu: 'Fichier',
     ouvrir: 'Ouvrir…',
     ouvrirAide: 'Ouvrir le fichier d’un processus (.processus.json), ou un schéma BPMN (.bpmn) venu d’un autre outil',
     enregistrer: 'Enregistrer',
@@ -287,6 +289,16 @@ export const fr = {
     },
   },
   dossier: {
+    continu: {
+      enCours: 'Enregistrement…',
+      attend: 'Pas encore enregistré',
+      enregistreAide: (nom: string) => `Vos changements s’enregistrent seuls dans « ${nom} »`,
+      attendAide: 'Vos changements sont gardés dans ce navigateur ; ils partiront dès que possible',
+      mettre: 'Mettre en commun',
+      mettreAide: (nom: string) => `Ce processus n’est que dans ce navigateur. Le mettre dans « ${nom} », où vos collègues le verront`,
+      echec: (raison: string) => `Pas encore enregistré. ${raison} Vos changements restent dans ce navigateur.`,
+      copieGardee: (nom: string) => `Votre version est gardée à côté, sous le nom ${nom}.`,
+    },
     choisir: 'Dossier partagé…',
     ailleurs: 'Travailler à plusieurs dans un dossier partagé demande Chrome ou Edge : ce navigateur ne sait pas écrire dans un dossier.',
     choisirAide: 'Choisir le dossier que vous partagez avec vos collègues : les processus s’y enregistrent, et les leurs entrent dans l’atelier',
@@ -367,6 +379,7 @@ export const fr = {
   },
   suivi: {
     avancement: 'Avancement',
+    avancementAide: 'Où en est la description du processus, et non le travail lui-même.\nEn cours : on l’écrit encore.\nÀ relire : elle est prête, des collègues la vérifient.\nValidé : elle est juste, on peut s’y fier.',
     etats: { 'en-cours': 'En cours', 'a-relire': 'À relire', valide: 'Validé' },
     modifie: (par: string, le: string) => {
       const [jour = '', heure = ''] = le.split('T');
@@ -376,9 +389,10 @@ export const fr = {
     votreNomExemple: 'votre nom, pour vos enregistrements',
     sansSignataire: 'Enregistré sans nom : indiquez le vôtre à « Vous signez » pour que vos collègues sachent qui a modifié.',
   },
+  bulle: (sujet: string) => `Que veut dire « ${sujet} » ?`,
   sansNom: 'Processus sans nom',
   sansService: 'Sans service',
-  vide: { titre: 'L’atelier est vide.', action: 'Raconter un premier processus' },
+  vide: { aucun: 'Aucun processus', titre: 'L’atelier est vide.', action: 'Raconter un premier processus' },
   zones: { recit: 'Le récit', titreRecit: 'Le récit, étape par étape', schema: 'Le schéma', allerAuRecit: 'Aller au récit', allerAuSchema: 'Aller au schéma', constats: 'Ce que le schéma ne peut pas encore dire juste' },
   cadre: {
     zone: 'Le cadre du processus',
@@ -392,6 +406,12 @@ export const fr = {
     resultat: ['C’est réussi quand', 'quel résultat ?'],
     beneficiaire: ['Pour le bénéfice de', 'qui en profite ?'],
     service: ['Sous la responsabilité de', 'quel service ?'],
+    aides: {
+      beneficiaire: 'À qui sert le résultat : un client, un salarié, une équipe.\nExemple : « Rembourser une note de frais » se fait pour le salarié.',
+      service: 'Le service qui répond du processus : il en fixe les règles et le fait évoluer. D’autres peuvent en faire des étapes.\nExemple : la comptabilité, pour « Rembourser une note de frais ».',
+    },
+    servicesConnus: 'Services déjà nommés',
+    servicesConnusAide: 'Tabulation pour choisir parmi les services déjà nommés.',
   },
   recit: {
     accueil: 'Racontez le processus comme vous l’expliqueriez à un nouvel arrivant : qui fait quoi, puis ensuite. Le schéma se dessine tout seul.',

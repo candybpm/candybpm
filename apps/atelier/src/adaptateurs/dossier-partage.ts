@@ -6,6 +6,7 @@
  * Le dossier choisi est retenu d'une visite à l'autre, dans la base du navigateur : on le
  * rouvre d'un clic, et le navigateur redemande alors la permission d'y écrire.
  */
+import type { Processus } from '@atelier/domaine';
 
 /** Un fichier de processus lu dans le dossier. */
 export interface FichierDuDossier {
@@ -52,6 +53,15 @@ export interface AccesAuxDossiers {
   retenu(): Promise<DossierRetenu | null>;
   /** Présent : supprimer un processus le retire aussi du dossier. */
   readonly retrait?: Retrait;
+  /**
+   * Présent : le dossier s'ouvre de lui-même, et tout changement d'un de ses processus s'y enregistre sans qu'on le
+   * demande, signé de ce nom. Celui du navigateur ne l'est pas : on y enregistre soi-même.
+   */
+  readonly enContinu?: {
+    readonly signataire: string;
+    /** Pour une page bâtie sur l'atelier : ce que devient un processus qu'un geste de la personne vient de changer. */
+    readonly apresUnGeste?: (avant: Processus, apres: Processus) => Processus;
+  };
 }
 
 export const EXTENSION = '.processus.json';

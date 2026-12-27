@@ -1,4 +1,5 @@
 /** PR #36 et #51 : les partenaires hors du processus, leurs piscines fermées, les flux de message, l'infobulle des noms coupés. */
+import { dansLeMenu } from '../barre.mjs';
 import { ajouter, bandes, etape, exporter, leNoeud, recit } from './26-envoyer-un-message.mjs';
 
 /** Les flux de message (pointillés) : identifiant du symbole relié, points, pointillés, pointe d'arrivée. */
@@ -134,7 +135,7 @@ export const parcours = [
       p.verifier((bpmn.contenu.match(/<bpmn:messageFlow\b/g) ?? []).length >= 2, 'Le BPMN devait porter des messageFlow.');
 
       // En anglais : « to: », « from: », « Pool (participant) », « Message flow ».
-      await onglet.getByRole('button', { name: /Switch to English/ }).click();
+      await dansLeMenu(onglet, /Switch to English/);
       await p.attendre(300);
       await p.voir('to:');
       await p.voir('from:');

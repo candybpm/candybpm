@@ -56,6 +56,16 @@ export const nomsEmployes = (atelier: Atelier): string[] => [
   ...new Set(Object.values(atelier.processus).flatMap((p) => nomsEcrits(p).map((e) => e.nom))),
 ];
 
+/** Les services que nomment les autres processus, les plus employés d'abord : de quoi choisir plutôt que de retaper. */
+export const servicesDesAutres = (atelier: Atelier, processusId: Id): string[] => {
+  const fois = new Map<string, number>();
+  for (const p of Object.values(atelier.processus)) {
+    const nom = p.service.trim();
+    if (nom && p.id !== processusId) fois.set(nom, (fois.get(nom) ?? 0) + 1);
+  }
+  return [...fois].sort(([a, n], [b, m]) => m - n || a.localeCompare(b)).map(([nom]) => nom);
+};
+
 /** Où ce nom sert, processus par processus et rôle par rôle. */
 export const emploisDuNom = (atelier: Atelier, nom: string): EmploiDuNom[] =>
   Object.values(atelier.processus).flatMap((p) => {

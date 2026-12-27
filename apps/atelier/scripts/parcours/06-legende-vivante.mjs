@@ -1,4 +1,5 @@
 /** PR #8, #9, #37 : la légende vivante « Les symboles de ce schéma ». */
+import { dansLeMenu } from '../barre.mjs';
 import { contient, dansLaVue, finirPar, lisible, rectangle } from './01-premier-ecran.mjs';
 
 const panneau = (p) => p.onglet.getByRole('complementary', { name: /^(Lire le schéma|Read the diagram)$/ });
@@ -103,7 +104,7 @@ export const parcours = [
       p.verifier((await bascule(p).getAttribute('aria-expanded')) === 'true', 'Épinglée, la légende devait rester ouverte au retour au schéma.');
 
       // En anglais, même accord entre la légende et la lecture.
-      await onglet.getByRole('button', { name: 'EN — Switch to English' }).click();
+      await dansLeMenu(onglet, 'Switch to English');
       await pastille(p, /^Boundary error event/).click();
       const enLegende = lisible(await panneau(p).locator('[data-description] p').nth(1).textContent());
       await p.lireLeSymbole(/^Boundary error event\./);

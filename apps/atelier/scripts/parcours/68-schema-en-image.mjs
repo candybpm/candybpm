@@ -22,7 +22,7 @@ export const parcours = [
     titre: 'Exporter le schéma en image : il s’ouvre seul, et la procédure sort avec lui',
     jouer: async (p) => {
       const { onglet } = p;
-      const menu = onglet.locator('summary', { hasText: /^Exporter/ });
+      const menu = onglet.locator('[data-menu="processus"] > summary');
       await menu.click();
       await p.attendre(400);
       await p.capture('menu');
@@ -49,7 +49,7 @@ export const parcours = [
     theme: 'dark',
     jouer: async (p) => {
       const { onglet } = p;
-      await onglet.locator('summary', { hasText: /^Export/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const image = await p.telecharger(() => onglet.getByRole('button', { name: /^The diagram as a picture/ }).click());
       seSuffit(p, image.contenu);
       p.verifier(image.contenu.includes('#141823') && !image.contenu.includes('#151821'), 'L’image devait garder les couleurs du jour.');

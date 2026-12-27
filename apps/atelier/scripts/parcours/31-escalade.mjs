@@ -73,7 +73,7 @@ export const parcours = [
 
       // Le pas à pas : au franchissement de l'escalade, deux jetons : l'un reste dans le sous-processus, l'autre part chez le directeur financier.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Répondre « Oui »')).click();
       await (await avancerJusqua(p, 'Comptable fait remonter : « Un écart de rapprochement dépasse ma délégation »')).click();
       await p.voir('Le bord du sous-processus rattrape ce problème : un second jeton part, à côté, sur le chemin de qui doit le traiter.');

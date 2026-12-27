@@ -1,4 +1,5 @@
 /** Réponse du 12-12 : créer un processus de zéro, guidé par le coach, le schéma se dessinant au fil du récit. */
+import { dansCeProcessus } from '../barre.mjs';
 
 export const parcours = [
   {
@@ -82,7 +83,7 @@ export const parcours = [
       await p.voir('Enregistré', onglet.getByRole('banner'));
 
       // Supprimé de l'atelier, il revient par « Ouvrir… », tel qu'on l'a raconté.
-      await onglet.getByRole('button', { name: 'Supprimer', exact: true }).click();
+      await dansCeProcessus(onglet, 'Supprimer');
       await onglet.getByRole('textbox', { name: /Pour confirmer, tapez SUPPRIMER/ }).fill('SUPPRIMER');
       await onglet.getByRole('button', { name: 'Supprimer définitivement' }).click();
       await p.attendre(200);

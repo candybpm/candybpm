@@ -1,4 +1,5 @@
 /** La version de la page : visible à côté du nom, « À propos » au clic, la vérification des mises à jour à la demande, la licence en une phrase. */
+import { dansLeMenu } from '../barre.mjs';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -82,7 +83,7 @@ export const parcours = [
     theme: 'dark',
     jouer: async (p) => {
       const { onglet } = p;
-      await onglet.getByRole('button', { name: /EN — Switch to English/ }).click();
+      await dansLeMenu(onglet, /Switch to English/);
       await p.attendre(900);
       const numero = await onglet.evaluate(() => document.querySelector('header summary [aria-hidden="true"]')?.textContent?.replace(/^v/, '') ?? '');
       await verifierLaCarte(p, {

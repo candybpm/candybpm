@@ -14,9 +14,9 @@ const ORIGINE = 'https://atelier.essai/';
 const DOSSIER = 'Processus-partages';
 const PREMIER = 'accueillir-un-nouveau-collaborateur.processus.json';
 
-/** « Fichier », puis l'entrée du dossier partagé : la première fois, ou pour en changer. */
+/** « Menu », puis l'entrée du dossier partagé : la première fois, ou pour en changer. */
 const choisirLeDossier = async (o) => {
-  await o.locator('summary', { hasText: /^Fichier/ }).click();
+  await o.locator('[data-menu="menu"] > summary').click();
   await o.getByRole('button', { name: /^(Dossier partagé…|Choisir un autre dossier partagé)/ }).click();
 };
 
@@ -60,7 +60,7 @@ const ouvrirAvecUnDossier = async (p) => {
     if (!r.url().startsWith(ORIGINE) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) erreurs.push(`requête réseau : ${r.url()}`);
   });
   await o.goto(ORIGINE);
-  await o.locator('summary', { hasText: /^Fichier/ }).waitFor();
+  await o.locator('[data-menu="menu"] > summary').waitFor();
 
   const outils = {
     o,
@@ -172,7 +172,7 @@ export const parcours = [
       // Le collègue change le résultat dans le fichier ; ici, on change le bénéficiaire, puis on enregistre.
       const croise = `« Accueillir un nouveau collaborateur » a changé dans le dossier depuis que vous l’avez ouvert : un collègue l’a enregistré. Rien n’a été écrasé.`;
       await d.collegue(PREMIER, 'resultat', 'Changé par le collègue');
-      await o.getByLabel('Pour le bénéfice de').fill('Le manager');
+      await o.getByRole('textbox', { name: 'Pour le bénéfice de' }).fill('Le manager');
       await o.getByRole('button', { name: 'Enregistrer', exact: true }).click();
       await o.getByRole('alert').filter({ hasText: 'a changé dans le dossier' }).waitFor({ timeout: 4000 }).catch(() => undefined);
       p.verifier((await d.alerte()).includes(croise), `L'enregistrement devait être refusé par : ${croise} On a lu : « ${await d.alerte()} ».`);
@@ -187,7 +187,7 @@ export const parcours = [
       await alerte.getByRole('button', { name: 'Garder les deux' }).click();
       await p.voir('Votre version est gardée à côté, sous le nom « Accueillir un nouveau collaborateur (ma version) ». Enregistrez-la pour la partager.', o);
       p.verifier((await o.getByLabel('Nom du processus').inputValue()) === 'Accueillir un nouveau collaborateur (ma version)', 'La copie « Accueillir un nouveau collaborateur (ma version) » devait être ouverte.');
-      p.verifier((await o.getByLabel('Pour le bénéfice de').inputValue()) === 'Le manager', 'La copie devait garder notre saisie (« Le manager »).');
+      p.verifier((await o.getByRole('textbox', { name: 'Pour le bénéfice de' }).inputValue()) === 'Le manager', 'La copie devait garder notre saisie (« Le manager »).');
       await o.getByRole('button', { name: 'Enregistrer', exact: true }).click();
       await p.voir('Enregistré', o.getByRole('banner'));
       fichiers = await d.fichiers();
@@ -199,16 +199,18 @@ export const parcours = [
       // L'original, dans l'atelier, a pris la version du collègue.
       await o.getByRole('combobox', { name: 'Processus', exact: true }).click();
       await o.getByRole('listbox').getByRole('option', { name: /^Accueillir un nouveau collaborateur\b(?!.*ma version)/ }).first().click();
+      await o.waitForTimeout(80);
+      await o.waitForFunction(() => !document.documentElement.dataset.bascule);
       p.verifier((await o.getByLabel('C’est réussi quand').inputValue()) === 'Changé par le collègue', 'Après « Garder les deux », l’original devait porter la version du dossier.');
 
       // L'autre issue : « Prendre la version du dossier » remplace notre saisie par celle du collègue.
       await d.collegue(PREMIER, 'resultat', 'Changé encore par le collègue');
-      await o.getByLabel('Pour le bénéfice de').fill('La direction');
+      await o.getByRole('textbox', { name: 'Pour le bénéfice de' }).fill('La direction');
       await o.getByRole('button', { name: 'Enregistrer', exact: true }).click();
       await alerte.getByRole('button', { name: 'Prendre la version du dossier' }).click();
       await p.nePasVoir('a changé dans le dossier', o);
       p.verifier((await o.getByLabel('C’est réussi quand').inputValue()) === 'Changé encore par le collègue', '« Prendre la version du dossier » devait faire entrer le résultat du collègue.');
-      p.verifier((await o.getByLabel('Pour le bénéfice de').inputValue()) !== 'La direction', '« Prendre la version du dossier » devait abandonner notre saisie.');
+      p.verifier((await o.getByRole('textbox', { name: 'Pour le bénéfice de' }).inputValue()) !== 'La direction', '« Prendre la version du dossier » devait abandonner notre saisie.');
       fichiers = await d.fichiers();
       p.verifier(Object.keys(fichiers).length === 2, `Rien ne devait être écrit : deux fichiers attendus, ${Object.keys(fichiers).length} trouvés.`);
       await d.finir();

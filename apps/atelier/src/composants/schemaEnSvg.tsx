@@ -30,7 +30,7 @@ export const schemaEnSvg = ({ graphe, disposition, nomsAppeles, teintes, titre, 
   flushSync(() =>
     racine.render(
       <FournisseurDeTextes value={TEXTES[langue]}>
-        <Schema graphe={graphe} disposition={disposition} nomsAppeles={nomsAppeles} teintes={teintes} choisi={null} surChoix={() => undefined} />
+        <Schema graphe={graphe} disposition={disposition} nomsAppeles={nomsAppeles} teintes={teintes} choisi={null} surChoix={() => undefined} nomsDansLesBandes />
       </FournisseurDeTextes>,
     ),
   );

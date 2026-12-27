@@ -99,7 +99,7 @@ export const bande = (p, nom) =>
 /** Ouvre le menu Exporter et télécharge l'un de ses deux fichiers : 'bpmn' ou 'procedure'. */
 export const exporter = async (p, quoi) => {
   const { onglet } = p;
-  await onglet.locator('summary', { hasText: /^(Exporter|Export)/ }).click();
+  await onglet.locator('[data-menu="processus"] > summary').click();
   const nom = quoi === 'bpmn' ? /Le schéma en BPMN 2.0|The diagram as BPMN 2.0/ : /La procédure rédigée|The written procedure/;
   return p.telecharger(() => onglet.getByRole('menuitem', { name: nom }).or(onglet.getByRole('button', { name: nom })).first().click());
 };
@@ -107,7 +107,7 @@ export const exporter = async (p, quoi) => {
 /** Lance le pas à pas (après avoir rendu le panneau à la légende). */
 export const lancerLePasAPas = async (p) => {
   await p.rienChoisir();
-  await p.onglet.getByRole('button', { name: /^(Dérouler pas à pas|Step through)/ }).click();
+  await p.onglet.getByRole('button', { name: /^(Vérifier pas à pas|Check step by step)/ }).click();
   await p.attendre(200);
 };
 

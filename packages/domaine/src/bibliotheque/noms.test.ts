@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   acteurs, creerActivite, creerCheminDeCourse, creerCourse, creerEnvoi, creerImprevu, creerProcessus, creerSousProcessus, emploisDuNom, garderRejeu, nomsEmployes, nomsProches,
-  phrasesQuiCitent, rejeuxPerimes, renommer, reunitDeuxNoms, type Atelier, type Etape, type Processus, type Resultat,
+  phrasesQuiCitent, rejeuxPerimes, renommer, reunitDeuxNoms, servicesDesAutres, type Atelier, type Etape, type Processus, type Resultat,
 } from '@atelier/domaine';
 import { compteur } from '../../../../tests/appui/recits';
 
@@ -16,6 +16,15 @@ const atelierDe = (...liste: Processus[]): Atelier => ({ processus: Object.fromE
 const rh = processus('Accueillir', 'RH', [creerActivite(gen, 'Chargée RH', 'Créer le dossier'), creerActivite(gen, 'Manager', 'Prévenir la chargée RH'), creerActivite(gen, ' Chargée RH ', 'Classer')]);
 const achats = processus('Commander', 'Achats', [creerActivite(gen, 'Manager', 'Valider'), creerActivite(gen, 'Chargé RH', 'Noter')]);
 const atelier = atelierDe(rh, achats);
+
+describe('les services déjà nommés', () => {
+  it('viennent des autres processus, une fois chacun, les plus employés d’abord', () => {
+    const ici = processus('Payer', 'Compta', []);
+    const a = atelierDe(ici, processus('a', 'RH', []), processus('b', ' Achats ', []), processus('c', 'Achats', []), processus('d', '  ', []), processus('e', 'Direction', []));
+    expect(servicesDesAutres(a, ici.id)).toEqual(['Achats', 'Direction', 'RH']);
+    expect(servicesDesAutres(atelierDe(ici), ici.id)).toEqual([]);
+  });
+});
 
 describe('renommer partout', () => {
   it('ne change que les endroits désignés : deux « Manager » peuvent être deux personnes', () => {

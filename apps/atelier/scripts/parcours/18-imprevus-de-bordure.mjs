@@ -83,7 +83,7 @@ export const parcours = [
 
       // Le pas à pas, sur un cas nommé : après « Non », le travail à refaire et son délai sont deux issues possibles.
       await p.rienChoisir();
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
       const cas = zone.getByRole('textbox', { name: 'Cas réel suivi' });
       await cas.fill('Essai');
@@ -100,7 +100,7 @@ export const parcours = [
       await zone.getByRole('button', { name: 'Arrêter' }).click();
 
       // Le BPMN porte les deux événements de bord, chacun accroché à son activité.
-      await onglet.locator('summary', { hasText: /^Exporter/ }).click();
+      await onglet.locator('[data-menu="processus"] > summary').click();
       const bpmn = await p.telecharger(() => onglet.getByRole('button', { name: /^Le schéma en BPMN 2\.0/ }).click());
       const bords = [...bpmn.contenu.matchAll(/<bpmn:boundaryEvent\b[^>]*>[\s\S]*?<\/bpmn:boundaryEvent>/g)].map((m) => m[0]);
       p.verifier(bords.some((b) => b.includes('name="15 jours sans réponse"') && b.includes('timerEventDefinition')), 'Le BPMN devait porter un boundaryEvent minuterie « 15 jours sans réponse ».');

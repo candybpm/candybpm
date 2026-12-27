@@ -1,4 +1,5 @@
 /** PR #28, #29, #30 : le récit sur un fil entre ses deux bornes, les acteurs repérés par leur couleur. */
+import { dansLeMenu, ouvrirLeMenu } from '../barre.mjs';
 import { etapeDuChamp } from './20-pour-chaque.mjs';
 
 /** Attend qu'une condition mesurée dans la page devienne vraie (défilement doux, transitions) ; rend la dernière mesure. */
@@ -189,10 +190,10 @@ export const parcours = [
       }
 
       // 4. Mode nuit : la page passe en thème nuit, et le bouton propose de revenir au jour.
-      await onglet.getByRole('button', { name: 'Passer en mode nuit' }).click();
+      await dansLeMenu(onglet, 'Passer en mode nuit');
       await p.attendre(250);
       p.verifier((await onglet.evaluate(() => document.documentElement.dataset.theme)) === 'nuit', 'La page devait passer en thème nuit.');
-      p.verifier(await onglet.getByRole('button', { name: 'Passer en mode jour' }).isVisible(), 'Le bouton devait proposer « Passer en mode jour ».');
+      p.verifier(await (await ouvrirLeMenu(onglet, 'menu')).getByRole('button', { name: 'Passer en mode jour' }).isVisible(), 'Le bouton devait proposer « Passer en mode jour ».');
       // À l'œil : les pastilles des acteurs et les cartes restent lisibles de nuit (le contraste ≥ 3:1 est déjà en test unitaire).
       await p.capture('nuit');
     },

@@ -17,13 +17,13 @@ const focusSurLePremier = async (p, quand) => {
 export const parcours = [
   {
     id: 'P07',
-    titre: 'Dérouler pas à pas : jetons, symboles entourés, clavier, parallèle, fin, arrêt sur modification',
+    titre: 'Vérifier pas à pas : jetons, symboles entourés, clavier, parallèle, fin, arrêt sur modification',
     jouer: async (p) => {
       const { onglet } = p;
       const jetons = () => onglet.locator('[data-jeton]').count();
       // « Accueillir un nouveau collaborateur » est ouvert d'office : il a un parallèle à trois chemins et une décision.
       await p.voir('Accueillir un nouveau collaborateur', onglet.getByRole('combobox', { name: 'Processus', exact: true }));
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       const zone = p.zoneDuDeroulement();
 
       // Le panneau : à gauche ce qui vient de se passer, à droite les boutons pour avancer.
@@ -97,7 +97,7 @@ export const parcours = [
       p.verifier((await jetons()) === 0, 'Le déroulement arrêté, aucun jeton ne devait rester dans le schéma.');
       // Le champ a choisi l'étape : le panneau montre « Ce symbole » ; rien choisi, le bouton du pas à pas revient.
       await p.rienChoisir();
-      p.verifier(await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).isVisible(), 'Le déroulement arrêté, le bouton « Dérouler pas à pas » devait revenir.');
+      p.verifier(await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).isVisible(), 'Le déroulement arrêté, le bouton « Vérifier pas à pas » devait revenir.');
     },
   },
 ];

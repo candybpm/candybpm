@@ -1,4 +1,5 @@
 /** PR #40 à #43 : le sous-processus déplié ou replié, la sélection de son cadre, l'ordre de tabulation. */
+import { dansLeMenu } from '../barre.mjs';
 import { avancerJusqua } from './39-echec-de-sous-processus.mjs';
 import { ajouter, chemin, etape, exporter, leNoeud, noeuds, recit } from './26-envoyer-un-message.mjs';
 
@@ -101,7 +102,7 @@ export const parcours = [
       await onglet.getByRole('button', { name: 'Les symboles de ce schéma' }).click();
 
       // Le pas à pas entre dans le sous-processus, puis en sort.
-      await onglet.getByRole('button', { name: 'Dérouler pas à pas' }).click();
+      await onglet.getByRole('button', { name: 'Vérifier pas à pas' }).click();
       await (await avancerJusqua(p, 'Entrer dans le sous-processus « Justifier les comptes »')).click();
       await p.voir('Le jeton franchit le bord du cadre et entre dans le sous-processus « Justifier les comptes »');
       await (await avancerJusqua(p, 'Répondre « Oui »')).click();
@@ -135,7 +136,7 @@ export const parcours = [
 
       // En anglais : « expanded / collapsed », et « Expanded sub-process ».
       await sp.getByRole('radio', { name: 'déplié' }).check({ force: true });
-      await onglet.getByRole('button', { name: /Switch to English/ }).click();
+      await dansLeMenu(onglet, /Switch to English/);
       await p.attendre(300);
       p.verifier(await recit(p).getByRole('radio', { name: 'expanded', exact: true }).count(), 'En anglais, le récit devait proposer « expanded ».');
       p.verifier(await recit(p).getByRole('radio', { name: 'collapsed', exact: true }).count(), 'En anglais, le récit devait proposer « collapsed ».');
