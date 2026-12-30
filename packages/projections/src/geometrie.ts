@@ -86,6 +86,9 @@ export interface ArcTrace {
 /** Au plus vingt signes au libellé d'un arc, et ce que son tronçon laisse de place. */
 const SIGNES_DU_LIBELLE = 20;
 
+/** Le libellé d'un retour écrit sous son trait s'arrête avant l'activité qui précède le losange. */
+const SIGNES_SOUS_LE_RETOUR = 13;
+
 /** La ligne écrite pour le libellé d'un arc : le schéma et la mesure des places la coupent de la même façon. */
 export const ligneDuLibelle = (libelle: string, signes: number): string => couperSansDeborder(libelle, signes, 1)[0] ?? '';
 
@@ -250,6 +253,8 @@ const seCoupent = (a: Boite, b: Boite): boolean => a.gauche < b.droite && b.gauc
 
 /** Un segment, droit ou oblique, entre-t-il dans la boîte (bords exclus) ? */
 export const segmentDansBoite = ([x1, y1]: Point, [x2, y2]: Point, b: Boite): boolean => {
+  // Presque tous les traits du schéma sont droits : on y répond sans calculer d'intersection.
+  if (x1 === x2 || y1 === y2) return Math.max(x1, x2) > b.gauche && Math.min(x1, x2) < b.droite && Math.max(y1, y2) > b.haut && Math.min(y1, y2) < b.bas;
   let [t0, t1] = [0, 1];
   const [dx, dy] = [x2 - x1, y2 - y1];
   for (const [p, q] of [[-dx, x1 - b.gauche], [dx, b.droite - x1], [-dy, y1 - b.haut], [dy, b.bas - y1]] as const) {
@@ -297,6 +302,9 @@ const FLUX_DU_BORD = 11;
 /** Où le flux d'un travail d'envoi ou de réception touche le flanc de sa boîte : sous l'arrivée de la flèche, au-dessus de l'arrondi. */
 const PLUS_BAS_DU_FLANC = 22;
 const PLUS_HAUT_DU_FLANC = 12;
+
+/** Entre deux verticales voisines du même entre-deux colonnes, quand chacune mène ailleurs. */
+const ECART_DES_VERTICALES = 12;
 
 /** En deçà de cet écart, deux traits parallèles se liraient comme un seul. */
 const PROCHES = 6;
@@ -392,7 +400,7 @@ interface Case {
 const piedDuNom = (n: Noeud): number =>
   n.accroche !== undefined || !nommeDessous(n) ? 0 : TAILLES[n.genre][1] + ETIQUETTE.ecart + hauteurDeLEtiquette(n.libelle);
 
-type Rangement = { cases: Map<string, Case>; pisteDesArcs: Map<string, number>; boucles: Map<string, ReadonlySet<string>>; tardifs: ReadonlySet<string> };
+type Rangement = { cases: Map<string, Case>; pisteDesArcs: Map<string, number>; boucles: Map<string, ReadonlySet<string>>; tardifs: ReadonlySet<string>; arretesDe: ReadonlyMap<string, ReadonlySet<string>> };
 
 /** Au-delà, les étapes rejointes ne se poussent plus : le schéma reste lisible, une flèche y revient en arrière. */
 const PASSES_DU_RANGEMENT = 20;
@@ -402,12 +410,12 @@ const PASSES_DU_RANGEMENT = 20;
  * de tous ceux qui y mènent, écrits avant ou après elle : on range, on regarde où sont ces chemins, et l'on recommence
  * en la poussant, jusqu'à ce que plus rien ne bouge. Sans renvoi, on range une fois.
  */
-const ranger = (graphe: GrapheDeFlux, contourner: boolean): Rangement => {
+const ranger = (graphe: GrapheDeFlux, contourner: boolean, remises: ReadonlySet<string> = new Set()): Rangement => {
   // Dès qu'un chemin en rejoint un autre, tout symbole peut avoir à attendre ceux qui le précèdent : une jonction dont
   // une branche passe par l'étape rejointe, aussi bien qu'elle.
   const aPousser = graphe.noeuds.some((n) => n.rencontre) ? graphe.noeuds.filter((n) => n.genre !== 'fusion-reprise') : [];
   const auPlusTot = new Map<string, number>();
-  let rangement = rangerUneFois(graphe, contourner, auPlusTot);
+  let rangement = rangerUneFois(graphe, contourner, auPlusTot, remises);
   for (let passe = 0; aPousser.length && passe < PASSES_DU_RANGEMENT; passe += 1) {
     let bouge = false;
     for (const r of aPousser) {
@@ -417,7 +425,7 @@ const ranger = (graphe: GrapheDeFlux, contourner: boolean): Rangement => {
       bouge = true;
     }
     if (!bouge) break;
-    rangement = rangerUneFois(graphe, contourner, auPlusTot);
+    rangement = rangerUneFois(graphe, contourner, auPlusTot, remises);
   }
   return rangement;
 };
@@ -446,7 +454,39 @@ const quiMeneOu = (graphe: GrapheDeFlux): ((de: string, vers: string) => boolean
   };
 };
 
-const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: ReadonlyMap<string, number>): Rangement => {
+/**
+ * Les questions dont les réponses qui s'arrêtent gagnent à descendre sous la suite : posées juste sous la question,
+ * une flèche venue de plus loin les traverserait pour atteindre une rangée plus basse.
+ */
+const aRemettre = (graphe: GrapheDeFlux, simple: Rangement): ReadonlySet<string> => {
+  const remises = new Set<string>();
+  const parId = new Map(graphe.noeuds.map((n) => [n.id, n]));
+  for (let passe = 0; passe < PASSES_DU_RANGEMENT; passe += 1) {
+    const { cases, arretesDe } = passe === 0 ? simple : ranger(graphe, false, remises);
+    const nouvelles = [...arretesDe].filter(([question, siens]) => {
+      const depart = cases.get(question);
+      if (!depart || remises.has(question)) return false;
+      const rangees = new Map<number, number>();
+      for (const id of siens) {
+        const c = cases.get(id);
+        // Celle qui rejoint une étape plus loin garde sa rangée jusqu'à elle.
+        const jusqua = graphe.arcs.filter((arc) => arc.de === id).map((arc) => (cases.get(arc.vers)?.colonne ?? 1) - 1);
+        if (c) rangees.set(c.piste, Math.max(rangees.get(c.piste) ?? 0, c.colonne, ...jusqua));
+      }
+      return graphe.arcs.some((arc) => {
+        const [de, vers, nb] = [cases.get(arc.de), cases.get(arc.vers), parId.get(arc.vers)];
+        if (!de || !vers || !nb || arc.de === question || siens.has(arc.de) || de.piste === vers.piste) return false;
+        const verticale = estJonction(nb) ? vers.colonne : de.colonne;
+        return verticale > depart.colonne && [...rangees].some(([p, loin]) => verticale <= loin && p > Math.min(de.piste, vers.piste) && p < Math.max(de.piste, vers.piste));
+      });
+    });
+    if (!nouvelles.length) break;
+    for (const [question] of nouvelles) remises.add(question);
+  }
+  return remises;
+};
+
+const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: ReadonlyMap<string, number>, remises: ReadonlySet<string>): Rangement => {
   const rencontres = graphe.noeuds.filter((n) => n.rencontre);
   const atteint = rencontres.length ? quiMeneOu(graphe) : () => false;
   // Une étape rejointe n'est posée que par une de ses flèches, celle de la suite où elle est écrite ; les autres y
@@ -462,6 +502,8 @@ const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: Rea
   for (const arc of graphe.arcs) sortants.set(arc.de, [...(sortants.get(arc.de) ?? []), arc]);
   const cases = new Map<string, Case>();
   const pisteDesArcs = new Map<string, number>();
+  /** Ce que portent les réponses qui s'arrêtent, par question. */
+  const arretesDe = new Map<string, ReadonlySet<string>>();
   /** Les symboles posés dans chaque boucle, par fusion : le retour passe sous les plus bas. */
   const boucles = new Map<string, ReadonlySet<string>>();
   const quiRejoignent = new Set(graphe.arcs.flatMap((a) => (a.renvoi === undefined ? [] : [a.renvoi])));
@@ -533,6 +575,8 @@ const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: Rea
     let precedent: string | undefined;
     /** Ce que portent les chemins de cette suite qui se sont arrêtés en route. */
     const arretes = new Set<string>();
+    /** Les réponses qui s'arrêtent, à poser sous toute la suite : la première question tout en bas. */
+    const remisesIci: { readonly question: string; readonly arcs: readonly Arc[]; readonly colonne: number }[] = [];
     while (courant !== undefined) {
       const noeud = parId.get(courant);
       // Une jonction est posée par son ouverture, un contrôle de reprise par sa fusion.
@@ -705,16 +749,23 @@ const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: Rea
           ? duTravail
           : autres
           ? sorties[0]
-          : (siennes.find((arc) => !seTermine(arc) && meneAuResultat(arc.vers)) ?? siennes.find((arc) => !seTermine(arc)));
-        const dejaPoses = new Set(cases.keys());
-        for (const arc of siennes.filter((a) => a !== continue_)) {
-          const r = chaine(arc.vers, colonne + 1, bas + 1, bas + 1);
-          bas = Math.max(bas, r.sommet);
-          loin = Math.max(loin, r.loin);
+          : // Si toutes s'arrêtent, la première reste en face de la question.
+            (siennes.find((arc) => !seTermine(arc) && meneAuResultat(arc.vers)) ?? siennes.find((arc) => !seTermine(arc)) ?? siennes[0]);
+        const autresReponses = siennes.filter((a) => a !== continue_);
+        if (remises.has(ici)) remisesIci.push({ question: ici, arcs: autresReponses, colonne: colonne + 1 });
+        else {
+          const dejaPoses = new Set(cases.keys());
+          for (const arc of autresReponses) {
+            const r = chaine(arc.vers, colonne + 1, bas + 1, bas + 1);
+            bas = Math.max(bas, r.sommet);
+            loin = Math.max(loin, r.loin);
+          }
+          sommet = Math.max(sommet, bas);
+          plancher = bas;
+          const poses = [...cases.keys()].filter((id) => !dejaPoses.has(id));
+          for (const id of poses) arretes.add(id);
+          if (!bords.length && !autres && poses.length) arretesDe.set(ici, new Set(poses));
         }
-        sommet = Math.max(sommet, bas);
-        plancher = bas;
-        for (const id of cases.keys()) if (!dejaPoses.has(id)) arretes.add(id);
         precedent = courant;
         courant = suivre(continue_);
         colonne = Math.max(colonne + 1, suivante);
@@ -723,6 +774,16 @@ const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: Rea
         courant = suivre(sorties[0]);
         colonne += 1;
       }
+    }
+    for (const { question, arcs, colonne: c } of remisesIci.reverse()) {
+      const dejaPoses = new Set(cases.keys());
+      for (const arc of arcs) {
+        const p = Math.max(sommet, plancher) + 1;
+        const r = chaine(arc.vers, c, p, p);
+        sommet = Math.max(sommet, r.sommet);
+        loin = Math.max(loin, r.loin);
+      }
+      arretesDe.set(question, new Set([...cases.keys()].filter((id) => !dejaPoses.has(id))));
     }
     return { loin, sommet };
   };
@@ -739,7 +800,7 @@ const rangerUneFois = (graphe: GrapheDeFlux, contourner: boolean, auPlusTot: Rea
   for (const noeud of graphe.noeuds)
     if (!cases.has(noeud.id)) apres = chaine(noeud.id, apres, 0, 0).loin + 1;
   for (const noeud of graphe.noeuds) if (!cases.has(noeud.id)) cases.set(noeud.id, { colonne: apres++, piste: 0 });
-  return { cases, pisteDesArcs, boucles, tardifs };
+  return { cases, pisteDesArcs, boucles, tardifs, arretesDe };
 };
 
 const signe = (v: number): number => (v > 0 ? 1 : -1);
@@ -895,7 +956,11 @@ const ancrer = (points: readonly Point[], libelle = ''): { ancre: Point; signes:
   if (premier < 0) return { ancre: points[0] ?? [0, 0], signes: SIGNES_DU_LIBELLE };
   const [p, q] = troncons[premier] as readonly [Point, Point];
   // Un tronçon qui va vers la gauche (le retour d'une reprise) porte son libellé près de son départ.
-  if (q[0] < p[0]) return { ancre: [p[0] - 40, p[1] - 8], signes: SIGNES_DU_LIBELLE };
+  if (q[0] < p[0]) {
+    // Celui qui file au-dessus de son losange l'écrit sous lui, à gauche de sa montée : au-dessus, il sortirait du couloir.
+    if (premier > 0 && p[1] < (points[0]?.[1] ?? p[1])) return { ancre: [p[0] - 6, p[1] + 14], signes: SIGNES_SOUS_LE_RETOUR, avant: true };
+    return { ancre: [p[0] - 40, p[1] - 8], signes: SIGNES_DU_LIBELLE };
+  }
   const plusLoin = troncons.slice(premier + 1).find((t) => horizontal(t) && t[1][0] > t[0][0] && t[0][1] !== p[1]);
   const [debut, fin] = plusLoin ?? [p, q];
   // Le libellé s'arrête avant le bout de son tronçon : là où la flèche entre dans son symbole, ou tourne.
@@ -959,7 +1024,7 @@ const versLaRencontre = (t: TrajetAChercher): Point[] => {
   ];
   const hauteurs = new Set([a.y, b.y]);
   for (let y = t.haut; y <= t.bas; y += PAS_DES_HAUTEURS) hauteurs.add(y);
-  const candidats: Point[][] = [[...t.actuelle]];
+  const candidats: Point[][] = [];
   for (const s of sorties)
     for (const y of hauteurs) {
       const sommet = s.x === a.x;
@@ -968,6 +1033,15 @@ const versLaRencontre = (t: TrajetAChercher): Point[] => {
       for (const d of DECALAGES_ENTRE_COLONNES) candidats.push([...debut, [b.x - demi - d, y], [b.x - demi - d, b.y], [b.x - b.demiLargeur, b.y]]);
       if (Math.abs(y - b.y) > b.demiHauteur) candidats.push([...debut, [b.x, y], [b.x, b.y + signe(y - b.y) * b.demiHauteur]]);
     }
+  return leMeilleur(t, candidats);
+};
+
+/** Le trajet le moins coûteux parmi l'actuel et ces candidats ; à égalité, le premier. `retour` : la flèche revient vers la gauche. */
+const leMeilleur = (
+  t: Pick<TrajetAChercher, 'libelle' | 'actuelle' | 'symboles' | 'textes' | 'cadres' | 'arcs'> & { readonly bandes?: readonly Boite[] },
+  candidats: readonly (readonly Point[])[],
+  retour?: { readonly croise: number; readonly enPlus: (points: readonly Point[]) => number },
+): Point[] => {
   const aLEcart = t.symboles.map((o) => elargirBoite(o, 5));
   const troncons = (points: readonly Point[]): (readonly [Point, Point])[] => points.slice(1).map((q, i) => [points[i] as Point, q] as const);
   const autres = t.arcs.flatMap((x) => troncons(x.points).map(([r, s]) => ({ r, s, vaAuMeme: x.vaAuMeme })));
@@ -985,33 +1059,43 @@ const versLaRencontre = (t: TrajetAChercher): Point[] => {
     const boite = (o: Boite): boolean => (axe === 0 ? o.gauche <= v && v <= o.droite : o.haut <= v && v <= o.bas);
     const ici: SurLaLigne = {
       symboles: aLEcart.filter(boite),
-      textes: t.textes.filter(boite),
+      textes: [...t.textes, ...(axe === 1 ? (t.bandes ?? []) : [])].filter(boite),
       cadres: t.cadres.filter(boite),
       etrangers: etrangers.filter(({ r, s }) => Math.min(r[axe], s[axe]) < v + PROCHES && Math.max(r[axe], s[axe]) > v - PROCHES),
     };
     lignes.set(cle, ici);
     return ici;
   };
-  /** Le coût d'un trajet. Il ne fait que monter : dès qu'il atteint `plafond`, ce trajet a perdu, et l'on n'en compte pas la suite. */
-  const cout = (points: readonly Point[], plafond: number): number => {
-    const siens = troncons(points);
-    let total = (points.length - 2) * COUT.coude;
-    // Une flèche ne revient pas sur ses pas.
-    for (const [p, q] of siens) total += Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]) + (q[0] < p[0] ? COUT.colle : 0);
-    for (const [p, q] of siens) {
-      if (total >= plafond) return total;
-      const ligne = surLaLigne(p, q);
-      for (const o of ligne.symboles) if (segmentDansBoite(p, q, o)) total += COUT.symbole;
-      for (const o of ligne.textes) if (segmentDansBoite(p, q, o)) total += COUT.texte;
-      for (const c of ligne.cadres) {
-        const dedans = [p, q].every(([x, y]) => x > c.gauche && x < c.droite && y > c.haut && y < c.bas);
-        if (!dedans && segmentDansBoite(p, q, c)) total += COUT.cadre;
-      }
-      for (const { r, s } of ligne.etrangers) {
-        if (seLongent(p, q, r, s)) total += COUT.colle;
-        if (seCroisent(p, q, r, s)) total += COUT.croise;
-      }
+  // Les trajets essayés partagent leurs premiers et leurs derniers tronçons : ce que chacun rencontre n'est compté qu'une fois.
+  const connus = new Map<string, number>();
+  /** Ce que coûte un tronçon par ce qu'il traverse, longe ou coupe. */
+  const rencontres = (p: Point, q: Point): number => {
+    const cle = `${p[0]},${p[1]},${q[0]},${q[1]}`;
+    const connu = connus.get(cle);
+    if (connu !== undefined) return connu;
+    let total = 0;
+    const ligne = surLaLigne(p, q);
+    for (const o of ligne.symboles) if (segmentDansBoite(p, q, o)) total += COUT.symbole;
+    for (const o of ligne.textes) if (segmentDansBoite(p, q, o)) total += COUT.texte;
+    for (const c of ligne.cadres) {
+      const dedans = [p, q].every(([x, y]) => x > c.gauche && x < c.droite && y > c.haut && y < c.bas);
+      if (!dedans && segmentDansBoite(p, q, c)) total += COUT.cadre;
     }
+    for (const { r, s } of ligne.etrangers) {
+      if (seLongent(p, q, r, s)) total += COUT.colle;
+      if (seCroisent(p, q, r, s)) total += retour?.croise ?? COUT.croise;
+    }
+    connus.set(cle, total);
+    return total;
+  };
+  /** Le coût d'un trajet. Il ne fait que monter : dès qu'il atteint `plafond`, ce trajet a perdu, et l'on n'en compte pas la suite. */
+  const cout = (points: readonly Point[], aVide: number, plafond: number): number => {
+    let total = aVide;
+    for (let i = 1; i < points.length; i += 1) {
+      total += rencontres(points[i - 1] as Point, points[i] as Point);
+      if (total >= plafond) return total;
+    }
+    if (total < plafond && retour) total += retour.enPlus(points);
     if (total >= plafond || !t.libelle.trim()) return total;
     const { ancre, signes, avant } = ancrer(points, t.libelle);
     const largeur = ligneDuLibelle(t.libelle, signes).length * 11.5 * 0.62;
@@ -1020,12 +1104,76 @@ const versLaRencontre = (t: TrajetAChercher): Point[] => {
     for (const { r, s } of autres) if (segmentDansBoite(r, s, boite)) total += COUT.texte / 4;
     return total;
   };
-  let [choisi, moindre]: [Point[], number] = [epurer(t.actuelle), Infinity];
-  for (const c of candidats.map(epurer)) {
-    const ici = cout(c, moindre);
-    if (ici < moindre) [choisi, moindre] = [c, ici];
+  /** Ce que coûte un trajet s'il ne rencontre rien : sa longueur et ses coudes. Une flèche ne revient pas sur ses pas. */
+  const coutAVide = (points: readonly Point[]): number => {
+    let total = (points.length - 2) * COUT.coude;
+    for (let i = 1; i < points.length; i += 1) {
+      const [p, q] = [points[i - 1] as Point, points[i] as Point];
+      total += Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]) + (!retour && q[0] < p[0] ? COUT.colle : 0);
+    }
+    return total;
+  };
+  // Du plus court au plus long : dès qu'un trajet perd à vide, tous les suivants perdent aussi.
+  const essais = candidats
+    .map((c, i) => {
+      const points = epurer(c);
+      return { points, rang: i + 1, aVide: coutAVide(points) };
+    })
+    .sort((a, b) => a.aVide - b.aVide || a.rang - b.rang);
+  const actuelle = epurer(t.actuelle);
+  let [choisi, moindre, sonRang]: [Point[], number, number] = [actuelle, cout(actuelle, coutAVide(actuelle), Infinity), 0];
+  for (const { points, rang, aVide } of essais) {
+    if (aVide > moindre) break;
+    // Un cheveu au-dessus du moindre : à égalité, c'est le premier candidat qui reste, pas le premier jugé.
+    const ici = cout(points, aVide, moindre + 1e-6);
+    if (ici < moindre || (ici === moindre && rang < sonRang)) [choisi, moindre, sonRang] = [points, ici, rang];
   }
   return choisi;
+};
+
+/** Un retour de boucle fait ce détour, et pas davantage, pour éviter de couper une flèche. */
+const DETOUR_POUR_NE_PAS_CROISER = 2000;
+
+/** Jusqu'où un retour file à droite de son étape pour contourner la branche voisine, en colonnes. */
+const COLONNES_A_DEPASSER = 4;
+
+/** Ce que gagne le bas d'un couloir pour qu'un retour y passe sous les noms de sa dernière rangée. */
+const PLACE_DU_RETOUR = 16;
+
+/** Où se donne de la place aux retours : en bas du couloir de ces acteurs, et en haut de la rangée de ces symboles. */
+interface PlaceDesRetours {
+  readonly enBas: ReadonlySet<string>;
+  readonly enHaut: ReadonlySet<string>;
+}
+const SANS_PLACE: PlaceDesRetours = { enBas: new Set(), enHaut: new Set() };
+
+/** Un retour ne part de dessous une étape que si sa droite ne vaut rien. */
+const COUT_DE_PARTIR_DESSOUS = 1500;
+
+/**
+ * Le meilleur trajet du retour d'une boucle, de `a` jusqu'à la fusion `b`, à sa gauche. Il quitte une étape par sa droite,
+ * le losange du contrôle par un sommet, file à l'une des `hauteurs`, dessus ou dessous, et rejoint la fusion par son
+ * sommet : tout droit, ou en montant d'un côté ou de l'autre de ce qui se trouve entre les deux.
+ */
+const versLaFusion = (t: Omit<TrajetAChercher, 'haut' | 'bas'> & { readonly bandes: readonly Boite[]; readonly hauteurs: readonly number[]; readonly bordsDessous: boolean; readonly enPlus: (points: readonly Point[]) => number }): Point[] => {
+  const { a, b } = t;
+  const demi = MESURES.colonne / 2;
+  const candidats = t.hauteurs.flatMap((y): Point[][] => {
+    const cote = signe(y - b.y);
+    if (Math.abs(y - b.y) < b.demiHauteur + ENTREE_DU_RETOUR) return [];
+    const sommet = b.y + cote * b.demiHauteur;
+    const juste = sommet + cote * ENTREE_DU_RETOUR;
+    const departs: Point[][] = [];
+    // Une étape peut aussi filer sur sa rangée, au-delà de la branche voisine, avant de la contourner.
+    if (!t.parLeBas) for (let n = 0; n <= (y > a.y ? COLONNES_A_DEPASSER : 0); n += 1) departs.push([[a.x + a.demiLargeur, a.y], [a.x + demi + n * MESURES.colonne, a.y], [a.x + demi + n * MESURES.colonne, y]]);
+    if (Math.abs(y - a.y) > a.demiHauteur && !(t.bordsDessous && y > a.y)) departs.push([[a.x, a.y + signe(y - a.y) * a.demiHauteur], [a.x, y]]);
+    return departs.flatMap((d) => [
+      [...d, [b.x, y], [b.x, sommet]] as Point[],
+      ...[-demi, demi].map((dx): Point[] => [...d, [b.x + dx, y], [b.x + dx, juste], [b.x, juste], [b.x, sommet]]),
+    ]);
+  });
+  const parDessous = (points: readonly Point[]): number => (!t.parLeBas && points[0]?.[0] === a.x ? COUT_DE_PARTIR_DESSOUS : 0);
+  return leMeilleur(t, candidats, { croise: DETOUR_POUR_NE_PAS_CROISER, enPlus: (points) => parDessous(points) + t.enPlus(points) });
 };
 
 /** Deux tronçons droits se coupent-ils, l'un couché et l'autre debout ? Se toucher par un bout n'est pas se couper. */
@@ -1043,6 +1191,16 @@ export const croisements = (arcs: readonly Pick<ArcTrace, 'id' | 'points'>[]): n
   return troncons
     .filter(({ p, q }) => p[1] === q[1])
     .reduce((n, h) => n + verticaux.filter((v) => v.id !== h.id && entre(v.p[0], h.p[0], h.q[0]) && entre(h.p[1], v.p[1], v.q[1])).length, 0);
+};
+
+/** Combien de fois ce trajet coupe ces autres liens : ce que `croisements` y ajoute, sans recompter tout le schéma. */
+const croisementsDe = (points: readonly Point[], autres: readonly Pick<ArcTrace, 'points'>[]): number => {
+  let n = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    const [p, q] = [points[i - 1] as Point, points[i] as Point];
+    for (const t of autres) for (let j = 1; j < t.points.length; j += 1) if (seCroisent(p, q, t.points[j - 1] as Point, t.points[j] as Point)) n += 1;
+  }
+  return n;
 };
 
 /** Un pont : entre ces deux abscisses, la flèche horizontale passe au-dessus de ce qu'elle croise. */
@@ -1088,18 +1246,58 @@ export const pontsDe = ({ arcs, flux }: Pick<Disposition, 'arcs' | 'flux'>): Rea
 };
 
 /**
- * Place et trace le schéma. Quand une flèche croiserait un chemin qui s'est arrêté, sa cible peut se poser après la fin
- * de ce chemin : le schéma est plus large, et n'est retenu que s'il a vraiment moins de croisements.
+ * Place et trace le schéma. Deux rangements peuvent remplacer le plus simple. Les réponses qui s'arrêtent descendent sous
+ * la suite, quand une question suivante les traverserait : retenu s'il a moins de croisements ou, à égalité, moins de
+ * coudes. Ou la cible d'une flèche se pose après la fin d'un chemin arrêté : le schéma est plus large, et n'est retenu
+ * que s'il a vraiment moins de croisements.
  */
 export const disposer = (graphe: GrapheDeFlux): Disposition => {
-  const serre = placer(graphe, ranger(graphe, false));
-  const rangement = ranger(graphe, true);
-  if (!rangement.tardifs.size) return serre;
-  const large = placer(graphe, rangement);
-  return croisements(large.arcs) < croisements(serre.arcs) ? large : serre;
+  const simple = ranger(graphe, false);
+  let choisi = { rangement: simple, d: placer(graphe, simple) };
+  const coudes = (d: Ebauche): number => d.arcs.reduce((n, t) => n + t.points.length, 0);
+  const remises = aRemettre(graphe, simple);
+  if (remises.size) {
+    const rangement = ranger(graphe, false, remises);
+    const d = placer(graphe, rangement);
+    const ecart = croisements(d.arcs) - croisements(choisi.d.arcs);
+    if (ecart < 0 || (ecart === 0 && coudes(d) < coudes(choisi.d))) choisi = { rangement, d };
+  }
+  const large = ranger(graphe, true);
+  if (large.tardifs.size) {
+    const d = placer(graphe, large);
+    if (croisements(d.arcs) < croisements(choisi.d.arcs)) choisi = { rangement: large, d };
+  }
+  // Un retour de boucle coupe encore une flèche : avec un peu de place en bas de son couloir, il la contourne peut-être ;
+  // sinon en haut de sa rangée, au-dessus des documents et des notes qui lui barraient le passage.
+  const { rangement } = choisi;
+  let { d } = choisi;
+  const parId = new Map(graphe.noeuds.map((n) => [n.id, n]));
+  const colonne = (id: string): number => rangement.cases.get(id)?.colonne ?? 0;
+  const quiCoupent = (): GrapheDeFlux['arcs'] =>
+    graphe.arcs.filter((arc) => parId.get(arc.vers)?.genre === 'fusion-reprise' && colonne(arc.de) > colonne(arc.vers) && croisementsDe(d.arcs.find((t) => t.id === arc.id)?.points ?? [], d.arcs.filter((t) => t.id !== arc.id)) > 0);
+  let place = SANS_PLACE;
+  const essayer = (autre: PlaceDesRetours): void => {
+    const ample = placer(graphe, rangement, autre);
+    if (croisements(ample.arcs) < croisements(d.arcs)) [d, place] = [ample, autre];
+  };
+  const enBas = quiCoupent().flatMap((arc) => parId.get(arc.de)?.acteur ?? []);
+  if (enBas.length) essayer({ ...place, enBas: new Set(enBas) });
+  const charges = new Set([...graphe.documents.map((x) => x.activite), ...graphe.annotations.map((x) => x.cible)]);
+  const surLaRangee = (id: string, bout: string): boolean => parId.get(id)?.acteur === parId.get(bout)?.acteur && rangement.cases.get(id)?.piste === rangement.cases.get(bout)?.piste;
+  const enHaut = charges.size
+    ? quiCoupent().flatMap((arc) => [arc.de, arc.vers].filter((bout) => [...charges].some((id) => colonne(id) >= colonne(arc.vers) && colonne(id) <= colonne(arc.de) && surLaRangee(id, bout))))
+    : [];
+  if (enHaut.length) essayer({ ...place, enHaut: new Set(enHaut) });
+  return d.finir();
 };
 
-const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }: ReturnType<typeof ranger>): Disposition => {
+/** Un schéma dont les flèches sont tracées, assez pour le comparer à un autre ; `finir` pose le reste. */
+interface Ebauche {
+  readonly arcs: readonly ArcTrace[];
+  readonly finir: () => Disposition;
+}
+
+const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }: Rangement, placeDesRetours: PlaceDesRetours = SANS_PLACE): Ebauche => {
   const parId = new Map(graphe.noeuds.map((n) => [n.id, n]));
   const caseDe = (id: string): Case => cases.get(id) ?? { colonne: 0, piste: 0 };
 
@@ -1185,6 +1383,10 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     const suivante = rangees[couloir]?.find((p) => p > fond);
     if (suivante === undefined) garder(barresEnBas, couloir, place);
     else garder(sousLesBarres[couloir], suivante, place);
+  }
+  for (const acteur of placeDesRetours.enBas) {
+    const couloir = couloirDe(acteur);
+    barresEnBas.set(couloir, (barresEnBas.get(couloir) ?? 0) + PLACE_DU_RETOUR);
   }
   // Hors d'un cadre, un nom d'événement plus long que sa demi-rangée écarte de même la rangée d'après, ou le bas du couloir.
   for (const n of graphe.noeuds) {
@@ -1292,6 +1494,11 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     const [couloir, piste] = [couloirDe(debut.acteur), caseDe(debut.id).piste];
     exiger(couloir, piste, etendueDuCadre(sp.id) + pendSous(couloir, precedente(couloir, piste)), annotationDe.has(sp.id) ? MARGE_DU_HAUT : 2 * RETRAIT_DU_CADRE.haut);
   }
+  // Une rangée gagne en haut la place d'un retour, au-dessus de tout ce qui s'y empile.
+  const rangeesDesRetours = new Map(
+    graphe.noeuds.filter((n) => placeDesRetours.enHaut.has(n.id)).map((n) => [`${couloirDe(n.acteur)}:${caseDe(n.id).piste}`, { couloir: couloirDe(n.acteur), piste: caseDe(n.id).piste }]),
+  );
+  for (const { couloir, piste } of rangeesDesRetours.values()) garder(besoinDesRangees[couloir], piste, (besoinDesRangees[couloir]?.get(piste) ?? 0) + PLACE_DU_RETOUR);
   const auDessus = (couloir: number, p: number): number =>
     (besoinDesRangees[couloir]?.get(p) ?? 0) + (sousUnCadreRattrapant[couloir]?.get(p) ?? 0) + (sousLesBarres[couloir]?.get(p) ?? 0);
   /** La place en plus au-dessus de la rangée `rang` d'un couloir, celle des rangées plus hautes comprise. */
@@ -1501,18 +1708,21 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     return [{ gauche: place.x - etendueX, droite: place.x + etendueX, haut, bas: place.y - place.demiHauteur, coeur, axe: place.x }];
   });
   const coeursDesNotes = bandesDesNotes.flatMap((b) => (b.coeur > 0 && b.axe !== undefined ? [{ gauche: b.axe - b.coeur, droite: b.axe + b.coeur, haut: b.haut, bas: b.bas }] : []));
+  const poses = [...places.values(), ...documents];
   const arcs: ArcTrace[] = graphe.arcs.flatMap((arc) => {
     const [a, b, na, nb] = [places.get(arc.de), places.get(arc.vers), parId.get(arc.de), parId.get(arc.vers)];
     if (!a || !b || !na || !nb) return [];
     const piste = pisteDesArcs.get(arc.id);
     const occupe: Occupe = (x, y1, y2) =>
-      [...places.values(), ...documents].some(
-        (n) => n.id !== a.id && n.id !== b.id && Math.abs(n.x - x) < n.demiLargeur && Math.max(y1, y2) > n.y - n.demiHauteur && Math.min(y1, y2) < n.y + n.demiHauteur,
+      poses.some(
+        (n) => Math.abs(n.x - x) < n.demiLargeur && n.id !== a.id && n.id !== b.id && Math.max(y1, y2) > n.y - n.demiHauteur && Math.min(y1, y2) < n.y + n.demiHauteur,
       );
     // Le retour d'une boucle file juste sous sa source ; il ne descend sous une rangée de la boucle que si son trajet
     // toucherait un symbole, ou la verticale d'un chemin de secours, qui descend au moins d'une rangée sous son bord.
     const membres = boucles.get(arc.vers);
-    const obstacles = [
+    let calcules: Boite[] | undefined;
+    // Seuls un retour de boucle et un chemin parti d'un cadre en ont besoin.
+    const obstacles = (): Boite[] => (calcules ??= [
       ...[...places.values()]
         .filter((n) => n.id !== a.id && n.id !== b.id)
         .map((n) => {
@@ -1521,11 +1731,11 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
           return { gauche: n.x - n.demiLargeur, droite: n.x + n.demiLargeur, haut: n.y - n.demiHauteur, bas };
         }),
       ...documents.map((d) => ({ gauche: d.x - d.demiLargeur, droite: d.x + d.demiLargeur + d.largeurDuNom, haut: d.y - d.demiHauteur, bas: d.y + d.demiHauteur + DOCUMENT.ecart })),
-    ];
+    ]);
     // La bande d'une note barre le trajet horizontal du retour ; une verticale ne barre que son cœur : ailleurs, la note
     // se pose à côté d'elle.
     const touche = (x1: number, y1: number, x2: number, y2: number): boolean =>
-      [...obstacles, ...(y1 === y2 ? bandesDesNotes : coeursDesNotes)].some((o) => Math.max(x1, x2) > o.gauche && Math.min(x1, x2) < o.droite && Math.max(y1, y2) > o.haut && Math.min(y1, y2) < o.bas);
+      [...obstacles(), ...(y1 === y2 ? bandesDesNotes : coeursDesNotes)].some((o) => Math.max(x1, x2) > o.gauche && Math.min(x1, x2) < o.droite && Math.max(y1, y2) > o.haut && Math.min(y1, y2) < o.bas);
     const hauteurDuRetour: HauteurDuRetour = (x, y, xFusion) => {
       const candidates = [
         a.y + ECART_DU_RETOUR,
@@ -1536,7 +1746,7 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
             return (accroche === undefined ? n.y : (places.get(accroche)?.y ?? n.y) + MESURES.rangee) + ECART_DU_RETOUR;
           }),
         // En dernier recours, sous tout ce qui est posé, la boucle comprise : plus rien ne barre le trajet horizontal.
-        Math.max(a.y + a.demiHauteur, b.y + b.demiHauteur, ...obstacles.map((o) => o.bas), ...bandesDesNotes.map((o) => o.bas)) + ECART_DU_RETOUR,
+        Math.max(a.y + a.demiHauteur, b.y + b.demiHauteur, ...obstacles().map((o) => o.bas), ...bandesDesNotes.map((o) => o.bas)) + ECART_DU_RETOUR,
       ].sort((p, q) => p - q);
       return candidates.find((h) => !touche(x, y, x, h) && !touche(xFusion, h, x, h)) ?? null;
     };
@@ -1546,7 +1756,7 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
       const [g, d, h, bas] = [Math.min(x1, x2), Math.max(x1, x2), Math.min(y1, y2), Math.max(y1, y2)];
       const coupe = (o: { gauche: number; droite: number; haut: number; bas: number }) => d > o.gauche && g < o.droite && bas > o.haut && h < o.bas;
       return [
-        ...[...obstacles, ...(y1 === y2 ? bandesDesNotes : coeursDesNotes)].filter(coupe).map((o) => o.droite),
+        ...[...obstacles(), ...(y1 === y2 ? bandesDesNotes : coeursDesNotes)].filter(coupe).map((o) => o.droite),
         ...cadres
           .map((c) => ({ gauche: c.x, droite: c.x + c.largeur, haut: c.y, bas: c.y + c.hauteur }))
           .filter((o) => coupe(o) && !(g > o.gauche && d < o.droite && h > o.haut && bas < o.bas))
@@ -1605,10 +1815,68 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
     if (sortie && premier && premier[1] === a.y && premier[0] > a.x) points[0] = [sortie.x + sortie.largeur, premier[1]];
     return [{ id: arc.id, points, ...ancrer(points, arc.libelle) }];
   });
+  // Une flèche qui change de rangée descend au milieu exact de l'entre-deux colonnes. Partie d'un petit symbole, elle y
+  // serait collée au suivant : elle descend plutôt à mi-distance des deux, là où ni boîte, ni texte, ni autre flèche ne
+  // passe. Deux flèches sans départ ni arrivée communs s'écartent : sur le même trait, on ne saurait plus qui va où.
+  const boitesDesSymboles = [...places.values()].map((n) => ({ id: n.id, boite: elargirBoite({ gauche: n.x - n.demiLargeur, haut: n.y - n.demiHauteur, droite: n.x + n.demiLargeur, bas: n.y + n.demiHauteur }, 4) }));
+  const deLArc = new Map(graphe.arcs.map((arc) => [arc.id, arc]));
+  const rangDe = new Map(arcs.map((t, i) => [t.id, i]));
+  // Les libellés ne se recalculent que si une flèche a bougé depuis : c'est le plus long de ce tracé.
+  let connus: ReturnType<typeof libellesDuSchema> | undefined;
+  const libellesActuels = (): ReturnType<typeof libellesDuSchema> => (connus ??= libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: [], cadres }));
+  const retracer = (rang: number, trace: ArcTrace): void => {
+    arcs[rang] = trace;
+    connus = undefined;
+  };
+  // Deux passes : la place qu'une flèche laisse au milieu peut servir à sa voisine.
+  [...graphe.arcs, ...graphe.arcs].forEach((arc) => {
+    const [a, b, na, nb] = [places.get(arc.de), places.get(arc.vers), parId.get(arc.de), parId.get(arc.vers)];
+    const rang = rangDe.get(arc.id) ?? -1;
+    const points = arcs[rang]?.points;
+    if (!a || !b || !na || !nb || !points || points.length !== 4 || nb.rencontre || na.accroche !== undefined || na.genre === 'fin-du-sous-processus') return;
+    const [p, q, s, t] = points as unknown as readonly [Point, Point, Point, Point];
+    const milieu = a.x + MESURES.colonne / 2;
+    const pres = Math.round(milieu + (a.demiLargeur - TAILLES.activite[0]) / 2);
+    if (pres >= milieu || p[1] !== a.y || q[0] !== milieu || s[0] !== milieu || t[0] <= milieu) return;
+    const autres = arcs.filter((x) => x.id !== arc.id);
+    const textes = (): Boite[] => [
+      ...libellesActuels().filter((l) => l.de !== arc.id).map((l) => l.boite),
+      ...documents.map((d) => ({ gauche: d.x - d.demiLargeur, haut: d.y - d.demiHauteur, droite: d.x + d.demiLargeur + d.largeurDuNom, bas: d.y + d.demiHauteur })),
+      ...coeursDesNotes,
+    ];
+    const colle = (h: Point, k: Point): boolean =>
+      autres.some((x) => {
+        const deLui = deLArc.get(x.id);
+        return deLui?.de !== arc.de && deLui?.vers !== arc.vers && x.points.some((v, i) => i > 0 && seLongent(h, k, x.points[i - 1] as Point, v));
+      });
+    const passe = (x: number): boolean => {
+      const [h, k]: [Point, Point] = [[x, q[1]], [x, s[1]]];
+      return (
+        !boitesDesSymboles.some((o) => o.id !== a.id && o.id !== b.id && segmentDansBoite(h, k, o.boite)) &&
+        !cadres.some((c) => {
+          const cadre = { gauche: c.x, haut: c.y, droite: c.x + c.largeur, bas: c.y + c.hauteur };
+          const dedans = [h, k].every(([, y]) => x > cadre.gauche + 6 && x < cadre.droite - 6 && y > cadre.haut && y < cadre.bas);
+          return !dedans && segmentDansBoite(h, k, elargirBoite(cadre, 6));
+        }) &&
+        !colle(h, k) &&
+        !textes().some((o) => segmentDansBoite(h, k, o))
+      );
+    };
+    let avant: number | undefined;
+    for (const x of [pres, pres + ECART_DES_VERTICALES]) {
+      if (x >= milieu || !passe(x)) continue;
+      const deplaces: Point[] = [p, [x, q[1]], [x, s[1]], t];
+      const trace = { id: arc.id, points: deplaces, ...ancrer(deplaces, arc.libelle) };
+      // Ni un croisement de plus, ni une réponse plus courte.
+      if (trace.signes < Math.min(arc.libelle.trim().length, arcs[rang]?.signes ?? 0) || croisementsDe(deplaces, autres) > (avant ??= croisementsDe(points, autres))) continue;
+      retracer(rang, trace);
+      return;
+    }
+  });
   // Les flèches qui mènent à une étape rejointe viennent de loin : elles se tracent une fois toutes les autres posées.
   for (const arc of graphe.arcs) {
     const [a, b, na, nb] = [places.get(arc.de), places.get(arc.vers), parId.get(arc.de), parId.get(arc.vers)];
-    const rang = arcs.findIndex((t) => t.id === arc.id);
+    const rang = rangDe.get(arc.id) ?? -1;
     const actuelle = arcs[rang];
     if (!a || !b || !na || !nb?.rencontre || !actuelle || na.accroche !== undefined) continue;
     const sortie = na.genre === 'fin-du-sous-processus' ? cadreDe(na.dans) : undefined;
@@ -1625,255 +1893,335 @@ const placer = (graphe: GrapheDeFlux, { cases, pisteDesArcs, boucles, tardifs }:
       ],
       textes: [...libellesDuSchema(graphe, { noeuds: [...places.values()], arcs: autres, flux: [], cadres }).filter((l) => l.de !== a.id).map((l) => l.boite), ...coeursDesNotes],
       cadres: cadres.filter((c) => c.id !== sortie?.id).map((c) => ({ gauche: c.x, haut: c.y, droite: c.x + c.largeur, bas: c.y + c.hauteur })),
-      arcs: autres.map((t) => ({ points: t.points, vaAuMeme: graphe.arcs.some((x) => x.id === t.id && x.vers === b.id) })),
+      arcs: autres.map((t) => ({ points: t.points, vaAuMeme: deLArc.get(t.id)?.vers === b.id })),
       haut: (couloirs[0]?.y ?? 0) + 8,
       bas: (couloirs.at(-1)?.y ?? 0) + (couloirs.at(-1)?.hauteur ?? 0) - 8,
     });
-    arcs[rang] = { id: arc.id, points, ...ancrer(points, arc.libelle) };
+    retracer(rang, { id: arc.id, points, ...ancrer(points, arc.libelle) });
   }
-  const deLArc = new Map(graphe.arcs.map((arc) => [arc.id, arc]));
-  const avecBarre = (trace: ArcTrace): ArcTrace => {
-    const arc = deLArc.get(trace.id);
-    if (!arc?.parDefaut) return trace;
-    const barre = barrer(trace.points, arcs.filter((t) => t.id !== trace.id && deLArc.get(t.id)?.de === arc.de).map((t) => t.points));
-    return barre ? { ...trace, barre } : trace;
-  };
-
-  // Les partenaires, chacun dans sa piscine sous les couloirs ; chaque enveloppe qui en nomme un y est reliée.
-  const piscines: Piscine[] = partenairesDe(graphe).map((partenaire) => {
-    y += PISCINE.ecart;
-    const piscine = { partenaire, y, hauteur: PISCINE.hauteur };
-    y += PISCINE.hauteur;
-    return piscine;
-  });
-  // Le flux d'une enveloppe du processus descend tout droit ; si un symbole d'un couloir plus bas barre le passage, il
-  // quitte sa rangée par le bas et descend entre deux colonnes. Un travail d'envoi ou de réception fait de même, sauf s'il
-  // porte des événements sur son bord : son flux les contourne, il se trace avec les leurs.
-  const porteDesBords = (id: string): boolean => graphe.noeuds.some((n) => n.accroche === id);
-  const fluxSimples: FluxDeMessage[] = graphe.noeuds.flatMap((n) => {
-    const place = places.get(n.id);
-    const piscine = piscines.find((p) => p.partenaire === n.partenaire);
-    if (!place || !piscine || n.accroche !== undefined || porteDesBords(n.id)) return [];
-    const bas = place.y + place.demiHauteur;
-    const barre = [...places.values()].some(
-      (o) => o.id !== n.id && Math.abs(o.x - place.x) < o.demiLargeur + 4 && o.y + o.demiHauteur > bas && o.y - o.demiHauteur < piscine.y,
-    );
-    const sousLaRangee = place.y + MESURES.rangee / 2 - 6;
-    const cote = place.x + MESURES.colonne / 2 - DECALAGE_DU_FLUX;
-    const aller: Point[] = barre
-      ? [[place.x, bas], [place.x, sousLaRangee], [cote, sousLaRangee], [cote, piscine.y]]
-      : [[place.x, bas], [place.x, piscine.y]];
-    const emis = estUnMessageEmis(n.genre);
-    return [{ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis, points: emis ? aller : [...aller].reverse() }];
-  });
-
-  const colonnes = Math.max(0, ...[...cases.values()].map((c) => c.colonne)) + 1;
-  const largeur = MESURES.margeGauche + colonnes * MESURES.colonne + MESURES.marge;
-
-  // Les notes, une fois tout le reste tracé, hors les flux des messages de bordure, qui les contourneront : chacune prend, parmi quelques places au-dessus de son symbole, la première
-  // où rien ne la touche : ni symbole, ni feuille, ni libellé, ni autre note, ni flèche, ni flux, ni bord de cadre ou de
-  // couloir. Son association ne traverse rien non plus, pas même le libellé de son propre symbole, et ne longe aucun trait.
-  const elargir = elargirBoite;
-  const occupees: { readonly boite: Boite; readonly de: string; readonly symbole?: true }[] = [
-    ...[...places.values()].map((n) => ({ boite: elargir({ gauche: n.x - n.demiLargeur, haut: n.y - n.demiHauteur, droite: n.x + n.demiLargeur, bas: n.y + n.demiHauteur }, 4), de: n.id, symbole: true as const })),
-    ...documents.map((d) => ({
-      boite: { gauche: d.x - d.demiLargeur - 2, haut: d.y - d.demiHauteur - 2, droite: d.x + d.demiLargeur + 4 + d.largeurDuNom, bas: d.y + d.demiHauteur + 2 },
-      de: d.id,
-    })),
-    ...libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: fluxSimples, cadres }),
-  ];
-  const traits: (readonly [Point, Point])[] = [...arcs.map((t) => t.points), ...fluxSimples.map((f) => f.points), ...documents.map((d) => d.association)].flatMap((pts) =>
-    pts.slice(1).map((q, i) => [pts[i] as Point, q] as const),
-  );
-  const ancetres = (spId: string | undefined): string[] => {
-    const chaine: string[] = [];
-    for (let s = spId; s !== undefined; s = graphe.sousProcessus.find((x) => x.id === s)?.dans) chaine.push(s);
-    return chaine;
-  };
-  const notes: NotePlace[] = [];
-  const boiteDeNote = (n: NotePlace): Boite => ({ gauche: n.x, haut: n.y, droite: n.x + n.largeur, bas: n.y + n.hauteur });
-  for (const a of graphe.annotations) {
-    const forme = formeDeNote.get(a.id);
-    const haut = hautDeLaNote.get(a.cible);
-    const place = places.get(a.cible);
-    const noeud = parId.get(a.cible);
-    const cadre = place ? undefined : cadreDe(a.cible);
-    const porteur = place ?? places.get(`${a.cible}:debut`);
-    const couloir = porteur ? couloirs[porteur.couloir] : undefined;
-    if (!forme || haut === undefined || !porteur || !couloir || (!place && !cadre)) continue;
-    const bas = haut + forme.hauteur;
-    const [large, etroite = large] = forme.formes;
-    const l = large?.largeur ?? NOTE.largeur;
-    const dedans = ancetres(place ? noeud?.dans : graphe.sousProcessus.find((s) => s.id === a.cible)?.dans);
-    type Candidat = { x: number; association: readonly Point[]; forme?: { largeur: number; paragraphes: string[][]; hauteur: number } };
-    const candidats: Candidat[] = [];
-    if (cadre) {
-      // La note d'un cadre se pose au-dessus de lui, le plus à gauche possible, et descend jusqu'à son bord.
-      const placesDuCadre: number[] = [];
-      for (let x = cadre.x + 8; x + l <= cadre.x + cadre.largeur - 8; x += 24) placesDuCadre.push(x);
-      placesDuCadre.push(cadre.x + cadre.largeur - 8 - l);
-      for (const x of placesDuCadre) candidats.push({ x, association: [[x + 18, bas], [x + 18, cadre.y]] });
-    } else if (place && noeud && estLosange(noeud)) {
-      // Sur un losange : au-dessus de lui. Quand sa question s'écrit au-dessus, la note la précise : l'association
-      // s'arrête juste au-dessus de la question, qui fait corps avec le losange, sans barrer son texte.
-      const question = occupees.find((o) => o.de === a.cible && o.boite.bas <= place.y - place.demiHauteur + 1);
-      const arrivee = question ? question.boite.haut - 2 : place.y - place.demiHauteur;
-      for (const dx of [0, -20, 20, -40, 40]) {
-        const x = place.x - l / 2 + dx;
-        candidats.push({ x, association: [[place.x, bas], [place.x, arrivee]] });
-      }
-      // Si une flèche monte de son sommet, la note se pose à côté, l'association rejoignant son flanc.
-      const flanc = (cote: 1 | -1): Point => [place.x + (cote * place.demiLargeur) / 2, place.y - place.demiHauteur / 2];
-      for (const f of [large, etroite]) {
-        if (!f) continue;
-        candidats.push({ x: place.x + 10, association: [[place.x + 16, bas], flanc(1)], forme: f });
-        candidats.push({ x: place.x - 10 - f.largeur, association: [[place.x - 16, bas], flanc(-1)], forme: f });
-      }
-    } else if (place) {
-      // Sur une activité à documents, l'association descend près de son coin droit, à côté des feuilles.
-      const xa = avecDocuments.has(a.cible) ? place.x + place.demiLargeur - 10 : place.x;
-      for (const dx of [0, -20, 20, -40, 40]) {
-        const x = place.x - l / 2 + dx;
-        if (xa >= x + 8 && xa <= x + l - 8) candidats.push({ x, association: [[xa, bas], [xa, place.y - place.demiHauteur]] });
-      }
-    }
-    const formeDe = (c: Candidat) => c.forme ?? large ?? { largeur: l, paragraphes: [], hauteur: forme.hauteur };
-    const libre = (c: Candidat): boolean => {
-      const { x, association } = c;
-      const { largeur: l, hauteur } = formeDe(c);
-      const haut = bas - hauteur;
-      const boite: Boite = { gauche: x, haut, droite: x + l, bas };
-      if (haut < couloir.y + 4 || bas > couloir.y + couloir.hauteur - 4 || x < MESURES.margeGauche || x + l > largeur - 4) return false;
-      for (const c of cadres) {
-        const zone: Boite = { gauche: c.x, haut: c.y, droite: c.x + c.largeur, bas: c.y + c.hauteur };
-        if (dedans.includes(c.id) ? !(x > c.x + 4 && x + l < c.x + c.largeur - 4 && haut > c.y + 4 && bas < c.y + c.hauteur - 4) : seCoupent(elargir(boite, 4), zone)) return false;
-      }
-      const autour = elargir(boite, 3);
-      if (occupees.some((o) => seCoupent(autour, o.boite)) || notes.some((n) => seCoupent(autour, elargir(boiteDeNote(n), 3)))) return false;
-      if (traits.some(([p, q]) => segmentDansBoite(p, q, autour))) return false;
-      const [p, q] = association as [Point, Point];
-      return !traitLeLong(p, q, traits) && !occupees.some((o) => !(o.symbole && o.de === a.cible) && segmentDansBoite(p, q, o.boite)) && !notes.some((n) => segmentDansBoite(p, q, boiteDeNote(n)));
+  // Le retour d'une boucle qui coupe une autre flèche cherche mieux, une fois toutes les flèches tracées.
+  for (const arc of graphe.arcs) {
+    const [a, b, na, nb] = [places.get(arc.de), places.get(arc.vers), parId.get(arc.de), parId.get(arc.vers)];
+    const rang = rangDe.get(arc.id) ?? -1;
+    const actuelle = arcs[rang];
+    if (!a || !b || !na || nb?.genre !== 'fusion-reprise' || b.x > a.x || !actuelle || na.accroche !== undefined || na.genre === 'fin-du-sous-processus') continue;
+    const autres = arcs.filter((t) => t.id !== arc.id);
+    if (!croisementsDe(actuelle.points, autres)) continue;
+    // Il reste dans les couloirs de la boucle, ou entre eux.
+    const siens = [a, b].flatMap((n) => couloirs[n.couloir] ?? []);
+    const [haut, bas] = [Math.min(...siens.map((c) => c.y)) + 8, Math.max(...siens.map((c) => c.y + c.hauteur)) - 8];
+    const bords = couloirs.flatMap((c) => [c.y, c.y + c.hauteur]);
+    const hauteurs = [...new Set([...places.values()].map((n) => n.y))]
+      .flatMap((y) => [y - ECART_DU_RETOUR, y + ECART_DU_RETOUR])
+      .concat(couloirs.filter((c) => placeDesRetours.enBas.has(c.acteur)).map((c) => c.y + c.hauteur - PLACE_DU_RETOUR / 2))
+      .concat([...rangeesDesRetours.values()].map(({ couloir, piste }) => yDe(couloir, piste) - MESURES.rangee / 2 - (besoinDesRangees[couloir]?.get(piste) ?? 0) + PLACE_DU_RETOUR))
+      .filter((y) => y >= haut && y <= bas && !bords.some((v) => Math.abs(v - y) < PROCHES));
+    const question = na.genre === 'controle-reprise';
+    const points = versLaFusion({
+      a,
+      b,
+      parLeBas: question,
+      bordsDessous: graphe.noeuds.some((n) => n.accroche === a.id),
+      libelle: arc.libelle,
+      actuelle: actuelle.points,
+      symboles: [
+        ...[...places.values()].filter((n) => n.id !== a.id && n.id !== b.id).map((n) => ({ gauche: n.x - n.demiLargeur, haut: n.y - n.demiHauteur, droite: n.x + n.demiLargeur, bas: n.y + n.demiHauteur })),
+        ...documents.map((d) => ({ gauche: d.x - d.demiLargeur, haut: d.y - d.demiHauteur, droite: d.x + d.demiLargeur + d.largeurDuNom, bas: d.y + d.demiHauteur + DOCUMENT.ecart })),
+      ],
+      textes: [...libellesActuels().filter((l) => l.de !== a.id && l.de !== arc.id).map((l) => elargirBoite(l.boite, 2)), ...coeursDesNotes],
+      bandes: bandesDesNotes,
+      cadres: cadres.map((c) => ({ gauche: c.x, haut: c.y, droite: c.x + c.largeur, bas: c.y + c.hauteur })),
+      arcs: autres.map((t) => ({ points: t.points, vaAuMeme: deLArc.get(t.id)?.vers === b.id })),
+      hauteurs,
+      // La question change de côté selon celui d'où part le retour : elle aussi reste lisible.
+      enPlus: (siens) => {
+        if (!question) return 0;
+        if (!na.libelle.trim()) return 0;
+        const avec = [...autres, { id: arc.id, points: siens }];
+        const sienne = boiteDeLaQuestion(graphe, na, a, avec);
+        const genants = [...places.values()].filter((n) => n.id !== a.id && seCoupent(sienne, { gauche: n.x - n.demiLargeur, haut: n.y - n.demiHauteur, droite: n.x + n.demiLargeur, bas: n.y + n.demiHauteur }));
+        const traits = avec.filter((t) => t.points.slice(1).some((q, i) => segmentDansBoite(t.points[i] as Point, q, sienne)));
+        return (genants.length + traits.length) * COUT.texte;
+      },
+    });
+    retracer(rang, { id: arc.id, points, ...ancrer(points, arc.libelle) });
+  }
+  // Les messages, les feuilles et les notes ne changent plus les flèches : on ne les pose que sur le rangement retenu.
+  const finir = (): Disposition => {
+    const avecBarre = (trace: ArcTrace): ArcTrace => {
+      const arc = deLArc.get(trace.id);
+      if (!arc?.parDefaut) return trace;
+      const barre = barrer(trace.points, arcs.filter((t) => t.id !== trace.id && deLArc.get(t.id)?.de === arc.de).map((t) => t.points));
+      return barre ? { ...trace, barre } : trace;
     };
-    const choisi = candidats.find(libre) ?? candidats[0];
-    if (choisi) {
-      const { largeur: l, hauteur, paragraphes } = formeDe(choisi);
-      notes.push({ id: a.id, cible: a.cible, x: choisi.x, y: bas - hauteur, largeur: l, hauteur, paragraphes, association: choisi.association });
-    }
-  }
-  // Un message posé sur le bord d'une activité, ou du cadre d'un sous-processus : son chemin part de sous le cercle et tourne à droite. Le flux le
-  // rejoint par le bas gauche du cercle ; il se trace en dernier, une fois les notes posées. Il descend tout droit si rien ne barre le passage ; sinon il file vers la
-  // gauche, au-dessus des libellés des bords ou sous eux, et descend entre deux colonnes, la plus proche où il ne
-  // traverse ni symbole ni libellé.
-  const libellesPoses = graphe.noeuds.some((n) => n.partenaire !== undefined && (n.accroche !== undefined || porteDesBords(n.id)))
-    ? libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: fluxSimples, cadres })
-    : [];
-  const fluxDesBords: FluxDeMessage[] = graphe.noeuds.flatMap((n) => {
-    const place = places.get(n.id);
-    const piscine = piscines.find((p) => p.partenaire === n.partenaire);
-    const porteur = n.accroche === undefined ? undefined : places.get(n.accroche);
-    if (!place || !piscine || (!porteur && !cadreDe(n.accroche))) return [];
-    const aCote = Math.min(FLUX_DU_BORD, Math.round(0.75 * place.demiLargeur));
-    const x = place.x - aCote;
-    const depart: Point = [x, place.y + aCote];
-    const symboles = [...places.values()].filter((o) => o.id !== n.id).map((o) => elargirBoite({ gauche: o.x - o.demiLargeur, haut: o.y - o.demiHauteur, droite: o.x + o.demiLargeur, bas: o.y + o.demiHauteur }, 3));
-    const sousLesNoms = Math.max(depart[1], ...libellesPoses.filter((l) => graphe.noeuds.find((b) => b.id === l.de)?.accroche === n.accroche).map((l) => l.boite.bas)) + 4;
-    // Un cadre couvre plusieurs colonnes : on part du premier entre-deux à gauche du cercle.
-    const milieu = porteur
-      ? porteur.x - MESURES.colonne / 2
-      : MESURES.margeGauche + Math.floor((x - DECALAGE_DU_FLUX - MESURES.margeGauche) / MESURES.colonne) * MESURES.colonne;
-    // Jusqu'au bord gauche : sur un grand schéma, les entre-deux les plus proches peuvent être tous barrés.
-    const aGauche = Math.max(1, Math.floor((milieu - MESURES.margeGauche) / MESURES.colonne) + 1);
-    const verticales = Array.from({ length: aGauche }, (_, k) => k).flatMap((k) => [milieu - k * MESURES.colonne + DECALAGE_DU_FLUX, milieu - k * MESURES.colonne - DECALAGE_DU_FLUX]);
-    const traces: Point[][] = [
-      [depart, [x, piscine.y]],
-      ...verticales.map((xv): Point[] => [depart, [xv, depart[1]], [xv, piscine.y]]),
-      ...verticales.map((xv): Point[] => [depart, [x, sousLesNoms], [xv, sousLesNoms], [xv, piscine.y]]),
-    ];
-    const passe = (t: Point[]): boolean =>
-      t.slice(1).every((q, i) => {
-        const p = t[i] as Point;
-        // Les notes sont posées : le flux passe à côté.
-        return (
-          !symboles.some((b) => segmentDansBoite(p, q, b)) &&
-          !libellesPoses.some((l) => segmentDansBoite(p, q, l.boite)) &&
-          !notes.some((n) => segmentDansBoite(p, q, elargirBoite(boiteDeNote(n), 4)))
-        );
-      });
-    const aller = traces.find(passe) ?? traces[0] ?? [];
-    return [{ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis: false, points: [...aller].reverse() }];
-  });
-  // Le travail d'envoi ou de réception qui porte des événements sur son bord : son flux part du bas de la boîte, à gauche
-  // d'eux, ou de son flanc, et descend entre deux colonnes. Il ne longe aucun autre flux : le leur est déjà tracé.
-  const fluxDesTravaux: FluxDeMessage[] = [];
-  for (const n of graphe.noeuds) {
-    const place = places.get(n.id);
-    const piscine = piscines.find((p) => p.partenaire === n.partenaire);
-    if (!place || !piscine || n.accroche !== undefined || !porteDesBords(n.id)) continue;
-    const bas = place.y + place.demiHauteur;
-    const sousLaRangee = place.y + MESURES.rangee / 2 - 6;
-    const x = place.x - place.demiLargeur + 12;
-    // Cinq événements débordent de la boîte : en dernier recours, on part plus haut et l'on descend plus loin d'elle.
-    // Le nom d'un événement déborde parfois de la boîte : le flux passe alors de l'autre côté du milieu de l'entre-deux.
-    const departs = ([[PLUS_BAS_DU_FLANC, -DECALAGE_DU_FLUX], [PLUS_BAS_DU_FLANC, DECALAGE_DU_FLUX], [PLUS_HAUT_DU_FLANC, -DECALAGE_DU_FLUX / 2], [PLUS_HAUT_DU_FLANC, DECALAGE_DU_FLUX]] as const).flatMap(([dy, ecart]) =>
-      [-1, 1].map((cote) => ({ dy, ecart, cote })),
-    );
-    const symboles = [...places.values()].filter((o) => o.id !== n.id).map((o) => elargirBoite({ gauche: o.x - o.demiLargeur, haut: o.y - o.demiHauteur, droite: o.x + o.demiLargeur, bas: o.y + o.demiHauteur }, 3));
-    const lesNotes = notes.map((note) => elargirBoite(boiteDeNote(note), 4));
-    const autres = [...fluxSimples, ...fluxDesBords, ...fluxDesTravaux].flatMap((f) => f.points.slice(1).map((q, i) => [f.points[i] as Point, q] as const));
-    const chercher = (obstacles: readonly Boite[]): Point[] | undefined => {
-      const passe = (t: readonly Point[]): boolean =>
-        t.slice(1).every((q, i) => {
-          const p = t[i] as Point;
-          return !obstacles.some((b) => segmentDansBoite(p, q, b)) && !autres.some(([a, b]) => seLongent(p, q, a, b));
+
+    // Les partenaires, chacun dans sa piscine sous les couloirs ; chaque enveloppe qui en nomme un y est reliée.
+    const piscines: Piscine[] = partenairesDe(graphe).map((partenaire) => {
+      y += PISCINE.ecart;
+      const piscine = { partenaire, y, hauteur: PISCINE.hauteur };
+      y += PISCINE.hauteur;
+      return piscine;
+    });
+    // Le flux d'une enveloppe du processus descend tout droit ; si un symbole d'un couloir plus bas barre le passage, il
+    // quitte sa rangée par le bas et descend entre deux colonnes. Un travail d'envoi ou de réception fait de même, sauf s'il
+    // porte des événements sur son bord : son flux les contourne, il se trace avec les leurs.
+    const porteDesBords = (id: string): boolean => graphe.noeuds.some((n) => n.accroche === id);
+    const relies = graphe.noeuds.filter((n) => n.partenaire !== undefined && n.accroche === undefined);
+    const textesDesMessages = relies.length
+      ? libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: relies.map((n) => ({ id: n.id, noeud: n.id, partenaire: n.partenaire ?? '', emis: false, points: [] })), cadres }).map((l) => l.boite)
+      : [];
+    const fluxSimples: FluxDeMessage[] = graphe.noeuds.flatMap((n) => {
+      const place = places.get(n.id);
+      const piscine = piscines.find((p) => p.partenaire === n.partenaire);
+      if (!place || !piscine || n.accroche !== undefined || porteDesBords(n.id)) return [];
+      const bas = place.y + place.demiHauteur;
+      const barre = [...places.values()].some(
+        (o) => o.id !== n.id && Math.abs(o.x - place.x) < o.demiLargeur + 4 && o.y + o.demiHauteur > bas && o.y - o.demiHauteur < piscine.y,
+      );
+      const sousLaRangee = place.y + MESURES.rangee / 2 - 6;
+      const cote = MESURES.colonne / 2 - DECALAGE_DU_FLUX;
+      const parLeCote = (dx: number): Point[] => [[place.x, bas], [place.x, sousLaRangee], [place.x + dx, sousLaRangee], [place.x + dx, piscine.y]];
+      // Le nom de l'enveloppe s'écrit à droite de son flux : il tourne donc à gauche s'il le peut, et ne barre aucun texte.
+      const passe = (points: readonly Point[]): boolean =>
+        points.slice(1).every((q, i) => {
+          const p = points[i] as Point;
+          return ![...boitesDesSymboles.filter((o) => o.id !== n.id).map((o) => o.boite), ...textesDesMessages].some((o) => segmentDansBoite(p, q, o)) && !arcs.some((t) => t.points.slice(1).some((w, j) => seLongent(p, q, t.points[j] as Point, w)));
         });
-      const droit: Point[] = [[x, bas], [x, piscine.y]];
-      if (passe(droit)) return droit;
-      const debuts = departs.map(({ dy, ecart, cote }) => {
-        const pres = place.x + cote * (MESURES.colonne / 2 + ecart);
-        return { cote, pres, debut: [[place.x + cote * place.demiLargeur, place.y + dy], [pres, place.y + dy]] as Point[] };
-      }).filter(({ debut }) => passe(debut));
-      for (const { pres, debut } of debuts) if (passe([[pres, debut[0]![1]], [pres, piscine.y]])) return [...debut, [pres, piscine.y]];
-      // Tout est barré sous la boîte : on file au bas de la rangée jusqu'à l'entre-deux libre le plus proche.
-      for (const { cote, pres, debut } of debuts) {
-        if (!passe([[pres, debut[0]![1]], [pres, sousLaRangee]])) continue;
-        for (let milieu = place.x + cote * 1.5 * MESURES.colonne; milieu > MESURES.margeGauche && milieu < largeur; milieu += cote * MESURES.colonne) {
-          // Ce qui barre le passage jusqu'ici le barre aussi plus loin.
-          if (!passe([[pres, sousLaRangee], [milieu - cote * DECALAGE_DU_FLUX, sousLaRangee]])) break;
-          for (const xv of [milieu - cote * DECALAGE_DU_FLUX, milieu + cote * DECALAGE_DU_FLUX])
-            if (passe([[pres, sousLaRangee], [xv, sousLaRangee], [xv, piscine.y]])) return [...debut, [pres, sousLaRangee], [xv, sousLaRangee], [xv, piscine.y]];
+      const aller: Point[] = !barre ? [[place.x, bas], [place.x, piscine.y]] : DANS_LA_BOITE.has(n.genre) || !passe(parLeCote(-cote)) ? parLeCote(cote) : parLeCote(-cote);
+      const emis = estUnMessageEmis(n.genre);
+      return [{ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis, points: emis ? aller : [...aller].reverse() }];
+    });
+
+    const colonnes = Math.max(0, ...[...cases.values()].map((c) => c.colonne)) + 1;
+    const largeur = MESURES.margeGauche + colonnes * MESURES.colonne + MESURES.marge;
+
+    // Les notes, une fois tout le reste tracé, hors les flux des messages de bordure, qui les contourneront : chacune prend, parmi quelques places au-dessus de son symbole, la première
+    // où rien ne la touche : ni symbole, ni feuille, ni libellé, ni autre note, ni flèche, ni flux, ni bord de cadre ou de
+    // couloir. Son association ne traverse rien non plus, pas même le libellé de son propre symbole, et ne longe aucun trait.
+    const elargir = elargirBoite;
+    const occupees: { readonly boite: Boite; readonly de: string; readonly symbole?: true }[] = [
+      ...[...places.values()].map((n) => ({ boite: elargir({ gauche: n.x - n.demiLargeur, haut: n.y - n.demiHauteur, droite: n.x + n.demiLargeur, bas: n.y + n.demiHauteur }, 4), de: n.id, symbole: true as const })),
+      ...documents.map((d) => ({
+        boite: { gauche: d.x - d.demiLargeur - 2, haut: d.y - d.demiHauteur - 2, droite: d.x + d.demiLargeur + 4 + d.largeurDuNom, bas: d.y + d.demiHauteur + 2 },
+        de: d.id,
+      })),
+      ...libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: fluxSimples, cadres }),
+    ];
+    const traits: (readonly [Point, Point])[] = [...arcs.map((t) => t.points), ...fluxSimples.map((f) => f.points), ...documents.map((d) => d.association)].flatMap((pts) =>
+      pts.slice(1).map((q, i) => [pts[i] as Point, q] as const),
+    );
+    const ancetres = (spId: string | undefined): string[] => {
+      const chaine: string[] = [];
+      for (let s = spId; s !== undefined; s = graphe.sousProcessus.find((x) => x.id === s)?.dans) chaine.push(s);
+      return chaine;
+    };
+    const notes: NotePlace[] = [];
+    const boiteDeNote = (n: NotePlace): Boite => ({ gauche: n.x, haut: n.y, droite: n.x + n.largeur, bas: n.y + n.hauteur });
+    for (const a of graphe.annotations) {
+      const forme = formeDeNote.get(a.id);
+      const haut = hautDeLaNote.get(a.cible);
+      const place = places.get(a.cible);
+      const noeud = parId.get(a.cible);
+      const cadre = place ? undefined : cadreDe(a.cible);
+      const porteur = place ?? places.get(`${a.cible}:debut`);
+      const couloir = porteur ? couloirs[porteur.couloir] : undefined;
+      if (!forme || haut === undefined || !porteur || !couloir || (!place && !cadre)) continue;
+      const bas = haut + forme.hauteur;
+      const [large, etroite = large] = forme.formes;
+      const l = large?.largeur ?? NOTE.largeur;
+      const dedans = ancetres(place ? noeud?.dans : graphe.sousProcessus.find((s) => s.id === a.cible)?.dans);
+      type Candidat = { x: number; association: readonly Point[]; forme?: { largeur: number; paragraphes: string[][]; hauteur: number } };
+      const candidats: Candidat[] = [];
+      if (cadre) {
+        // La note d'un cadre se pose au-dessus de lui, le plus à gauche possible, et descend jusqu'à son bord.
+        const placesDuCadre: number[] = [];
+        for (let x = cadre.x + 8; x + l <= cadre.x + cadre.largeur - 8; x += 24) placesDuCadre.push(x);
+        placesDuCadre.push(cadre.x + cadre.largeur - 8 - l);
+        for (const x of placesDuCadre) candidats.push({ x, association: [[x + 18, bas], [x + 18, cadre.y]] });
+      } else if (place && noeud && estLosange(noeud)) {
+        // Sur un losange : au-dessus de lui. Quand sa question s'écrit au-dessus, la note la précise : l'association
+        // s'arrête juste au-dessus de la question, qui fait corps avec le losange, sans barrer son texte.
+        const question = occupees.find((o) => o.de === a.cible && o.boite.bas <= place.y - place.demiHauteur + 1);
+        const arrivee = question ? question.boite.haut - 2 : place.y - place.demiHauteur;
+        for (const dx of [0, -20, 20, -40, 40]) {
+          const x = place.x - l / 2 + dx;
+          candidats.push({ x, association: [[place.x, bas], [place.x, arrivee]] });
+        }
+        // Si une flèche monte de son sommet, la note se pose à côté, l'association rejoignant son flanc.
+        const flanc = (cote: 1 | -1): Point => [place.x + (cote * place.demiLargeur) / 2, place.y - place.demiHauteur / 2];
+        for (const f of [large, etroite]) {
+          if (!f) continue;
+          candidats.push({ x: place.x + 10, association: [[place.x + 16, bas], flanc(1)], forme: f });
+          candidats.push({ x: place.x - 10 - f.largeur, association: [[place.x - 16, bas], flanc(-1)], forme: f });
+        }
+      } else if (place) {
+        // Sur une activité à documents, l'association descend près de son coin droit, à côté des feuilles.
+        const xa = avecDocuments.has(a.cible) ? place.x + place.demiLargeur - 10 : place.x;
+        for (const dx of [0, -20, 20, -40, 40]) {
+          const x = place.x - l / 2 + dx;
+          if (xa >= x + 8 && xa <= x + l - 8) candidats.push({ x, association: [[xa, bas], [xa, place.y - place.demiHauteur]] });
         }
       }
-      return undefined;
+      const formeDe = (c: Candidat) => c.forme ?? large ?? { largeur: l, paragraphes: [], hauteur: forme.hauteur };
+      const libre = (c: Candidat): boolean => {
+        const { x, association } = c;
+        const { largeur: l, hauteur } = formeDe(c);
+        const haut = bas - hauteur;
+        const boite: Boite = { gauche: x, haut, droite: x + l, bas };
+        if (haut < couloir.y + 4 || bas > couloir.y + couloir.hauteur - 4 || x < MESURES.margeGauche || x + l > largeur - 4) return false;
+        for (const c of cadres) {
+          const zone: Boite = { gauche: c.x, haut: c.y, droite: c.x + c.largeur, bas: c.y + c.hauteur };
+          if (dedans.includes(c.id) ? !(x > c.x + 4 && x + l < c.x + c.largeur - 4 && haut > c.y + 4 && bas < c.y + c.hauteur - 4) : seCoupent(elargir(boite, 4), zone)) return false;
+        }
+        const autour = elargir(boite, 3);
+        if (occupees.some((o) => seCoupent(autour, o.boite)) || notes.some((n) => seCoupent(autour, elargir(boiteDeNote(n), 3)))) return false;
+        if (traits.some(([p, q]) => segmentDansBoite(p, q, autour))) return false;
+        const [p, q] = association as [Point, Point];
+        return !traitLeLong(p, q, traits) && !occupees.some((o) => !(o.symbole && o.de === a.cible) && segmentDansBoite(p, q, o.boite)) && !notes.some((n) => segmentDansBoite(p, q, boiteDeNote(n)));
+      };
+      const choisi = candidats.find(libre) ?? candidats[0];
+      if (choisi) {
+        const { largeur: l, hauteur, paragraphes } = formeDe(choisi);
+        notes.push({ id: a.id, cible: a.cible, x: choisi.x, y: bas - hauteur, largeur: l, hauteur, paragraphes, association: choisi.association });
+      }
+    }
+    // Un message posé sur le bord d'une activité, ou du cadre d'un sous-processus : son chemin part de sous le cercle et tourne à droite. Le flux le
+    // rejoint par le bas gauche du cercle ; il se trace en dernier, une fois les notes posées. Il descend tout droit si rien ne barre le passage ; sinon il file vers la
+    // gauche, au-dessus des libellés des bords ou sous eux, et descend entre deux colonnes, la plus proche où il ne
+    // traverse ni symbole ni libellé.
+    const libellesPoses = graphe.noeuds.some((n) => n.partenaire !== undefined && (n.accroche !== undefined || porteDesBords(n.id)))
+      ? libellesDuSchema(graphe, { noeuds: [...places.values()], arcs, flux: fluxSimples, cadres })
+      : [];
+    const fluxDesBords: FluxDeMessage[] = graphe.noeuds.flatMap((n) => {
+      const place = places.get(n.id);
+      const piscine = piscines.find((p) => p.partenaire === n.partenaire);
+      const porteur = n.accroche === undefined ? undefined : places.get(n.accroche);
+      if (!place || !piscine || (!porteur && !cadreDe(n.accroche))) return [];
+      const aCote = Math.min(FLUX_DU_BORD, Math.round(0.75 * place.demiLargeur));
+      const x = place.x - aCote;
+      const depart: Point = [x, place.y + aCote];
+      const symboles = [...places.values()].filter((o) => o.id !== n.id).map((o) => elargirBoite({ gauche: o.x - o.demiLargeur, haut: o.y - o.demiHauteur, droite: o.x + o.demiLargeur, bas: o.y + o.demiHauteur }, 3));
+      const sousLesNoms = Math.max(depart[1], ...libellesPoses.filter((l) => graphe.noeuds.find((b) => b.id === l.de)?.accroche === n.accroche).map((l) => l.boite.bas)) + 4;
+      // Un cadre couvre plusieurs colonnes : on part du premier entre-deux à gauche du cercle.
+      const milieu = porteur
+        ? porteur.x - MESURES.colonne / 2
+        : MESURES.margeGauche + Math.floor((x - DECALAGE_DU_FLUX - MESURES.margeGauche) / MESURES.colonne) * MESURES.colonne;
+      // Jusqu'au bord gauche : sur un grand schéma, les entre-deux les plus proches peuvent être tous barrés.
+      const aGauche = Math.max(1, Math.floor((milieu - MESURES.margeGauche) / MESURES.colonne) + 1);
+      const verticales = Array.from({ length: aGauche }, (_, k) => k).flatMap((k) => [milieu - k * MESURES.colonne + DECALAGE_DU_FLUX, milieu - k * MESURES.colonne - DECALAGE_DU_FLUX]);
+      const traces: Point[][] = [
+        [depart, [x, piscine.y]],
+        ...verticales.map((xv): Point[] => [depart, [xv, depart[1]], [xv, piscine.y]]),
+        ...verticales.map((xv): Point[] => [depart, [x, sousLesNoms], [xv, sousLesNoms], [xv, piscine.y]]),
+      ];
+      const passe = (t: Point[]): boolean =>
+        t.slice(1).every((q, i) => {
+          const p = t[i] as Point;
+          // Les notes sont posées : le flux passe à côté.
+          return (
+            !symboles.some((b) => segmentDansBoite(p, q, b)) &&
+            !libellesPoses.some((l) => segmentDansBoite(p, q, l.boite)) &&
+            !notes.some((n) => segmentDansBoite(p, q, elargirBoite(boiteDeNote(n), 4)))
+          );
+        });
+      const aller = traces.find(passe) ?? traces[0] ?? [];
+      return [{ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis: false, points: [...aller].reverse() }];
+    });
+    // Le travail d'envoi ou de réception qui porte des événements sur son bord : son flux part du bas de la boîte, à gauche
+    // d'eux, ou de son flanc, et descend entre deux colonnes. Il ne longe aucun autre flux : le leur est déjà tracé.
+    const fluxDesTravaux: FluxDeMessage[] = [];
+    for (const n of graphe.noeuds) {
+      const place = places.get(n.id);
+      const piscine = piscines.find((p) => p.partenaire === n.partenaire);
+      if (!place || !piscine || n.accroche !== undefined || !porteDesBords(n.id)) continue;
+      const bas = place.y + place.demiHauteur;
+      const sousLaRangee = place.y + MESURES.rangee / 2 - 6;
+      const x = place.x - place.demiLargeur + 12;
+      // Cinq événements débordent de la boîte : en dernier recours, on part plus haut et l'on descend plus loin d'elle.
+      // Le nom d'un événement déborde parfois de la boîte : le flux passe alors de l'autre côté du milieu de l'entre-deux.
+      const departs = ([[PLUS_BAS_DU_FLANC, -DECALAGE_DU_FLUX], [PLUS_BAS_DU_FLANC, DECALAGE_DU_FLUX], [PLUS_HAUT_DU_FLANC, -DECALAGE_DU_FLUX / 2], [PLUS_HAUT_DU_FLANC, DECALAGE_DU_FLUX]] as const).flatMap(([dy, ecart]) =>
+        [-1, 1].map((cote) => ({ dy, ecart, cote })),
+      );
+      const symboles = [...places.values()].filter((o) => o.id !== n.id).map((o) => elargirBoite({ gauche: o.x - o.demiLargeur, haut: o.y - o.demiHauteur, droite: o.x + o.demiLargeur, bas: o.y + o.demiHauteur }, 3));
+      const lesNotes = notes.map((note) => elargirBoite(boiteDeNote(note), 4));
+      const autres = [...fluxSimples, ...fluxDesBords, ...fluxDesTravaux].flatMap((f) => f.points.slice(1).map((q, i) => [f.points[i] as Point, q] as const));
+      const chercher = (obstacles: readonly Boite[]): Point[] | undefined => {
+        const passe = (t: readonly Point[]): boolean =>
+          t.slice(1).every((q, i) => {
+            const p = t[i] as Point;
+            return !obstacles.some((b) => segmentDansBoite(p, q, b)) && !autres.some(([a, b]) => seLongent(p, q, a, b));
+          });
+        const droit: Point[] = [[x, bas], [x, piscine.y]];
+        if (passe(droit)) return droit;
+        const debuts = departs.map(({ dy, ecart, cote }) => {
+          const pres = place.x + cote * (MESURES.colonne / 2 + ecart);
+          return { cote, pres, debut: [[place.x + cote * place.demiLargeur, place.y + dy], [pres, place.y + dy]] as Point[] };
+        }).filter(({ debut }) => passe(debut));
+        for (const { pres, debut } of debuts) if (passe([[pres, debut[0]![1]], [pres, piscine.y]])) return [...debut, [pres, piscine.y]];
+        // Tout est barré sous la boîte : on file au bas de la rangée jusqu'à l'entre-deux libre le plus proche.
+        for (const { cote, pres, debut } of debuts) {
+          if (!passe([[pres, debut[0]![1]], [pres, sousLaRangee]])) continue;
+          for (let milieu = place.x + cote * 1.5 * MESURES.colonne; milieu > MESURES.margeGauche && milieu < largeur; milieu += cote * MESURES.colonne) {
+            // Ce qui barre le passage jusqu'ici le barre aussi plus loin.
+            if (!passe([[pres, sousLaRangee], [milieu - cote * DECALAGE_DU_FLUX, sousLaRangee]])) break;
+            for (const xv of [milieu - cote * DECALAGE_DU_FLUX, milieu + cote * DECALAGE_DU_FLUX])
+              if (passe([[pres, sousLaRangee], [xv, sousLaRangee], [xv, piscine.y]])) return [...debut, [pres, sousLaRangee], [xv, sousLaRangee], [xv, piscine.y]];
+          }
+        }
+        return undefined;
+      };
+      // Cinq événements nommés barrent tout : plutôt passer sur un nom que dans un symbole.
+      const aller: Point[] = chercher([...symboles, ...lesNotes, ...libellesPoses.map((l) => l.boite)]) ?? chercher([...symboles, ...lesNotes]) ?? chercher(symboles) ?? [[x, bas], [x, piscine.y]];
+      const emis = estUnMessageEmis(n.genre);
+      fluxDesTravaux.push({ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis, points: emis ? aller : [...aller].reverse() });
+    }
+    const flux = [...fluxSimples, ...fluxDesBords, ...fluxDesTravaux];
+    // Les trois barres, au milieu du bas de leur cadre ; un événement posé là les pousse un peu à droite.
+    const avecBarres = (c: CadreDeSousProcessus): CadreDeSousProcessus => {
+      if (!graphe.sousProcessus.find((s) => s.id === c.id)?.repetition) return c;
+      const milieu = c.x + c.largeur / 2;
+      const gene = graphe.noeuds.some((n) => n.accroche === c.id && Math.abs((places.get(n.id)?.x ?? -Infinity) - milieu) < 28);
+      return { ...c, barres: [gene ? milieu + 32 : milieu, c.y + c.hauteur - PLACE_DES_BARRES / 2 - 1] };
     };
-    // Cinq événements nommés barrent tout : plutôt passer sur un nom que dans un symbole.
-    const aller: Point[] = chercher([...symboles, ...lesNotes, ...libellesPoses.map((l) => l.boite)]) ?? chercher([...symboles, ...lesNotes]) ?? chercher(symboles) ?? [[x, bas], [x, piscine.y]];
-    const emis = estUnMessageEmis(n.genre);
-    fluxDesTravaux.push({ id: `${n.id}:message`, noeud: n.id, partenaire: piscine.partenaire, emis, points: emis ? aller : [...aller].reverse() });
-  }
-  const flux = [...fluxSimples, ...fluxDesBords, ...fluxDesTravaux];
-  // Les trois barres, au milieu du bas de leur cadre ; un événement posé là les pousse un peu à droite.
-  const avecBarres = (c: CadreDeSousProcessus): CadreDeSousProcessus => {
-    if (!graphe.sousProcessus.find((s) => s.id === c.id)?.repetition) return c;
-    const milieu = c.x + c.largeur / 2;
-    const gene = graphe.noeuds.some((n) => n.accroche === c.id && Math.abs((places.get(n.id)?.x ?? -Infinity) - milieu) < 28);
-    return { ...c, barres: [gene ? milieu + 32 : milieu, c.y + c.hauteur - PLACE_DES_BARRES / 2 - 1] };
+    const debord = Math.max(0, ...flux.filter((f) => !DANS_LA_BOITE.has(parId.get(f.noeud)?.genre ?? 'activite')).map((f) => (places.get(f.noeud)?.x ?? 0) + 8 + LIBELLE_DU_MESSAGE - (largeur - 12)));
+    return {
+      noeuds: [...places.values()],
+      notes,
+      documents,
+      cadres: cadres.map(avecBarres),
+      arcs: arcs.map(avecBarre),
+      couloirs,
+      piscines,
+      flux,
+      largeur: largeur + debord,
+      hauteur: y + MESURES.marge,
+    };
   };
-  const debord = Math.max(0, ...flux.filter((f) => !DANS_LA_BOITE.has(parId.get(f.noeud)?.genre ?? 'activite')).map((f) => (places.get(f.noeud)?.x ?? 0) + 8 + LIBELLE_DU_MESSAGE - (largeur - 12)));
-  return {
-    noeuds: [...places.values()],
-    notes,
-    documents,
-    cadres: cadres.map(avecBarres),
-    arcs: arcs.map(avecBarre),
-    couloirs,
-    piscines,
-    flux,
-    largeur: largeur + debord,
-    hauteur: y + MESURES.marge,
-  };
+  return { arcs, finir };
 };
 
 export const estUnLosange = (noeud: Noeud): boolean => estLosange(noeud);
+
+/** Ce qu'on cherche sans cesse dans un graphe, qui ne change plus une fois projeté : rangé une fois. */
+interface Repertoire {
+  readonly noeuds: ReadonlySet<string>;
+  /** Les flèches qui partent de chaque symbole. */
+  readonly departs: ReadonlyMap<string, readonly Arc[]>;
+  /** Les événements posés sur le bord de chaque activité ou cadre. */
+  readonly bords: ReadonlyMap<string, readonly Noeud[]>;
+}
+const repertoires = new WeakMap<GrapheDeFlux, Repertoire>();
+const repertoireDe = (graphe: GrapheDeFlux): Repertoire => {
+  const connu = repertoires.get(graphe);
+  if (connu) return connu;
+  const departs = new Map<string, Arc[]>();
+  for (const a of graphe.arcs) departs.set(a.de, [...(departs.get(a.de) ?? []), a]);
+  const bords = new Map<string, Noeud[]>();
+  for (const n of graphe.noeuds) if (n.accroche !== undefined) bords.set(n.accroche, [...(bords.get(n.accroche) ?? []), n]);
+  const repertoire = { noeuds: new Set(graphe.noeuds.map((n) => n.id)), departs, bords };
+  repertoires.set(graphe, repertoire);
+  return repertoire;
+};
 
 const QUESTION = (n: Noeud): boolean => n.genre === 'aiguillage' || n.genre === 'ouverture-inclusive' || n.genre === 'controle-reprise';
 const DANS_LA_BOITE = new Set<GenreDeNoeud>(['activite', 'activite-ecran', 'activite-manuelle', 'activite-logicielle', 'activite-reglee', 'activite-envoi', 'activite-reception', 'appel', 'sous-processus', 'debut-du-sous-processus', 'fin-du-sous-processus', ...GENRES_DE_MOMENT]);
@@ -1881,6 +2229,31 @@ const DANS_LA_BOITE = new Set<GenreDeNoeud>(['activite', 'activite-ecran', 'acti
 /** Un événement nommé, que l'export écrit sous son cercle ; le début d'un « à tout moment » aussi, que l'atelier laisse au cadre. */
 export const nommeDessous = (n: Noeud): boolean =>
   !!n.libelle.trim() && !estLosange(n) && (!DANS_LA_BOITE.has(n.genre) || estUnMoment(n.genre));
+
+/** Signes par ligne, et lignes, de la question écrite à côté de la flèche qui descend : elle s'arrête avant la colonne suivante. */
+const QUESTION_A_COTE = { signes: 14, lignes: 3 } as const;
+
+/**
+ * Où s'écrit la question d'un losange, par rapport à son centre : du côté, dessus ou dessous, où aucun chemin ne part. Si
+ * des chemins partent des deux, elle se met sous lui, à droite de la flèche qui descend, qui ne la traverse pas. `dy` est
+ * la ligne de base de sa première ligne ; `aCote`, le texte commence à `dx` au lieu d'y être centré.
+ */
+export const placeDeLaQuestion = (graphe: GrapheDeFlux, id: string, libelle: string, place: NoeudPlace, arcs: readonly Pick<ArcTrace, 'id' | 'points'>[]): { dx: number; dy: number; pas: number; aCote: boolean; auDessus: boolean; lignes: string[] } => {
+  const siens = new Set(repertoireDe(graphe).departs.get(id)?.map((a) => a.id));
+  const departs = arcs.filter((t) => siens.has(t.id)).map((t) => t.points[1]?.[1] ?? place.y);
+  const monte = departs.some((y) => y < place.y);
+  if (monte && departs.some((y) => y > place.y)) return { dx: 8, dy: place.demiHauteur + 6, pas: 13, aCote: true, auDessus: false, lignes: couper(libelle, QUESTION_A_COTE.signes, QUESTION_A_COTE.lignes) };
+  const lignes = couper(libelle, 24, 2);
+  return { dx: 0, dy: monte ? place.demiHauteur + 14 : -place.demiHauteur - 10 - (lignes.length - 1) * 14, pas: monte ? 13 : 14, aCote: false, auDessus: !monte, lignes };
+};
+
+/** La boîte de cette question, là où `placeDeLaQuestion` l'écrit. */
+const boiteDeLaQuestion = (graphe: GrapheDeFlux, n: Noeud, place: NoeudPlace, arcs: readonly Pick<ArcTrace, 'id' | 'points'>[]): Boite => {
+  const { dx, dy, pas, aCote, lignes } = placeDeLaQuestion(graphe, n.id, n.libelle, place, arcs);
+  const l = Math.max(...lignes.map((x) => largeurDuTexte(x, 11.5)));
+  const gauche = place.x + dx - (aCote ? 0 : l / 2);
+  return { gauche, haut: place.y + dy - 11, droite: gauche + l, bas: place.y + dy + pas * (lignes.length - 1) + 4 };
+};
 
 /**
  * La place des libellés que le schéma écrit hors des symboles : la question d'un losange, le nom d'un événement, d'un
@@ -1893,14 +2266,19 @@ export const libellesDuSchema = (
   d: Pick<Disposition, 'noeuds' | 'arcs' | 'flux' | 'cadres'>,
 ): { readonly boite: Boite; readonly de: string }[] => {
   const arcDe = new Map(graphe.arcs.map((a) => [a.id, a]));
+  const placeDe = new Map(d.noeuds.map((p) => [p.id, p]));
+  const traceDe = new Map(d.arcs.map((t) => [t.id, t]));
+  const { departs, bords } = repertoireDe(graphe);
+  const tracesDe = (ids: readonly string[]): ArcTrace[] => ids.flatMap((id) => departs.get(id) ?? []).flatMap((a) => traceDe.get(a.id) ?? []);
   const sortie: { boite: Boite; de: string }[] = [];
   for (const n of graphe.noeuds) {
-    const place = d.noeuds.find((p) => p.id === n.id);
+    const place = placeDe.get(n.id);
     if (!place || DANS_LA_BOITE.has(n.genre) || !n.libelle.trim()) continue;
     const bord = n.accroche !== undefined;
     const relie = n.partenaire !== undefined && d.flux.some((f) => f.noeud === n.id);
     if (bord) {
-      const boite = boiteDuLibelleDuBord(graphe, n, place, d);
+      const voisins = (bords.get(n.accroche ?? '') ?? []).map((b) => b.id);
+      const boite = boiteDuLibelleDuBord(graphe, n, place, { noeuds: voisins.flatMap((id) => placeDe.get(id) ?? []), arcs: tracesDe(voisins) });
       if (boite) sortie.push({ boite, de: n.id });
       continue;
     }
@@ -1912,11 +2290,13 @@ export const libellesDuSchema = (
       sortie.push({ boite: { gauche: place.x + 8, haut: premiere - 11, droite: place.x + 8 + l, bas: premiere + 13 * (lignes.length - 1) + 4 }, de: n.id });
       continue;
     }
-    const question = QUESTION(n);
-    const lignes = couper(n.libelle, question ? 24 : 20, 2);
+    if (QUESTION(n)) {
+      sortie.push({ boite: boiteDeLaQuestion(graphe, n, place, tracesDe([n.id])), de: n.id });
+      continue;
+    }
+    const lignes = couper(n.libelle, 20, 2);
     const l = Math.max(...lignes.map((x) => largeurDuTexte(x, 11.5)));
-    const versLeHaut = d.arcs.some((t) => arcDe.get(t.id)?.de === n.id && (t.points[1]?.[1] ?? place.y) < place.y);
-    const premiere = question && !versLeHaut ? place.y - place.demiHauteur - 10 - (lignes.length - 1) * 14 : place.y + place.demiHauteur + 17;
+    const premiere = place.y + place.demiHauteur + 17;
     sortie.push({ boite: { gauche: place.x - l / 2, haut: premiere - 11, droite: place.x + l / 2, bas: premiere + 14 * (lignes.length - 1) + 4 }, de: n.id });
   }
   for (const t of d.arcs) {
@@ -1949,11 +2329,13 @@ export const libellesDuSchema = (
  */
 export const placeDuLibelleDuBord = (graphe: GrapheDeFlux, n: Noeud, place: NoeudPlace, d: Pick<Disposition, 'noeuds' | 'arcs'>): { dx: number; dy: number; aGauche: boolean; lignes: string[] } => {
   const lignes = couper(n.libelle, 12, 3);
-  const surUneBoite = graphe.noeuds.some((b) => b.id === n.accroche);
-  const voisins = graphe.noeuds.filter((b) => b.id !== n.id && b.accroche !== undefined && b.accroche === n.accroche).map((b) => d.noeuds.find((p) => p.id === b.id)?.x ?? place.x);
+  const { noeuds, departs: departsDe, bords } = repertoireDe(graphe);
+  const surUneBoite = n.accroche !== undefined && noeuds.has(n.accroche);
+  const deCetteBoite = bords.get(n.accroche ?? '') ?? [];
+  const voisins = deCetteBoite.filter((b) => b.id !== n.id).map((b) => d.noeuds.find((p) => p.id === b.id)?.x ?? place.x);
   const aDroite = voisins.some((x) => x > place.x);
   const auMilieu = surUneBoite && aDroite && voisins.some((x) => x < place.x);
-  const sortie = auMilieu ? graphe.arcs.find((a) => a.de === n.id) : undefined;
+  const sortie = auMilieu ? departsDe.get(n.id)?.[0] : undefined;
   const tournant = sortie ? d.arcs.find((t) => t.id === sortie.id)?.points[1] : undefined;
   if (tournant && tournant[1] > place.y + place.demiHauteur) return { dx: 8, dy: tournant[1] - place.y - 8 - 13 * (lignes.length - 1), aGauche: false, lignes };
   // Sur une boîte, à droite pour le plus à droite, à gauche pour le plus à gauche ; sur un cadre déplié, toujours à gauche.
@@ -1968,8 +2350,7 @@ export const placeDuLibelleDuBord = (graphe: GrapheDeFlux, n: Noeud, place: Noeu
   const l = Math.max(...lignes.map((x) => largeurDuTexte(x, 11)));
   const [gauche, droite] = aGauche ? [place.x + dx - l, place.x + dx] : [place.x + dx, place.x + dx + l];
   const [haut, bas] = [place.y + dy - 11, place.y + dy + 13 * (lignes.length - 1) + 4];
-  const deCetteBoite = new Set(graphe.noeuds.filter((b) => b.accroche === n.accroche).map((b) => b.id));
-  const departs = new Set(graphe.arcs.filter((x) => deCetteBoite.has(x.de)).map((x) => x.id));
+  const departs = new Set(deCetteBoite.flatMap((b) => departsDe.get(b.id) ?? []).map((x) => x.id));
   const troncons = d.arcs.filter((t) => departs.has(t.id)).flatMap((t) => t.points.slice(1).map((q, i) => [t.points[i]!, q] as const));
   const barres = troncons
     .filter(([p, q]) => p[1] === q[1] && p[1] > haut && p[1] < bas && Math.min(p[0], q[0]) < droite && Math.max(p[0], q[0]) > gauche)

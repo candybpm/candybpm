@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   acteurs,
   renommer,
@@ -107,6 +107,8 @@ import { Cadre } from './composants/Cadre';
 import type { ServicesEnPlus } from './composants/ChampDuService';
 import { Lecture } from './composants/Lecture';
 import { Recit, type Gestes } from './composants/Recit';
+import { CadreDuSchema, OUTIL } from './composants/CadreDuSchema';
+import { colonnes, Poignee } from './composants/Poignee';
 import { Schema } from './composants/Schema';
 import { Voisinage } from './composants/Voisinage';
 import { ConseilsEcartes } from './composants/ConseilsEcartes';
@@ -135,6 +137,8 @@ export interface Apparence {
   readonly langue: Langue;
   readonly theme: 'jour' | 'nuit';
   readonly recitADroite: boolean;
+  /** La largeur du récit, en pixels, si la personne l'a réglée. */
+  readonly largeurDuRecit?: number;
 }
 
 /** Les champs où Entrée ne fait pas passer au suivant : cases, boutons, réglages. */
@@ -986,6 +990,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
   const [aSupprimer, demanderSuppression] = useState(false);
   // Le récit se replie d'un bouton, pour laisser toute la place au schéma ; rien n'est retenu d'une visite à l'autre.
   const [recitReplie, replierRecit] = useState(false);
+  const zoneDeTravail = useRef<HTMLElement>(null);
   const zoneDuSchema = useRef<HTMLElement>(null);
   const [enPleinEcran, passerEnPleinEcran] = useState(false);
   useEffect(() => pleinEcran?.suivre(passerEnPleinEcran), [pleinEcran]);
@@ -1150,6 +1155,14 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
     relireLeDossier: () => void (enContinu ? relireLeDossierBranche() : branche ? relireLeDossier(branche.acces, branche.connus) : rouvrirLeDossier()),
   };
 
+  const poignee = !recitReplie && (
+    <Poignee
+      zone={zoneDeTravail}
+      recitADroite={apparence.recitADroite}
+      largeur={apparence.largeurDuRecit}
+      surLargeur={(largeurDuRecit) => changerApparence(({ largeurDuRecit: _, ...a }) => (largeurDuRecit === undefined ? a : { ...a, largeurDuRecit }))}
+    />
+  );
   const recit = (
     <section id="le-recit" tabIndex={-1} aria-label={t.zones.recit} className="relative min-h-0 min-w-0 outline-none overflow-y-auto overflow-x-hidden px-5 pb-[45vh]" onClick={() => choisir(null)}>
       {processus && (
@@ -1512,52 +1525,20 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
 
       {processus && graphe && disposition ? (
         <main
-          className={`grid min-h-0 flex-1 lg:grid-rows-[minmax(0,1fr)] ${
-            recitReplie ? '' : apparence.recitADroite ? 'lg:grid-cols-[minmax(0,1fr)_minmax(24rem,32rem)]' : 'lg:grid-cols-[minmax(24rem,32rem)_minmax(0,1fr)]'
-          }`}
+          ref={zoneDeTravail}
+          style={{ '--colonnes': colonnes(apparence.largeurDuRecit, apparence.recitADroite) } as CSSProperties}
+          className={`grid min-h-0 flex-1 lg:grid-rows-[minmax(0,1fr)] ${recitReplie ? '' : 'lg:grid-cols-(--colonnes)'}`}
         >
           {!apparence.recitADroite && !recitReplie && recit}
+          {!apparence.recitADroite && poignee}
           <section
             ref={zoneDuSchema}
             id="le-schema"
             tabIndex={-1}
             aria-label={t.zones.schema}
-            className={`relative flex outline-none min-h-0 min-w-0 flex-col bg-papier ${recitReplie ? '' : apparence.recitADroite ? 'border-r' : 'border-l'} border-trait`}
+            className={`relative flex outline-none min-h-0 min-w-0 flex-col bg-papier ${recitReplie ? '' : apparence.recitADroite ? 'border-r' : 'border-l'} border-trait lg:border-0`}
           >
             <h2 className="sr-only">{t.zones.schema}</h2>
-            <div className={`outils-du-schema absolute top-3 z-30 flex gap-0.5 rounded-xl border border-trait bg-feuille p-1 shadow-feuille ${apparence.recitADroite ? 'right-3' : 'left-3'}`}>
-              {!enPleinEcran && (
-                <button
-                  type="button"
-                  onClick={() => replierRecit(!recitReplie)}
-                  title={recitReplie ? t.barre.deplierRecit : t.barre.replierRecit}
-                  aria-label={recitReplie ? t.barre.deplierRecit : t.barre.replierRecit}
-                  aria-pressed={recitReplie}
-                  className="grid h-8 w-8 place-items-center rounded-lg text-encre-douce transition-colors hover:bg-creux hover:text-encre"
-                >
-                  <Icone
-                    nom={
-                      apparence.recitADroite
-                        ? recitReplie ? 'panel-right-open' : 'panel-right-close'
-                        : recitReplie ? 'panel-left-open' : 'panel-left-close'
-                    }
-                    taille={17}
-                  />
-                </button>
-              )}
-              {pleinEcran && (
-                <button
-                  type="button"
-                  onClick={() => zoneDuSchema.current && pleinEcran.basculer(zoneDuSchema.current)}
-                  title={enPleinEcran ? t.barre.quitterPleinEcran : t.barre.pleinEcran}
-                  aria-label={enPleinEcran ? t.barre.quitterPleinEcran : t.barre.pleinEcran}
-                  aria-pressed={enPleinEcran}
-                  className="grid h-8 w-8 place-items-center rounded-lg text-encre-douce transition-colors hover:bg-creux hover:text-encre"
-                >
-                  <Icone nom={enPleinEcran ? 'minimize-2' : 'maximize-2'} taille={17} />
-                </button>
-              )}
-            </div>
             {constats.length > 0 && (
               <ul className="grid gap-1.5 border-b border-chaud/30 bg-chaud-doux px-5 py-3" aria-label={t.zones.constats}>
                 {constats.map((c) => (
@@ -1569,7 +1550,47 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
                 ))}
               </ul>
             )}
-            <div className="feuille-du-schema relative min-h-0 flex-1 overflow-auto p-4 pt-14">
+            <CadreDuSchema
+              disposition={disposition}
+              sujet={processus.id}
+              outilsADroite={apparence.recitADroite}
+              className="feuille-du-schema relative min-h-0 flex-1 p-4 pt-14"
+              outils={
+                <>
+                  {!enPleinEcran && (
+                    <button
+                      type="button"
+                      onClick={() => replierRecit(!recitReplie)}
+                      title={recitReplie ? t.barre.deplierRecit : t.barre.replierRecit}
+                      aria-label={recitReplie ? t.barre.deplierRecit : t.barre.replierRecit}
+                      aria-pressed={recitReplie}
+                      className={OUTIL}
+                    >
+                      <Icone
+                        nom={
+                          apparence.recitADroite
+                            ? recitReplie ? 'panel-right-open' : 'panel-right-close'
+                            : recitReplie ? 'panel-left-open' : 'panel-left-close'
+                        }
+                        taille={17}
+                      />
+                    </button>
+                  )}
+                  {pleinEcran && (
+                    <button
+                      type="button"
+                      onClick={() => zoneDuSchema.current && pleinEcran.basculer(zoneDuSchema.current)}
+                      title={enPleinEcran ? t.barre.quitterPleinEcran : t.barre.pleinEcran}
+                      aria-label={enPleinEcran ? t.barre.quitterPleinEcran : t.barre.pleinEcran}
+                      aria-pressed={enPleinEcran}
+                      className={OUTIL}
+                    >
+                      <Icone nom={enPleinEcran ? 'minimize-2' : 'maximize-2'} taille={17} />
+                    </button>
+                  )}
+                </>
+              }
+            >
               <Schema
                 graphe={graphe}
                 disposition={disposition}
@@ -1590,7 +1611,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
                 }
                 {...(enCours ? { jetons: jetonsSurLesFleches(graphe, enCours.marquage) } : {})}
               />
-            </div>
+            </CadreDuSchema>
             {enCours ? (
               <Deroulement
                 graphe={graphe}
@@ -1628,6 +1649,7 @@ export const Atelier = ({ depart, ouvert, gen, garder, apparence: apparenceDeDep
               />
             )}
           </section>
+          {apparence.recitADroite && poignee}
           {apparence.recitADroite && !recitReplie && recit}
         </main>
       ) : (

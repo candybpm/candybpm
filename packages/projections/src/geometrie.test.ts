@@ -4,16 +4,20 @@ import { describe, expect, it } from 'vitest';
 import {
   cheminsDe,
   creerActivite,
+  creerBase,
+  creerCheminDeCourse,
+  creerCourse,
   creerCheminDeDecision,
   creerDecision,
   creerDocument,
   creerNote,
+  creerReprise,
   creerSousProcessus,
   verifierBonneFormation,
   type Etape,
   type Processus,
 } from '@atelier/domaine';
-import { croisements, disposer, libellesDuSchema, lire, MESURES, PONT, pontsDe, projeterEnGrapheDeFlux, segmentDansBoite, traitLeLong, type Boite, type NotePlace, type Disposition, type GrapheDeFlux } from '@atelier/projections';
+import { croisements, disposer, placeDeLaQuestion, libellesDuSchema, lire, MESURES, PONT, pontsDe, projeterEnGrapheDeFlux, segmentDansBoite, traitLeLong, type Boite, type NotePlace, type Disposition, type GrapheDeFlux } from '@atelier/projections';
 import { atelierExemple, compteur, processusAvec } from '../../../tests/appui/recits';
 import { avecDesRenvoisPossibles, recitsAuHasard } from '../../../tests/appui/hasard';
 
@@ -50,6 +54,14 @@ const ecrivable = (processus: Processus): boolean => {
     etapes.every((e) => cheminsDe(e).every((c) => !('fin' in c && c.fin !== null && sArrete(c.etapes)) && finsAtteintes(c.etapes)));
   return verifierBonneFormation(processus).length === 0 && deuxReponses(processus.etapes) && finsAtteintes(processus.etapes);
 };
+
+/**
+ * Les mêmes récits que `fc.assert` avec cette graine, par paquets de cent : un test par paquet, pour qu'un tirage de
+ * grands schémas garde de la marge sous son délai, même sur une machine lente.
+ */
+const PAR_PAQUET = 100;
+const paquetDeRecits = (graine: number, enTout: number, paquet: number): Processus[] =>
+  fc.sample(recitsAuHasard, { seed: graine, numRuns: enTout }).slice(paquet * PAR_PAQUET, (paquet + 1) * PAR_PAQUET);
 
 /** Les flux de message qui traversent un symbole autre que leur enveloppe. */
 const fluxQuiTraversent = (d: Disposition): string[] =>
@@ -144,6 +156,143 @@ describe('géométrie du schéma', () => {
     expect(place(resultat?.id ?? '')?.y).toBe(place('debut')?.y);
   });
 
+  it('laisse en face de la question sa première réponse, quand toutes s’arrêtent', () => {
+    const gen = compteur();
+    const garder = creerActivite(gen, 'Agent', 'Enregistrer');
+    const corriger = creerActivite(gen, 'Agent', 'Corriger');
+    const decision: Etape = {
+      ...creerDecision(gen, 'Agent', 'Données cohérentes ?'),
+      chemins: [creerCheminDeDecision(gen, 'Oui', [garder], { libelle: 'Clos' }), creerCheminDeDecision(gen, 'Non', [corriger], { libelle: 'Corrigé' })],
+    };
+    const d = disposer(projeterEnGrapheDeFlux(processusAvec(gen, [decision])));
+    const y = (id: string): number => d.noeuds.find((n) => n.id === id)?.y ?? -1;
+
+    expect(y(garder.id)).toBe(y('debut'));
+    expect(y(corriger.id)).toBeGreaterThan(y('debut'));
+  });
+
+  it('fait descendre tout en bas la réponse de la première question, pour que les suivantes ne la croisent pas', () => {
+    const gen = compteur();
+    const arrets = ['Traiter', 'Annuler', 'Transférer'].map((nom) => creerActivite(gen, 'Agent', nom));
+    const questions = arrets.map((etape): Etape => ({
+      ...creerDecision(gen, 'Agent', `${etape.libelle} ?`),
+      chemins: [creerCheminDeDecision(gen, 'Non'), creerCheminDeDecision(gen, 'Oui', [etape], { libelle: 'Clos' })],
+    }));
+    const g = projeterEnGrapheDeFlux(processusAvec(gen, [...questions, creerActivite(gen, 'Agent', 'Contacter')]));
+    const d = disposer(g);
+    const y = arrets.map((e) => d.noeuds.find((n) => n.id === e.id)?.y ?? -1);
+
+    expect(croisements(d.arcs)).toBe(0);
+    expect(y).toEqual([...y].sort((a, b) => b - a));
+    // Chaque « Oui » descend du bas de son losange : un seul coude.
+    for (const arc of g.arcs.filter((a) => a.libelle === 'Oui')) expect(d.arcs.find((t) => t.id === arc.id)?.points).toHaveLength(3);
+  });
+
+  it('laisse près de sa question une réponse que rien ne croise', () => {
+    const gen = compteur();
+    const question = (etape: Etape): Etape => ({
+      ...creerDecision(gen, 'Agent', 'Recevable ?'),
+      chemins: [creerCheminDeDecision(gen, 'Oui'), creerCheminDeDecision(gen, 'Non', [etape], { libelle: 'Clos' })],
+    });
+    const [premier, second] = [creerActivite(gen, 'Agent', 'Refuser'), creerActivite(gen, 'Agent', 'Rendre')];
+    const entre = ['Lire', 'Trier', 'Classer'].map((nom) => creerActivite(gen, 'Agent', nom));
+    const d = disposer(projeterEnGrapheDeFlux(processusAvec(gen, [question(premier), ...entre, question(second)])));
+    const y = (id: string): number => d.noeuds.find((n) => n.id === id)?.y ?? -1;
+
+    expect(y(premier.id)).toBeLessThan(y(second.id));
+    expect(croisements(d.arcs)).toBe(0);
+  });
+
+  describe('le retour d’une boucle évite les autres flèches', () => {
+    const reprise = (gen: ReturnType<typeof compteur>, acteur: string, corps: Etape[], corrections: Etape[]): Etape => {
+      const r = creerReprise(gen, acteur, 'Est-ce bon ?', corps);
+      return { ...r, chemins: [r.chemins[0]!, { ...r.chemins[1]!, etapes: corrections }] };
+    };
+    const retourDe = (g: GrapheDeFlux, d: Disposition) => {
+      const fusion = g.noeuds.find((n) => n.genre === 'fusion-reprise')!;
+      const x = (id: string): number => d.noeuds.find((n) => n.id === id)!.x;
+      const arc = g.arcs.find((a) => a.vers === fusion.id && x(a.de) > x(fusion.id))!;
+      return { points: d.arcs.find((t) => t.id === arc.id)!.points, fusion: d.noeuds.find((n) => n.id === fusion.id)! };
+    };
+
+    it('en remontant à droite de la fin posée sous la fusion', () => {
+      const gen = compteur();
+      const question: Etape = {
+        ...creerDecision(gen, 'Agent', 'Pour nous ?'),
+        chemins: [creerCheminDeDecision(gen, 'Oui'), creerCheminDeDecision(gen, 'Non', [creerActivite(gen, 'Agent', 'Rediriger')], { libelle: 'Redirigé' })],
+      };
+      const boucle = reprise(gen, 'Agent', [creerActivite(gen, 'Agent', 'Attendre')], [creerActivite(gen, 'Agent', 'Relancer')]);
+      const g = projeterEnGrapheDeFlux(processusAvec(gen, [question, creerActivite(gen, 'Agent', 'Demander'), boucle]));
+      const d = disposer(g);
+      const { points, fusion } = retourDe(g, d);
+
+      expect(croisements(d.arcs)).toBe(0);
+      expect(traversees(g, d)).toEqual([]);
+      expect(Math.min(...points.map(([x]) => x))).toBe(fusion.x);
+    });
+
+    it('en passant au-dessus, quand la boucle descend dans un autre couloir', () => {
+      const gen = compteur();
+      const boucle = reprise(gen, 'Parent', [creerActivite(gen, 'Parent', 'Saisir'), creerActivite(gen, 'Service', 'Calculer'), creerActivite(gen, 'Parent', 'Vérifier')], []);
+      const g = projeterEnGrapheDeFlux(processusAvec(gen, [creerActivite(gen, 'Parent', 'Ouvrir'), boucle]));
+      const d = disposer(g);
+      const { points, fusion } = retourDe(g, d);
+      const couloir = d.couloirs[0]!;
+
+      expect(croisements(d.arcs)).toBe(0);
+      expect(points.at(-1)).toEqual([fusion.x, fusion.y - fusion.demiHauteur]);
+      expect(Math.min(...points.map(([, y]) => y))).toBeGreaterThan(couloir.y);
+      // La réponse et la question restent dans le couloir.
+      for (const l of libellesDuSchema(g, d).filter((x) => x.boite.haut < couloir.y + couloir.hauteur && x.boite.bas > couloir.y)) {
+        expect(l.boite.haut, l.de).toBeGreaterThan(couloir.y);
+        expect(l.boite.bas, l.de).toBeLessThan(couloir.y + couloir.hauteur);
+      }
+    });
+
+    it.each(['une base', 'une note'])('en passant au-dessus de %s posée sur une activité de la boucle', (quoi) => {
+      const gen = compteur();
+      const reserver = creerActivite(gen, 'Magasin', 'Réserver');
+      const chargee: Etape = quoi === 'une base' ? { ...reserver, documents: [creerBase(gen, 'produit', 'Stock')] } : { ...reserver, notes: [creerNote(gen, 'Un article par personne')] };
+      const decision: Etape = {
+        ...creerDecision(gen, 'Gestionnaire', 'Accord ?'),
+        chemins: [creerCheminDeDecision(gen, 'Oui', [chargee]), creerCheminDeDecision(gen, 'Non', [creerActivite(gen, 'Magasin', 'Clore')], { libelle: 'Refusée' })],
+      };
+      const boucle = reprise(gen, 'Magasin', [creerActivite(gen, 'Gestionnaire', 'Examiner'), decision], []);
+      const g = projeterEnGrapheDeFlux(processusAvec(gen, [creerActivite(gen, 'Magasin', 'Enregistrer'), boucle]));
+      const d = disposer(g);
+      const { points, fusion } = retourDe(g, d);
+
+      expect(croisements(d.arcs)).toBe(0);
+      expect(traversees(g, d)).toEqual([]);
+      expect(points.at(-1)).toEqual([fusion.x, fusion.y - fusion.demiHauteur]);
+      const file = Math.min(...points.map(([, y]) => y));
+      expect(file).toBeGreaterThan(d.couloirs[0]!.y);
+      for (const x of d.documents) expect(file).toBeLessThan(x.y - x.demiHauteur);
+      for (const x of d.notes) expect(file).toBeLessThan(x.y);
+      for (const l of libellesDuSchema(g, d)) for (const [i, q] of points.slice(1).entries()) expect(segmentDansBoite(points[i]!, q, l.boite), l.de).toBe(false);
+    });
+
+    it('en contournant toute la branche voisine, sous les noms de sa rangée', () => {
+      const gen = compteur();
+      const limite: Etape = {
+        ...creerDecision(gen, 'Service', 'Avant la date limite ?'),
+        chemins: [
+          creerCheminDeDecision(gen, 'Oui', [creerActivite(gen, 'Service', 'Corriger')]),
+          creerCheminDeDecision(gen, 'Non', [creerActivite(gen, 'Service', 'Reporter')], { libelle: 'Correction reportée au mois suivant' }),
+        ],
+      };
+      const boucle = reprise(gen, 'Service', [creerActivite(gen, 'Service', 'Analyser')], [limite]);
+      const g = projeterEnGrapheDeFlux(processusAvec(gen, [boucle, creerActivite(gen, 'Service', 'Classer')]));
+      const d = disposer(g);
+      const { points } = retourDe(g, d);
+
+      expect(croisements(d.arcs)).toBe(0);
+      expect(traversees(g, d)).toEqual([]);
+      for (const l of libellesDuSchema(g, d)) for (const [i, q] of points.slice(1).entries()) expect(segmentDansBoite(points[i]!, q, l.boite), l.de).toBe(false);
+      expect(Math.max(...points.map(([, y]) => y))).toBeLessThan(d.couloirs[0]!.y + d.couloirs[0]!.hauteur);
+    });
+  });
+
   it('compte les liens qui se coupent, pas ceux qui se touchent', () => {
     const lien = (id: string, ...points: [number, number][]) => ({ id, points });
     const ligne = lien('a', [0, 50], [100, 50]);
@@ -178,16 +327,15 @@ describe('géométrie du schéma', () => {
     for (const arc of d.arcs) expect(Number.isFinite(arc.ancre[0]) && Number.isFinite(arc.ancre[1])).toBe(true);
   });
 
-  it('propriété : aucun chevauchement et aucun retour en arrière, sur des récits tirés au hasard', () => {
-    fc.assert(
-      fc.property(recitsAuHasard, (processus) => {
-        const g = projeterEnGrapheDeFlux(processus);
-        const d = disposer(g);
-        expect(d.noeuds).toHaveLength(g.noeuds.length);
-        expect(chevauchements(d, g)).toEqual([]);
-      }),
-      { seed: 20261212, numRuns: 400 },
-    );
+  it.each([0, 1, 2, 3])('propriété : aucun chevauchement et aucun retour en arrière, sur des récits tirés au hasard (paquet %i)', (paquet) => {
+    const recits = paquetDeRecits(20261212, 400, paquet);
+    expect(recits).toHaveLength(PAR_PAQUET);
+    for (const processus of recits) {
+      const g = projeterEnGrapheDeFlux(processus);
+      const d = disposer(g);
+      expect(d.noeuds).toHaveLength(g.noeuds.length);
+      expect(chevauchements(d, g), JSON.stringify(processus)).toEqual([]);
+    }
   }, 60_000);
 
   it('propriété : le cadre d’un sous-processus déplié entoure tout son contenu et aucun symbole étranger', () => {
@@ -431,23 +579,20 @@ describe('les ponts aux croisements', () => {
     expect([...pontsDe({ arcs: [couche], flux: [message] }).keys()]).toEqual(['couche']);
   });
 
-  it('propriété : chaque pont franchit bien une flèche, et un schéma sans croisement n’en a aucun', () => {
+  it.each([0, 1, 2])('propriété : chaque pont franchit bien une flèche, et un schéma sans croisement n’en a aucun (paquet %i)', (paquet) => {
     let vus = 0;
-    fc.assert(
-      fc.property(recitsAuHasard, (processus) => {
-        const d = disposer(projeterEnGrapheDeFlux(processus));
-        const tous = [...pontsDe(d)].flatMap(([id, siens]) => siens.map((p) => ({ id, ...p })));
-        vus += tous.length;
-        if (!croisements([...d.arcs, ...d.flux])) expect(tous).toEqual([]);
-        for (const p of tous) {
-          const franchies = [...d.arcs, ...d.flux].filter(
-            (t) => t.id !== p.id && t.points.slice(1).some(([x, y], i) => { const [x0, y0] = t.points[i]!; return x === x0 && x > p.de && x < p.a && Math.min(y0, y) < p.y && Math.max(y0, y) > p.y; }),
-          );
-          expect(franchies.length).toBeGreaterThan(0);
-        }
-      }),
-      { seed: 20261220, numRuns: 300 },
-    );
+    for (const processus of paquetDeRecits(20261220, 300, paquet)) {
+      const d = disposer(projeterEnGrapheDeFlux(processus));
+      const tous = [...pontsDe(d)].flatMap(([id, siens]) => siens.map((p) => ({ id, ...p })));
+      vus += tous.length;
+      if (!croisements([...d.arcs, ...d.flux])) expect(tous).toEqual([]);
+      for (const p of tous) {
+        const franchies = [...d.arcs, ...d.flux].filter(
+          (t) => t.id !== p.id && t.points.slice(1).some(([x, y], i) => { const [x0, y0] = t.points[i]!; return x === x0 && x > p.de && x < p.a && Math.min(y0, y) < p.y && Math.max(y0, y) > p.y; }),
+        );
+        expect(franchies.length).toBeGreaterThan(0);
+      }
+    }
     expect(vus).toBeGreaterThan(20);
   }, 60_000);
 });
@@ -705,5 +850,47 @@ describe('lire le schéma', () => {
         expect([l.symbole, l.forme, l.regle, l.ici].every((t) => t.length > 5)).toBe(true);
       }
     }
+  });
+});
+
+describe('ce que les flèches ne traversent pas', () => {
+  const traverses = (g: GrapheDeFlux, d: Disposition): string[] => {
+    const traits = [...d.arcs, ...d.flux].flatMap((t) => t.points.slice(1).map((q, i) => [t.points[i]!, q] as const));
+    return libellesDuSchema(g, d).filter((l) => g.noeuds.some((n) => n.id === l.de) && traits.some(([p, q]) => segmentDansBoite(p, q, l.boite))).map((l) => l.de);
+  };
+
+  it('des chemins partent au-dessus et au-dessous d’un losange : sa question s’écrit à côté de celui qui descend', () => {
+    const gen = compteur();
+    const question = {
+      ...creerDecision(gen, 'Service', 'Faut-il relancer le demandeur ?'),
+      chemins: [creerCheminDeDecision(gen, 'Oui', [creerActivite(gen, 'Service', 'Relancer')], { libelle: 'Relancé' }), creerCheminDeDecision(gen, 'Non')],
+    };
+    const g = projeterEnGrapheDeFlux(processusAvec(gen, [creerActivite(gen, 'Accueil', 'Ouvrir le dossier'), question, creerActivite(gen, 'Accueil', 'Clore le dossier')]));
+    const d = disposer(g);
+    expect(placeDeLaQuestion(g, question.id, question.libelle, d.noeuds.find((n) => n.id === question.id)!, d.arcs).aCote).toBe(true);
+    expect(traverses(g, d)).toEqual([]);
+  });
+
+  it('deux attentes mènent chacune à son étape, dans un autre couloir : leurs verticales s’écartent, loin des boîtes', () => {
+    const gen = compteur();
+    const [a, b] = [creerActivite(gen, 'Atelier', 'Transmettre la commande'), creerActivite(gen, 'Atelier', 'Produire la relance')];
+    const course = { ...creerCourse(gen, 'Client'), chemins: [creerCheminDeCourse(gen, 'message', 'Commande reçue', [a]), creerCheminDeCourse(gen, 'echeance', 'Délai dépassé', [b])] };
+    const g = projeterEnGrapheDeFlux(processusAvec(gen, [course, creerActivite(gen, 'Client', 'Récupérer les documents')]));
+    const d = disposer(g);
+    const [xa, xb] = [a, b].map((e) => d.arcs.find((t) => t.id === g.arcs.find((x) => x.vers === e.id)?.id)!.points[1]![0]) as [number, number];
+    expect(Math.abs(xa - xb)).toBeGreaterThanOrEqual(12);
+    const boite = d.noeuds.find((n) => n.id === a.id)!;
+    expect(boite.x - boite.demiLargeur - Math.max(xa, xb)).toBeGreaterThan(24);
+    expect(croisements(d.arcs)).toBe(0);
+  });
+
+  it('le message d’une attente posée au-dessus d’une autre ne barre pas son nom', () => {
+    const gen = compteur();
+    const attendre = (libelle: string, etapes: readonly Etape[], fin: { libelle: string } | null) => ({ ...creerCheminDeCourse(gen, 'message', libelle, etapes, fin), partenaire: 'Demandeur' });
+    const course = { ...creerCourse(gen, 'Mairie'), chemins: [attendre('Demande basculée en « sans suite » par le demandeur', [creerActivite(gen, 'Mairie', 'Clore')], null), attendre('Activité scolaire confirmée', [], { libelle: 'Dossier actif' })] };
+    const g = projeterEnGrapheDeFlux(processusAvec(gen, [course]));
+    const d = disposer(g);
+    expect(d.flux).toHaveLength(2);
+    expect(traverses(g, d)).toEqual([]);
   });
 });

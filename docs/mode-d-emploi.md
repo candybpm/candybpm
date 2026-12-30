@@ -1,6 +1,6 @@
 # Mode d'emploi de candyBPM
 
-*Proposé par agent:claude-code le 2026-12-14, à valider par le propriétaire. Pour la version 1.4.*
+*Proposé par agent:claude-code le 2026-12-14, à valider par le propriétaire. Pour la version 1.5.*
 
 Dix minutes pour décrire un premier processus. Aucune connaissance du BPMN n'est demandée : vous racontez, le schéma se dessine.
 
@@ -8,7 +8,7 @@ Dix minutes pour décrire un premier processus. Aucune connaissance du BPMN n'es
 
 L'atelier tient dans **un seul fichier**, `index.html`. Ouvrez-le dans votre navigateur, par un double-clic : il ne demande ni installation, ni compte, ni connexion à Internet. Rien de ce que vous écrivez ne quitte votre poste.
 
-La pastille à côté du nom (par exemple **v1.4.0**) donne la version du fichier. Un clic, puis **« Vérifier les mises à jour »** : le site candybpm.com s'ouvre dans un nouvel onglet et dit si une version plus récente existe. L'atelier ne vérifie rien de lui-même : c'est votre clic qui ouvre le site. Comme pour toute page web, le site voit alors votre adresse IP ; sur un poste d'entreprise, ce domaine peut être bloqué, sans que cela gêne l'atelier. Avant de remplacer le fichier, enregistrez vos processus.
+La pastille à côté du nom (par exemple **v1.5.0**) donne la version du fichier. Un clic, puis **« Vérifier les mises à jour »** : le site candybpm.com s'ouvre dans un nouvel onglet et dit si une version plus récente existe. L'atelier ne vérifie rien de lui-même : c'est votre clic qui ouvre le site. Comme pour toute page web, le site voit alors votre adresse IP ; sur un poste d'entreprise, ce domaine peut être bloqué, sans que cela gêne l'atelier. Avant de remplacer le fichier, enregistrez vos processus.
 
 **« Donner un avis »**, en haut à droite, prépare un mail pour améliorer l'outil. Dites ce que vous vouliez faire, ce qui s'est passé, une idée, ce qui vous a plu : quelques mots suffisent. Si vous le voulez, cochez **« Joindre une capture de l'écran »** : elle n'est jamais prise sans cela, et vous pouvez y *entourer* ce qui compte et y *masquer* ce qui est confidentiel ; ce qui est masqué disparaît vraiment de l'image. **« Préparer le mail »** ouvre votre messagerie, le texte déjà écrit ; collez-y la capture (Ctrl + V, ou Cmd + V sur Mac), relisez, envoyez. L'atelier n'envoie rien lui-même, et le texte préparé ne reprend rien de vos processus : seulement la version, le navigateur, le système, la langue et la taille de la fenêtre, affichés avant le départ.
 
@@ -112,6 +112,10 @@ Le schéma à droite est **calculé** : on ne le dessine pas, on ne le déplace 
 - **Ce que le schéma ne peut pas encore dire juste** : sous le schéma, l'atelier signale ce qui n'a pas de sens en BPMN (une étape jamais atteinte, un arrêt dans un bloc « en même temps »), avec ce qu'il faut faire.
 
 Le bouton de mise en page replie le récit ou met le schéma en plein écran.
+
+**Plus de place pour l'un ou pour l'autre ?** Glissez la poignée entre le récit et le schéma. Au clavier : les flèches, une fois la poignée atteinte. Un double-clic rend la largeur d'origine. Votre réglage est retenu sur ce poste.
+
+**Un grand schéma ?** Les boutons à côté l'agrandissent, le réduisent ou le montrent en entier ; un clic sur le pourcentage ramène à 100 %. **Ctrl** (ou **⌘**) et la molette font de même, là où est le pointeur. Tant que le schéma dépasse, une mini-carte encadre la zone affichée : cliquez-y, ou glissez, pour vous déplacer. On peut aussi glisser le schéma lui-même à la souris. Lâché en plein geste, il continue un peu sur son élan ; un appui l'arrête. L'image exportée n'en dépend pas.
 
 ## 4. Dérouler un cas réel
 

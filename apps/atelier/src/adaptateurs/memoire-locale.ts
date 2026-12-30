@@ -80,6 +80,7 @@ export interface ApparenceGardee {
   readonly langue: 'fr' | 'en';
   readonly theme: 'jour' | 'nuit';
   readonly recitADroite: boolean;
+  readonly largeurDuRecit?: number;
 }
 
 /** Le dernier état des trois boutons ; à défaut, la langue et le thème du système, le récit à gauche. */
@@ -97,6 +98,7 @@ export const relireApparence = (): ApparenceGardee => {
       langue: a.langue === 'fr' || a.langue === 'en' ? a.langue : systeme.langue,
       theme: a.theme === 'jour' || a.theme === 'nuit' ? a.theme : systeme.theme,
       recitADroite: a.recitADroite === true,
+      ...(typeof a.largeurDuRecit === 'number' && a.largeurDuRecit > 0 ? { largeurDuRecit: a.largeurDuRecit } : {}),
     };
   } catch {
     return systeme;

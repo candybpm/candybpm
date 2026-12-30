@@ -16,7 +16,7 @@
  */
 
 import { appels, estUneBase, memeDocument, toutesLesEtapes, trouverEtape, type Atelier, type Id, type Processus, type Repetition } from '@atelier/domaine';
-import { DEMI_HAUTEUR_MARQUEE, disposer, ETIQUETTE, hauteurDeLEtiquette, MARQUEES, nommeDessous, placeDuLibelleDuBord, type Disposition } from './geometrie';
+import { DEMI_HAUTEUR_MARQUEE, disposer, ETIQUETTE, hauteurDeLEtiquette, MARQUEES, nommeDessous, placeDeLaQuestion, placeDuLibelleDuBord, type Disposition } from './geometrie';
 import { estUnBordACote, estUnMomentACote, ouvreUnCadre, pourChaqueMoment, projeterEnGrapheDeFlux, type GenreDeNoeud, type GrapheDeFlux, type Noeud } from './graphe-de-flux';
 import type { Langue } from './lecture';
 
@@ -543,8 +543,8 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     // La question d'un losange se pose du côté où aucun chemin ne part, comme dans l'atelier : sinon les outils
     // la mettent dessous, en travers du chemin qui descend.
     const question = genre === 'aiguillage' || genre === 'ouverture-inclusive' || genre === 'controle-reprise';
-    const versLeHaut = d.arcs.some((t) => p.graphe.arcs.find((a) => a.id === t.id)?.de === place.id && (t.points[1]?.[1] ?? place.y) < place.y);
     const noeud = p.graphe.noeuds.find((x) => x.id === place.id);
+    const laQuestion = question && noeud ? placeDeLaQuestion(p.graphe, noeud.id, noeud.libelle, place, d.arcs) : undefined;
     const bord = noeud?.accroche !== undefined;
     // Le nom d'un imprévu s'écrit sous le bord de l'activité, contre la verticale de son chemin, comme dans l'atelier.
     const surLeBord = noeud !== undefined && bord ? placeDuLibelleDuBord(p.graphe, noeud, place, d) : undefined;
@@ -566,7 +566,7 @@ const formesDuPlan = (p: Plan, dy: number): string[] => {
     const dessous = place.y + place.demiHauteur + ETIQUETTE.ecart;
     const etiquettes =
       question && noeud?.libelle.trim()
-        ? etiquette(place.x - ETIQUETTE.largeur / 2, versLeHaut ? dessous : place.y - place.demiHauteur - ETIQUETTE.ecart - hauteurDeLEtiquette(noeud.libelle))
+        ? etiquette(laQuestion?.aCote ? place.x + laQuestion.dx : place.x - ETIQUETTE.largeur / 2, laQuestion?.auDessus ? place.y - place.demiHauteur - ETIQUETTE.ecart - hauteurDeLEtiquette(noeud.libelle) : dessous)
         : !bord && noeud && nommeDessous(noeud)
           ? etiquette(relie ? place.x + 8 : place.x - ETIQUETTE.largeur / 2, dessous)
           : [];

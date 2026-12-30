@@ -3,6 +3,7 @@ import { useTextes } from '../textes/langue';
 import { GESTE } from './boutons';
 import { Icone } from './Icone';
 import { cadreEntre, couleurDuTrait, peindreLesMarques, pousser, type Cadre, type Marque, type Outil, type Point } from './marques';
+import { sansSelection } from './sans-selection';
 
 const FLECHES: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const OUTILS: readonly Outil[] = ['entourer', 'masquer'];
@@ -88,6 +89,7 @@ export const Capture = ({ photo, toile }: { photo: HTMLCanvasElement; toile: Ref
         aria-describedby="avis-tracer"
         onKeyDown={touche}
         onBlur={() => deplacer(null)}
+        onMouseDown={sansSelection}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           tracer([pointSous(e), pointSous(e)]);

@@ -158,7 +158,8 @@ describe('le schéma et ses lectures', () => {
     const corrige = retourDe(p, noter.id);
     expect(corrige.points[0]).toEqual([corrige.place.x + corrige.place.demiLargeur, corrige.place.y]);
     const sans = retourDe({ ...p, etapes: [{ ...controle, chemins: [controle.chemins[0]!, { ...controle.chemins[1]!, etapes: [] }] }, ...p.etapes.slice(1)] }, controle.id);
-    expect(sans.points[0]).toEqual([sans.place.x, sans.place.y + sans.place.demiHauteur]);
+    // Le devis se fait dans un autre couloir, plus bas : le retour passe au-dessus, sans couper les flèches qui y mènent.
+    expect(sans.points[0]).toEqual([sans.place.x, sans.place.y - sans.place.demiHauteur]);
   });
   it('une réponse qui reprend la suite y retrouve « Oui » par une jonction', () => {
     const { p, controle, rendre, faire } = reparer(null);

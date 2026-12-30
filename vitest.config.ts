@@ -6,8 +6,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     // Les tests d'interface simulent la frappe touche par touche dans jsdom : sur une machine de CI chargée,
-    // les plus longs frôlent les 5 s par défaut. 15 s reste une borne contre les blocages.
-    testTimeout: 15_000,
+    // les plus longs prennent dix fois plus qu'en local, jusqu'à 15 s. 60 s reste une borne contre les blocages.
+    testTimeout: 60_000,
     include: ['packages/*/src/**/*.test.ts', 'apps/*/src/**/*.test.{ts,tsx}', 'tests/**/*.test.ts'],
     coverage: {
       provider: 'v8',

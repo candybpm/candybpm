@@ -18,6 +18,7 @@ import {
   retirerChemin,
   verifierBonneFormation,
   versFichier,
+  type Etape,
   type Inclusive,
   type Processus,
 } from '@atelier/domaine';
@@ -124,12 +125,13 @@ describe('« Selon le cas », la passerelle inclusive', () => {
   it('écrit chaque condition à sa place, même quand une branche doit sortir par la droite faute de place dessous', () => {
     // Le cas de l'atelier : une fin posée sous le losange, dans sa colonne ; la seconde branche sort par la droite.
     const gen = compteur();
-    const essai = { ...creerDecision(gen, 'A', 'Essai concluant ?'), chemins: [creerCheminDeDecision(gen, 'Oui'), creerCheminDeDecision(gen, 'Non', [creerActivite(gen, 'A', 'Notifier')], { libelle: 'Contrat rompu' })] };
+    const essai: Etape = { ...creerActivite(gen, 'A', 'Suivre l’essai'), imprevus: [{ id: 'trop-long', nature: 'delai', libelle: 'Trop long', etapes: [creerActivite(gen, 'A', 'Notifier')], fin: { libelle: 'Contrat rompu' } }] };
+    const suite = creerActivite(gen, 'A', 'Confirmer');
     const inc: Inclusive = {
       ...creerInclusive(gen, 'A', 'Dossier ?'),
       chemins: [creerCheminInclusif(gen, 'Dossier blanc', [creerActivite(gen, 'A', 'Valider')]), creerCheminInclusif(gen, 'Dossier rouge', [creerActivite(gen, 'A', 'Envoyer au SI')])],
     };
-    const g = projeterEnGrapheDeFlux(processusAvec(gen, [creerActivite(gen, 'A', 'Accueillir'), essai, inc]));
+    const g = projeterEnGrapheDeFlux(processusAvec(gen, [creerActivite(gen, 'A', 'Accueillir'), essai, suite, inc]));
     const d = disposer(g);
     const sortants = g.arcs.filter((a) => a.de === inc.id).map((a) => d.arcs.find((t) => t.id === a.id)!);
     expect(sortants).toHaveLength(2);

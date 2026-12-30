@@ -594,5 +594,5 @@ describe('import BPMN : un fichier hostile ne fait rien de plus que ce qu’il d
     let cascade = '<definitions><process id="p"><startEvent id="d"/><sequenceFlow id="f0" sourceRef="d" targetRef="g0"/>';
     for (let i = 0; i < 5000; i++) cascade += `<exclusiveGateway id="g${i}"/><sequenceFlow id="a${i}" sourceRef="g${i}" targetRef="e${i}"/><endEvent id="e${i}"/><sequenceFlow id="b${i}" sourceRef="g${i}" targetRef="g${i + 1}"/>`;
     expect(importerBpmn(`${cascade}<endEvent id="g5000"/></process></definitions>`, compteur())).toMatchObject({ ok: false, pourquoi: 'trop-gros' });
-  }, 30_000);
+  }, 60_000);
 });

@@ -1,4 +1,4 @@
-import { bordsSerres, couper, estUneBoiteMarquee, estUnMoment, ligneDuLibelle, ouvreUnCadre, placeDuLibelleDuBord, PONT, pontsDe, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point, type Pont } from '@atelier/projections';
+import { bordsSerres, couper, estUneBoiteMarquee, estUnMoment, ligneDuLibelle, ouvreUnCadre, placeDeLaQuestion, placeDuLibelleDuBord, PONT, pontsDe, SIGNES_DU_MESSAGE, lire, texteDansLaBoite, type Disposition, type GrapheDeFlux, type Noeud, type Point, type Pont } from '@atelier/projections';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { useTextes } from '../textes/langue';
 import { Barres, Crochet, Cylindre, Feuille, Symbole } from './Symbole';
@@ -157,7 +157,7 @@ const NomDeLaBande = ({ bande, milieu }: { bande: Bande; milieu: number }) => {
  * de gauche, sans quoi le schéma défilerait visiblement dans cette fente.
  */
 const Acteurs = ({ bandes, hauteur, avecNoms }: { bandes: readonly Bande[]; hauteur: number; avecNoms: boolean }) => (
-  <svg width={12 + BANDE} height={hauteur} aria-hidden="true" className="pointer-events-none sticky left-0 z-10 shadow-[-24px_0_0_0_var(--fond)] [grid-area:1/1]">
+  <svg width={12 + BANDE} height={hauteur} aria-hidden="true" className="pointer-events-none sticky left-0 z-10 shadow-[calc(-24px/var(--zoom,1))_0_0_0_var(--fond)] [grid-area:1/1]">
     <rect x={0} y={0} width={12} height={hauteur} fill="var(--fond, #fff)" />
     {bandes.map((bande) => {
       const tronque = estTronque(bande.lignes);
@@ -423,11 +423,10 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         const dansLaBoite = noeud.genre === 'activite' || marque || noeud.genre === 'appel' || noeud.genre === 'sous-processus';
         // Le début et la fin d'un sous-processus déplié sont muets : son nom est écrit sur le cadre.
         const muet = ouvreUnCadre(noeud.genre) || noeud.genre === 'fin-du-sous-processus';
-        // La question d'une décision se pose du côté où aucun chemin ne part.
-        const versLeHaut = disposition.arcs.some((t) => arcs.get(t.id)?.de === noeud.id && (t.points[1]?.[1] ?? place.y) < place.y);
+        // La question d'une décision se pose du côté où aucun chemin ne part, ou à côté de celui qui descend.
         const question = noeud.genre === 'aiguillage' || noeud.genre === 'ouverture-inclusive' || noeud.genre === 'controle-reprise';
-        const auDessus = question && !versLeHaut;
         const texte = titre(noeud);
+        const laQuestion = question ? placeDeLaQuestion(graphe, noeud.id, texte, place, disposition.arcs) : undefined;
         // Cinq événements sur le bord d'un sous-processus replié : son « + » passe au-dessus d'eux, et son nom se serre.
         const serre = bordsSerres(graphe, noeud);
         const avecPlus = noeud.genre === 'appel' || noeud.genre === 'sous-processus';
@@ -439,7 +438,7 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
         const relie = noeud.partenaire !== undefined && disposition.flux.some((f) => f.noeud === noeud.id);
         const cadre = ouvreUnCadre(noeud.genre) ? disposition.cadres.find((c) => c.id === noeud.dans) : undefined;
         const nomDuCadre = cadre ? graphe.sousProcessus.find((sp) => sp.id === cadre.id)?.libelle.trim() || t.schema.aDecrire : '';
-        const lignes = muet ? [] : dansLaBoite ? texteDansLaBoite(graphe, noeud, texte).lignes : surLeBord && noeud.libelle.trim() ? surLeBord.lignes : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : couper(texte, question ? 24 : 20, 2);
+        const lignes = muet ? [] : dansLaBoite ? texteDansLaBoite(graphe, noeud, texte).lignes : surLeBord && noeud.libelle.trim() ? surLeBord.lignes : bord ? couper(texte, 12, 3) : relie ? couper(texte, SIGNES_DU_MESSAGE, 3) : laQuestion ? laQuestion.lignes : couper(texte, 20, 2);
         const lAppui = {
           role: 'button',
           tabIndex: 0,
@@ -534,9 +533,10 @@ export const Schema = ({ graphe, disposition, choisi, surChoix, nomsAppeles, des
             ) : (
               <Lignes
                 lignes={lignes}
-                x={0}
-                y={auDessus ? -place.demiHauteur - 10 - (lignes.length - 1) * 14 : place.demiHauteur + 17}
-                pas={14}
+                x={laQuestion?.dx ?? 0}
+                y={laQuestion?.dy ?? place.demiHauteur + 17}
+                pas={laQuestion?.pas ?? 14}
+                {...(laQuestion?.aCote ? { textAnchor: 'start' as const } : {})}
                 fontSize={11.5}
                 fill="var(--encre, #000)"
                 stroke="var(--feuille, #fff)"
